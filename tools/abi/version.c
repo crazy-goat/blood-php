@@ -35,6 +35,7 @@ SAME(sizeof(zend_type), 16);
 SAME(offsetof(zend_type, ptr), 0);
 SAME(offsetof(zend_type, type_mask), 8);
 SAME(ZEND_CALL_FRAME_SLOT, 5);
+SAME(offsetof(zend_execute_data, return_value), 16);
 SAME(offsetof(zend_execute_data, func), 24);
 SAME(offsetof(zend_execute_data, This), 32);
 SAME(offsetof(zend_execute_data, This.u1.type_info), 40);

@@ -22,25 +22,35 @@ pub fn Class.property(mut c: Class, signature: str) {
 
 /// Adds a public method, for example "add(int times = 1): int" or "__construct(int start = 0)".
 /// `run` of a constructor returns `.Null`, or an error.
-pub fn Class.method(mut c: Class, signature: str, run: (mut Object, mut Args) -> Value) {
+pub fn Class.method(mut c: Class, signature: str, run: (mut Object, mut Args) -> Value) { c.add_method(signature, false, run) }
+
+/// The same, but strings and arrays stay in PHP, also in the properties of the object: `run` gets a `Ref` for them.
+pub fn Class.direct_method(mut c: Class, signature: str, run: (mut Object, mut Args) -> Value) { c.add_method(signature, true, run) }
+
+priv fn Class.add_method(mut c: Class, signature: str, direct: bool, run: (mut Object, mut Args) -> Value) {
     if c.task.running {
         if c.task.here() { c.task.result = .Some(run(mut c.task.object, mut c.task.args)) }
         return
     }
-    c.add(signature, .Method)
+    c.add(signature, .Method, direct)
 }
 
-pub fn Class.static_method(mut c: Class, signature: str, run: (mut Args) -> Value) {
+pub fn Class.static_method(mut c: Class, signature: str, run: (mut Args) -> Value) { c.add_static_method(signature, false, run) }
+
+/// The same, but strings and arrays stay in PHP: `run` gets a `Ref` for them.
+pub fn Class.direct_static_method(mut c: Class, signature: str, run: (mut Args) -> Value) { c.add_static_method(signature, true, run) }
+
+priv fn Class.add_static_method(mut c: Class, signature: str, direct: bool, run: (mut Args) -> Value) {
     if c.task.running {
         if c.task.here() { c.task.result = .Some(run(mut c.task.args)) }
         return
     }
-    c.add(signature, .Static)
+    c.add(signature, .Static, direct)
 }
 
-priv fn Class.add(mut c: Class, signature: str, kind: Kind) {
+priv fn Class.add(mut c: Class, signature: str, kind: Kind, direct: bool) {
     match read_signature(signature, false) {
-        .Ok(s) => c.methods.push(Function { name: s.name, params: s.params, result: s.result, kind }),
+        .Ok(s) => c.methods.push(Function { name: s.name, params: s.params, result: s.result, kind, direct }),
         .Err(problem) => c.fail(signature, problem),
     }
 }
@@ -82,6 +92,8 @@ pub fn Object.float(o: Object, i: u64) -> f64 { o.get(i).float() }
 pub fn Object.bool(o: Object, i: u64) -> bool { o.get(i).bool() }
 
 pub fn Object.bytes(o: Object, i: u64) -> [u8] { o.get(i).bytes() }
+
+pub fn Object.ref(o: Object, i: u64) -> Ref { o.get(i).ref() }
 
 pub fn Object.array(o: Object, i: u64) -> view Array { o.get(i).array() }
 

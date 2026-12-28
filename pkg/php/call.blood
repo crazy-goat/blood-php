@@ -12,7 +12,34 @@ pub struct Callable {
 /// Calls to PHP. A function that calls PHP has `needs { php.Php }`. A test can provide its own layer.
 pub service Php {
     /// Calls `target`. With `refs`, the function can change `args`. Gives `.None` after a PHP exception.
-    fn call(target: Callable, mut args: Vec<Data>, named: Array, refs: bool) -> Option<Data>;
+    fn call(target: Callable, mut args: Vec<Data>, named: Array, refs: bool, direct: bool) -> Option<Data>;
+
+    // For `Ref`. A test without PHP has no `Ref`, so its layer does not need these.
+    fn len(r: Ref) -> u64 { no_php() }
+    fn bytes(r: Ref, from: u64, to: u64) -> Vec<u8> {
+        let _ = no_php()
+        Vec.new<u8>()
+    }
+    fn find(r: Ref, key: Key) -> Option<Data> {
+        let _ = no_php()
+        .None
+    }
+    fn next(r: Ref, mut position: u64) -> Option<Entry> {
+        let _ = no_php()
+        .None
+    }
+    fn to_data(r: Ref) -> Option<Data> {
+        let _ = no_php()
+        .None
+    }
+    fn new_ref() -> Ref {
+        let _ = no_php()
+        Ref { value: 0, type_: 0, own: false }
+    }
+    fn set(r: Ref, key: Option<Key>, move value: Data) -> Ref {
+        let _ = no_php()
+        r
+    }
 }
 
 /// The function or static method with this name, for example "strlen" or "Name\\Class::method".
@@ -23,23 +50,33 @@ pub fn call(name: str, move args: Vec<Data>) -> Option<Data> needs { Php } { fun
 
 /// Calls the function. Gives `.None` if PHP threw an exception. Then return `.Thrown`.
 pub fn Callable.call(c: Callable, move args: Vec<Data>) -> Option<Data> needs { Php } {
-    Php.call(c, mut args, Array.new(), false)
+    Php.call(c, mut args, Array.new(), false, false)
 }
 
 /// The same with parameters by reference, as in "sort" or "preg_match". `args` gets the new values.
 pub fn Callable.call_refs(c: Callable, mut args: Vec<Data>) -> Option<Data> needs { Php } {
-    Php.call(c, mut args, Array.new(), true)
+    Php.call(c, mut args, Array.new(), true, false)
 }
 
 /// The same with named arguments. The keys of `named` are the names.
 pub fn Callable.call_named(c: Callable, move args: Vec<Data>, named: Array) -> Option<Data> needs { Php } {
-    Php.call(c, mut args, named, false)
+    Php.call(c, mut args, named, false, false)
+}
+
+/// The same as `call`, but a string or an array in the result stays in PHP, as a `Ref`.
+pub fn Callable.call_direct(c: Callable, move args: Vec<Data>) -> Option<Data> needs { Php } {
+    Php.call(c, mut args, Array.new(), false, true)
+}
+
+priv fn no_php() -> u64 {
+    assert false // php: a Ref works only in PHP
+    0
 }
 
 /// Calls PHP inside an extension. `Host` contains it.
 pub layer Php.Live: Php needs { Runtime, Threads, std.Unsafe } {
-    fn call(target: Callable, mut args: Vec<Data>, named: Array, refs: bool) -> Option<Data> {
-        assert get_u64(executor_globals(), GLOBALS_CALL) != 0 // php: call PHP only in a function
+    fn call(target: Callable, mut args: Vec<Data>, named: Array, refs: bool, direct: bool) -> Option<Data> {
+        let frame = current_call()
         // PHP does not run a function while an exception waits.
         if has_exception() { return .None }
         let count = args.len()
@@ -64,10 +101,10 @@ pub layer Php.Live: Php needs { Runtime, Threads, std.Unsafe } {
         if !has_exception() {
             // A function can return a reference.
             let value = if get_u8(at, ZVAL_TYPE) == IS_REFERENCE { get_u64(at, 0) + REFERENCE_VAL } else { at }
-            match read_data(value, 0) {
+            if direct { out = .Some(ref_data(frame, value, true)) } else { match read_data(value, 0) {
                 .Ok(v) => { out = .Some(v) }
                 .Err(problem) => throw_error("${target.text()}(): The result ${problem.text()}"),
-            }
+            } }
         }
         let result = get_zval(at)
         for i in 0..count {
@@ -95,6 +132,106 @@ pub layer Php.Live: Php needs { Runtime, Threads, std.Unsafe } {
         // The end of a value can run a destructor, which can throw.
         if has_exception() { .None } else { out }
     }
+
+    fn len(r: Ref) -> u64 {
+        if r.is_string() { return get_u64(r.value, STRING_LEN) }
+        assert r.is_array() // php: the value has no length
+        get_u32(r.value, ARRAY_COUNT).to_u64()
+    }
+
+    fn bytes(r: Ref, from: u64, to: u64) -> Vec<u8> {
+        assert r.is_string() // php: the value is not a string
+        assert from <= to && to <= get_u64(r.value, STRING_LEN) // php: outside of the string
+        read_bytes(r.value + STRING_VAL + from, to - from)
+    }
+
+    fn find(r: Ref, key: Key) -> Option<Data> {
+        assert r.is_array() // php: the value is not an array
+        let table = std.ffi.Ptr.from_raw<u8>(r.value)
+        let found = match key {
+            .Int(n) => Runtime.find_int(table, n),
+            .Str(text) => {
+                // C must get an address also for an empty key.
+                let name = text.clone()
+                name.push(0u8)
+                Runtime.find_string(table, name.view_of(), std.ffi.CSize.from_u64(text.len()))
+            }
+        }
+        match found {
+            .Some(at) => .Some(ref_data(current_call(), at.raw(), r.own)),
+            .None => .None,
+        }
+    }
+
+    fn next(r: Ref, mut position: u64) -> Option<Entry> {
+        assert r.is_array() // php: the value is not an array
+        let packed = get_u32(r.value, ARRAY_FLAGS) & FLAG_PACKED != 0
+        let size = if packed { ZVAL_SIZE } else { BUCKET_SIZE }
+        while position < get_u32(r.value, ARRAY_USED).to_u64() {
+            let i = position
+            let at = get_u64(r.value, ARRAY_DATA) + i * size
+            position += 1
+            // A deleted slot.
+            if get_u8(at, ZVAL_TYPE) == 0u8 { continue }
+            let key: Key = if packed { .Int(i.to_i64()) }
+                else if get_u64(at, BUCKET_STRING) == 0 { .Int(get_i64(at, BUCKET_INT)) }
+                else { .Str(string_bytes(get_u64(at, BUCKET_STRING))) }
+            return .Some(Entry { key, value: ref_data(current_call(), at, r.own) })
+        }
+        .None
+    }
+
+    fn to_data(r: Ref) -> Option<Data> {
+        if r.is_string() { return .Some(.Str(string_bytes(r.value))) }
+        if !r.is_array() {
+            throw_error("The value ${ArrayProblem.Value.text()}")
+            return .None
+        }
+        match read_array(r.value, 1) {
+            .Ok(a) => .Some(.Array(a)),
+            .Err(problem) => {
+                throw_error("The array ${problem.text()}")
+                .None
+            }
+        }
+    }
+
+    fn new_ref() -> Ref { own_ref(Runtime.new_array(8).raw(), current_call()) }
+
+    fn set(r: Ref, key: Option<Key>, move value: Data) -> Ref {
+        assert r.is_array() // php: the value is not an array
+        // The value can be the array itself, so its owner comes before the check.
+        let zval = new_zval(value)
+        let out = r
+        if !r.own || get_u32(r.value, 0) != 1 {
+            out = own_ref(Runtime.copy_array(std.ffi.Ptr.from_raw<u8>(r.value)).raw(), current_call())
+        }
+        let array = Zval { value: out.value, type_: out.type_, extra: 0 }
+        match key {
+            .None => {
+                if Runtime.append(std.ffi.Ptr.from_raw<u8>(out.value), mut zval) is .None {
+                    Runtime.release(mut zval)
+                    assert false // php: no int key is left
+                }
+            }
+            .Some(k) => match k {
+                .Int(n) => { let _ = Runtime.set_int(std.ffi.MutPtr.from_raw<u8>(out.value), n, mut zval) }
+                .Str(text) => {
+                    let name = text.clone()
+                    name.push(0u8)
+                    Runtime.set_string(mut array, name.view_of(), std.ffi.CSize.from_u64(text.len()), mut zval)
+                }
+            },
+        }
+        out
+    }
+}
+
+/// The function of the extension that runs now.
+priv fn current_call() -> u64 needs { Threads, std.Unsafe } {
+    let call = get_u64(executor_globals(), GLOBALS_CALL)
+    assert call != 0 // php: call PHP only in a function
+    call
 }
 
 /// The name for a message.
@@ -117,7 +254,7 @@ fn Callable.zval(c: Callable) -> Zval needs { Runtime, std.Unsafe } {
     out
 }
 
-priv fn add_owner(value: Zval) needs { std.Unsafe } {
+fn add_owner(value: Zval) needs { std.Unsafe } {
     if value.type_ & TYPE_REFCOUNTED != 0 { set_u32(value.value, 0, get_u32(value.value, 0) + 1) }
 }
 

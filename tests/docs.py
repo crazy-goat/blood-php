@@ -29,11 +29,13 @@ functions = blocks("docs/functions.md", "blood")
 calls = blocks("docs/calls.md", "blood")
 extension = extension.replace("fn describe(mut m: php.Module)", "fn describe(mut m: php.Module) needs { php.Php }")
 last = extension.index("\n}", extension.index("fn describe")) + 1
+large = blocks("docs/large-values.md", "blood")
 head, tail = extension[:last], extension[last:]
 added = (
     '    m.function("demo_double(int n): int", double)\n'
     '    m.function("demo_squares(array a): array", squares)\n'
     '    m.function("demo_kind(int|string|null v): string", kind)\n'
+    + textwrap.indent(large[1] + large[3], "    ")
     + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
     + textwrap.indent(blocks("docs/constants.md", "blood")[0], "    ")
@@ -49,6 +51,8 @@ parts = [
     calls[0],
     calls[2],
     calls[4],
+    large[0],
+    large[2],
     *blocks("docs/arrays.md", "blood"),
     *blocks("docs/classes.md", "blood"),
 ]
@@ -59,6 +63,7 @@ broken_starts = {
     ),
     'm.constant("DEMO_LIST", .Array(php.Array.new()))': '"DEMO_LIST": a constant cannot be an array',
     'm.class("Broken", broken)': 'class Broken: "n()": the result type is missing',
+    "let _ = php.new_ref()": "Blood trap: assertion_failed in php:php.current_call",
     'm.constant("DEMO_CALL", .Callable(php.function("strlen")))': '"DEMO_CALL": a constant cannot be a callable',
     "assert false": "Blood trap: assertion_failed in demo:demo.describe at ",
 }
@@ -70,7 +75,9 @@ try { demo_repeat("a", -1); } catch (ValueError $e) { echo $e->getMessage(), " "
 test += "echo DEMO_LIMIT, ' ', \\Demo\\VERSION;"
 test += "echo ' ', demo_kind(null), demo_kind('1'), demo_split('AB', $p), json_encode($p), demo_sum(1, 2, 3);"
 test += "echo json_encode(demo_map(fn($x) => $x * 10, [1, 2])), demo_upper('a');"
+test += "echo demo_total([1, 2, 3]), json_encode(demo_words(['a'], 1));"
 want = "abababxx 42 [1,4,9] 7 demo_repeat(): Argument #2 ($times) must be greater than or equal to 0 100 1.2 nullstring2[65,66]6[10,20]A"
+want += '6{"0":"a","1":0,"last":true}'
 os.makedirs("pkg/demo")
 try:
     with open("pkg/demo/package.blood", "w", encoding="utf-8") as f:

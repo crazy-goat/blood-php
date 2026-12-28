@@ -58,7 +58,7 @@ fn kind(mut args: php.Args) -> php.Value {
 }
 ```
 
-Objects and resources are not possible yet. A `mixed` parameter throws `TypeError` for them.
+Objects and resources are not possible yet. A `mixed` parameter throws `TypeError` for them. Only a [direct function](large-values.md) accepts them.
 
 ## Strings are bytes
 

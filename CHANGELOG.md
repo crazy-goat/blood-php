@@ -4,6 +4,7 @@
 
 ### Added
 
+- Direct functions and methods: large strings and arrays stay in PHP memory, as a `php.Ref`.
 - Calls to PHP: `php.call`, the type `callable`, named arguments and arguments by reference.
 - `describe` now gets the module as a parameter, and an extension has a second entry function. `m.class` gets the name and a function that describes the class.
 - Variadic parameters accept unknown named arguments: `args.named`.

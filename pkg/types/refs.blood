@@ -1,0 +1,186 @@
+namespace types
+
+/// The direct functions and the class for tests/refs.php.
+fn refs(mut m: php.Module) needs { php.Php } {
+    m.direct_function("Types\\direct(mixed v): mixed", same)
+    m.direct_function("Types\\direct_info(mixed ...v): string", info)
+    m.direct_function("Types\\direct_defaults(string a = 'ab', array b = [], ?string c = null): string", info)
+    m.direct_function("Types\\direct_bytes(string ...v): int", direct_bytes)
+    m.direct_function("Types\\direct_find(array a, int|string key): mixed", direct_find)
+    m.direct_function("Types\\direct_part(string s, int from, int to): string", part)
+    m.direct_function("Types\\direct_copy(mixed v): mixed", direct_copy)
+    m.direct_function("Types\\direct_rebuild(array a): array", direct_rebuild)
+    m.direct_function("Types\\direct_change(array a, mixed v): array", direct_change)
+    m.direct_function("Types\\direct_change_ref(array &a, mixed v): void", direct_change_ref)
+    m.direct_function("Types\\direct_build(int n): array", direct_build)
+    m.direct_function("Types\\direct_self(): array", direct_self)
+    m.direct_function("Types\\direct_old_element(mixed v): array", old_element)
+    m.direct_function("Types\\direct_map(callable f, array list): array", direct_map)
+    m.direct_function("Types\\direct_after(callable f, mixed &v): mixed", direct_after)
+    m.direct_function("Types\\direct_element_after(callable f, array a): mixed", direct_element_after)
+    m.direct_function("Types\\direct_call(string name, mixed ...args): mixed", direct_call)
+    m.direct_function("Types\\direct_trap(array a): void", direct_trap)
+    m.direct_function("Types\\direct_named(mixed ...v): array", direct_named)
+    m.function("Types\\pushed_items(): array", pushed_items)
+    m.class("Types\\Store", store)
+}
+
+/// The kind and the length of each argument.
+fn info(mut args: php.Args) -> php.Value needs { php.Php } {
+    let out = ""
+    for v in args.items {
+        match v {
+            .Ref(r) => {
+                if r.is_string() || r.is_array() {
+                    let kind = if r.is_string() { "string" } else { "array" }
+                    out.push("$kind ${r.len()};")
+                } else { out.push("other;") }
+            }
+            _ => out.push("scalar;"),
+        }
+    }
+    .Str(std.bytes.of_str(out))
+}
+
+/// The number of bytes in all arguments, also the named ones.
+fn direct_bytes(mut args: php.Args) -> php.Value needs { php.Php } {
+    let sum: u64 = 0
+    for v in args.items { sum += v.ref().len() }
+    for e in args.named.items { sum += e.value.ref().len() }
+    .Int(sum.to_i64())
+}
+
+fn direct_find(mut args: php.Args) -> php.Value needs { php.Php } {
+    let found = match args.items[1] {
+        .Int(n) => args.ref(0).get_int(n),
+        _ => args.ref(0).get(std.text.from_utf8_lossy(args.ref(1).bytes().view_of())),
+    }
+    let .Some(v) = found else { return .Str(std.bytes.of_str("none")) }
+    result(.Some(v))
+}
+
+fn part(mut args: php.Args) -> php.Value needs { php.Php } { .Str(args.ref(0).part(args.int(1).to_u64(), args.int(2).to_u64())) }
+
+fn direct_copy(mut args: php.Args) -> php.Value needs { php.Php } { result(args.ref(0).to_data()) }
+
+/// Reads all elements and adds them to a new array.
+fn direct_rebuild(mut args: php.Args) -> php.Value needs { php.Php } {
+    let out = php.new_ref()
+    let position: u64 = 0
+    while args.ref(0).next(mut position) is .Some(e) {
+        let value = copy(e.value)
+        match e.key {
+            .Int(n) => { out = out.set_int(n, value) }
+            .Str(k) => { out = out.set(std.text.from_utf8_lossy(k.view_of()), value) }
+        }
+    }
+    .Ref(out)
+}
+
+/// Sets "k", then adds an element.
+fn direct_change(mut args: php.Args) -> php.Value needs { php.Php } {
+    let new = copy(args.items[1])
+    .Ref(args.ref(0).set("k", new).push(.Int(7)))
+}
+
+fn direct_change_ref(mut args: php.Args) -> php.Value needs { php.Php } {
+    let new = copy(args.items[1])
+    let out = args.ref(0).push(new)
+    args.set(0, .Ref(out))
+    .Null
+}
+
+fn direct_build(mut args: php.Args) -> php.Value needs { php.Php } {
+    let out = php.new_ref()
+    for i in 0..args.int(0) { out = out.push(.Int(i)) }
+    .Ref(out)
+}
+
+/// An array that contains its earlier states.
+fn direct_self(mut _args: php.Args) -> php.Value needs { php.Php } {
+    let a = php.new_ref().push(.Int(1))
+    let b = a.push(.Ref(a))
+    .Ref(b.push(.Ref(b)))
+}
+
+/// Reads an element, then replaces it in the same array. The old value must stay valid.
+fn old_element(mut args: php.Args) -> php.Value needs { php.Php } {
+    let new = copy(args.items[0])
+    let made = php.new_ref().push(.Str(std.bytes.of_str("first text"))).push(new)
+    let .Some(first) = made.get_int(0) else { return .Null }
+    let .Some(second) = made.get_int(1) else { return .Null }
+    let changed = made.set_int(0, .Int(0)).set_int(1, .Int(1))
+    .Ref(changed.push(first).push(second))
+}
+
+fn direct_map(mut args: php.Args) -> php.Value needs { php.Php } {
+    let out = php.new_ref()
+    let position: u64 = 0
+    while args.ref(1).next(mut position) is .Some(e) {
+        let value = copy(e.value)
+        let .Some(v) = args.callable(0).call_direct([value]) else { return .Thrown }
+        out = out.push(v)
+    }
+    .Ref(out)
+}
+
+/// Gives the value of the variable from before the callback.
+fn direct_after(mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(_) = args.callable(0).call([]) else { return .Thrown }
+    result(.Some(copy(args.items[1])))
+}
+
+/// The same for the first element of an array.
+fn direct_element_after(mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(v) = args.ref(1).get_int(0) else { return .Null }
+    let .Some(_) = args.callable(0).call([]) else { return .Thrown }
+    result(.Some(v))
+}
+
+fn direct_call(mut args: php.Args) -> php.Value needs { php.Php } {
+    result(php.function(std.text.from_utf8_lossy(args.ref(0).bytes().view_of())).call_direct(rest(args)))
+}
+
+fn direct_trap(mut args: php.Args) -> php.Value needs { php.Php } {
+    let _ = args.ref(0).push(.Int(1)).push(.Int(2))
+    assert false
+    .Null
+}
+
+fn direct_named(mut args: php.Args) -> php.Value { .Array(args.named.clone()) }
+
+/// Elements that the extension adds without `push`.
+fn pushed_items(mut _args: php.Args) -> php.Value {
+    let out = php.Array.new()
+    out.push(.Int(1))
+    out.items.push(php.Entry { key: .Int(5), value: .Int(2) })
+    .Array(out)
+}
+
+fn store(mut c: php.Class) needs { php.Php } {
+    c.property("mixed data = 'start'")
+    c.property("array list = []")
+    c.direct_method("swap(mixed v): mixed", store_swap)
+    c.direct_method("add(mixed v): int", store_add)
+    c.direct_method("after(callable f): mixed", store_after)
+    c.direct_static_method("give(mixed v): mixed", same)
+}
+
+fn store_swap(mut this: php.Object, mut args: php.Args) -> php.Value {
+    let old = copy(this.get(0))
+    let new = copy(args.items[0])
+    this.set(0, new)
+    result(.Some(old))
+}
+
+fn store_add(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    let new = copy(args.items[0])
+    let list = this.ref(1).push(new)
+    this.set(1, .Ref(list))
+    .Int(list.len().to_i64())
+}
+
+fn store_after(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(_) = args.callable(0).call([]) else { return .Thrown }
+    result(.Some(copy(this.get(0))))
+}
