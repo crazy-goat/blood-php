@@ -1,0 +1,27 @@
+20108 comparisons OK
+TypeError: types_array(): Argument #1 ($v) must be of type array, int given
+TypeError: types_array(): Argument #1 ($v) must be of type array, null given
+TypeError: types_array(): Argument #1 ($v) must be of type array, string given
+TypeError: types_array(): Argument #1 ($v) must be of type array, ArrayObject given
+TypeError: types_maybe_array(): Argument #1 ($v) must be of type ?array, int given
+ArgumentCountError: types_array() expects exactly 1 argument, 0 given
+TypeError: types_array(): Argument #1 ($v) must contain only null, bool, int, float, string and array values
+TypeError: types_array(): Argument #1 ($v) must contain only null, bool, int, float, string and array values
+TypeError: types_array(): Argument #1 ($v) must not contain more than 256 levels of arrays
+TypeError: types_array(): Argument #1 ($v) must not contain more than 256 levels of arrays
+ValueError: types_summary(): Argument #1 ($numbers) must contain only int values
+Error: types_summary(): Blood trap: integer_overflow in types:types.summary at FILE:LINE
+Function [ <internal:blood_types> function types_array_or_empty ] {
+
+  - Parameters [1] {
+    Parameter #0 [ <optional> array $v = [] ]
+  }
+  - Return [ array ]
+}
+Function [ <internal:blood_types> function types_maybe_array ] {
+
+  - Parameters [1] {
+    Parameter #0 [ <optional> ?array $v = null ]
+  }
+  - Return [ ?array ]
+}

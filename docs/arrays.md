@@ -19,6 +19,13 @@ fn squares(args: php.Args) -> php.Value {
 | Find an int key | `a.get_int(5)` | `$a[5] ?? null` |
 | Find a string key | `a.get("name")` | `$a["name"] ?? null` |
 
+As in PHP, a decimal string key such as `"12"` becomes the int key `12`.
+
+There are two differences from PHP:
+
+- If you set a key two times, `a.len()` and `a.items` contain both elements until PHP gets the array. PHP then keeps the last value.
+- After a first negative key `n`, the next key is `n + 1`, as in PHP 8.3 and later. PHP 8.2 uses `0` in some cases.
+
 `get` and `get_int` look at each element. For many lookups in a large array, first make a `Map`.
 
 An array can hold `null`, `bool`, `int`, `float`, `string` and other arrays. An array with an object throws `TypeError`. An array can have 256 levels.

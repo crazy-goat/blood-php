@@ -6,10 +6,14 @@ Write PHP extensions in [Blood](https://github.com/anomalyco/blood), with no C s
 namespace demo
 
 @export("get_module")
-pub fn get_module() -> std.ffi.MutPtr<u8> {
+pub fn get_module() -> Option<std.ffi.MutPtr<u8>> {
+    provide { php.Runtime, std.Unsafe } { php.load(describe) }
+}
+
+fn describe() -> php.Module {
     let m = php.module("blood_demo", "0.1.0")
     m.function("demo_double", [php.int("n")], .Int, double)
-    provide { php.Runtime, std.Unsafe } { m.register() }
+    m
 }
 
 fn double(args: php.Args) -> php.Value { .Int(args.int(0) * 2) }

@@ -31,10 +31,14 @@ You need these programs:
    namespace demo
 
    @export("get_module")
-   pub fn get_module() -> std.ffi.MutPtr<u8> {
+   pub fn get_module() -> Option<std.ffi.MutPtr<u8>> {
+       provide { php.Runtime, std.Unsafe } { php.load(describe) }
+   }
+
+   fn describe() -> php.Module {
        let m = php.module("blood_demo", "0.1.0")
        m.function("demo_repeat", [php.string("text"), php.int_or("times", 2)], .Str, repeat)
-       provide { php.Runtime, std.Unsafe } { m.register() }
+       m
    }
 
    fn repeat(args: php.Args) -> php.Value {
@@ -63,7 +67,7 @@ You need these programs:
 
 ## What the code does
 
-- PHP calls `get_module` one time, when it loads the extension.
+- PHP calls `get_module` one time, when it loads the extension. `describe` returns the module with its functions.
 - `m.function` describes one PHP function: its name, its parameters, its result type and the Blood function that runs.
 - PHP checks the arguments before `repeat` runs. A wrong type throws `TypeError`.
 

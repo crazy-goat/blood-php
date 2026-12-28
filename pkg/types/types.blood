@@ -1,7 +1,11 @@
 namespace types
 
 @export("get_module")
-pub fn get_module() -> std.ffi.MutPtr<u8> {
+pub fn get_module() -> Option<std.ffi.MutPtr<u8>> {
+    provide { php.Runtime, std.Unsafe } { php.load(types_module) }
+}
+
+fn types_module() -> php.Module {
     let m = php.module("blood_types", "0.1.0")
     m.function("types_scalar", [php.int("i"), php.float("f"), php.bool("b"), php.string("s")], .Str, describe)
     m.function("types_maybe", [php.int("i").nullable(), php.float("f").nullable(), php.bool("b").nullable(), php.string("s").nullable()], .Str, describe)
@@ -23,6 +27,7 @@ pub fn get_module() -> std.ffi.MutPtr<u8> {
     m.function("types_summary", [php.array("numbers")], .Array, summary)
     m.function("types_find", [php.array("v"), php.string("key")], .MaybeStr, find)
     m.function("types_keys", [], .Array, keys)
+    m.function("types_push", [php.array("v"), php.string("key")], .Array, push)
     m.constant("TYPES_INT", .Int(std.i64.MIN))
     m.constant("TYPES_FLOAT", .Float(-0.5))
     m.constant("TYPES_TRUE", .Bool(true))
@@ -32,7 +37,8 @@ pub fn get_module() -> std.ffi.MutPtr<u8> {
     m.constant("TYPES_EMPTY", .Str(Vec.new<u8>()))
     m.class(counter())
     m.class(bag())
-    provide { php.Runtime, std.Unsafe } { m.register() }
+    m.class(end())
+    m
 }
 
 /// All arguments as text. A float shows as its bits.
@@ -87,6 +93,15 @@ fn find(args: php.Args) -> php.Value {
         if v is .Str(text) { return .Str(text.clone()) }
     }
     .Null
+}
+
+/// Sets `key` to null and adds two elements.
+fn push(args: php.Args) -> php.Value {
+    let a = args.array(0).to_owned()
+    a.set(std.text.from_utf8_lossy(args.bytes(1)), .Null)
+    a.push(.Int(1))
+    a.push(.Int(2))
+    .Array(a)
 }
 
 /// Different ways to set keys.

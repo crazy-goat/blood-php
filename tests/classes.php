@@ -68,6 +68,13 @@ namespace {
     foreach ($fails as $what => $f) try { var_dump($f()); } catch (Throwable $e) { echo $what, ': ', get_class($e), ': ', $message($e), "\n"; }
     var_dump($b->open, $b->weight, $b->owner);
     unset($b->limit); $b->items = []; try { $b->put('x'); } catch (Error $e) { echo 'unset: ', $message($e), "\n"; }
+    // Threads share the name of a class, so it must have no reference count.
+    foreach (['Blood\Counter', 'BloodBag', 'ArrayObject'] as $c) debug_zval_dump((new $c)::class);
+    $x = false; $o = new BloodEnd; $o->ended = &$x; unset($o); echo 'destructor: ', var_export($x, true), "\n";
+    // PHP refuses null for `note`, because the reference also has the type float.
+    final class Holder { public float $x = 0.0; }
+    $o = new BloodEnd; $o->note = 0.5; $h = new Holder; $h->x = &$o->note;
+    try { $o->change(); echo "FAIL no TypeError\n"; } catch (TypeError $e) { echo 'refused: ', $e->getMessage(), "\n"; } var_dump($o->note, $o->last); // PHP must not write `last` after the exception.
     $work = function () { for ($i = 0; $i < 30000; $i++) { $o = new Blood\Counter($i, "l$i"); $o->add(); $o->add(); $p = clone $o; $p->add(); (string) $p; try { $p->add(-$i - 99); } catch (Error) {} } };
     $work(); $m = memory_get_usage(); $work(); echo 'memory growth: ', memory_get_usage() - $m, " bytes\n";
     $o = new Blood\Counter; $t = hrtime(true); for ($i = 0; $i < 300000; $i++) $o->count(); $a = (hrtime(true) - $t) / 3e5;

@@ -5,7 +5,7 @@
 | `tests/run.sh` | Builds the extensions and runs all tests with your PHP |
 | `tests/run.sh /path/to/php-fpm` | The same, and the PHP-FPM tests. They need Python 3. |
 | `tests/matrix.sh` | Runs the tests on all PHP versions, NTS and ZTS. It needs Docker. |
-| `tests/matrix.sh 8.3-cli` | The same for one version |
+| `tests/matrix.sh 8.3-nts` | The same for one version |
 | `tools/abi/generate.sh --check` | Compares the version files with the header files of PHP. It needs Docker. |
 
 In a new clone, `blood lint` and `blood test` need the file `pkg/php/php_version.blood`. `pkg/php/build.sh` makes it.
