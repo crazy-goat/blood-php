@@ -75,7 +75,7 @@ pub fn Ref.unset_property(r: Ref, name: str) -> bool needs { Php } { Php.unset_p
 /// The method `name` of the object, for `call`, `call_named`, `call_refs` and `call_direct`.
 pub fn Ref.method(r: Ref, name: str) -> Callable {
     assert r.is_object() // php: the value is not an object
-    Callable { name: name.clone(), value: r.value, type_: r.type_ }
+    Callable { name: .Some(name.clone()), value: r.value, type_: r.type_ }
 }
 
 /// Calls the method `name` of the object. Gives `.None` after an exception.

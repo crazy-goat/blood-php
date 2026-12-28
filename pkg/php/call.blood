@@ -3,9 +3,9 @@ namespace php
 /// A PHP function that Blood can call. It comes from a parameter with the type `callable`, or from
 /// `function`, or from `Ref.method`. It is valid until your function ends.
 pub struct Callable {
-    /// The name of a function or method. `value` and `type_` are the object of a method. For an empty name,
+    /// The name of a function or method. `value` and `type_` are the object of a method. Without a name,
     /// they are the callable from PHP.
-    name: str
+    name: Option<str>
     value: u64
     type_: u32
 }
@@ -73,7 +73,7 @@ pub service Php {
 }
 
 /// The function or static method with this name, for example "strlen" or "Name\\Class::method".
-pub fn function(name: str) -> Callable { Callable { name: name.clone(), value: 0, type_: 0 } }
+pub fn function(name: str) -> Callable { Callable { name: .Some(name.clone()), value: 0, type_: 0 } }
 
 /// Calls the PHP function `name`. Gives `.None` if PHP threw an exception. Then return `.Thrown`.
 pub fn call(name: str, move args: Vec<Data>) -> Option<Data> needs { Php } { function(name).call(args) }
@@ -360,18 +360,18 @@ priv fn PropertyValue.free(v: PropertyValue) needs { Runtime, std.Unsafe } {
 }
 
 /// The name for a message.
-priv fn Callable.text(c: Callable) -> str { if c.name == "" { "callback" } else { c.name.clone() } }
+priv fn Callable.text(c: Callable) -> str { if c.name is .Some(name) { name.clone() } else { "callback" } }
 
 /// The types that a callable from PHP agrees with.
 fn Callable.mask(c: Callable) -> u32 {
-    if c.name != "" { return MAY_BE_CALLABLE | if c.type_ == 0 { MAY_BE_STRING } else { MAY_BE_ARRAY } }
+    if c.name is .Some(_) { return MAY_BE_CALLABLE | if c.type_ == 0 { MAY_BE_STRING } else { MAY_BE_ARRAY } }
     MAY_BE_CALLABLE | (1u32 << (c.type_ % 256))
 }
 
 /// A zval that owns the callable.
 fn Callable.zval(c: Callable) -> Zval needs { Runtime, std.Unsafe } {
-    if c.name != "" {
-        let name = std.bytes.of_str(c.name)
+    if c.name is .Some(text) {
+        let name = std.bytes.of_str(text)
         if c.type_ != 0 {
             let pair = Array.new()
             pair.push(.Ref(Ref { value: c.value, type_: c.type_, own: false }))

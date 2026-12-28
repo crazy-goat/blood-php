@@ -190,7 +190,8 @@ priv fn Reader.type_set(mut r: Reader, result: bool) -> Types {
         else if bits != MAY_BE_BOOL && (out.bits | bits) & MAY_BE_BOOL == MAY_BE_BOOL && bits & MAY_BE_BOOL != 0 && !alone {
             r.fail("write bool in place of true|false")
         }
-        else if bits == MAY_BE_OBJECT && out.classes != "" { r.fail("the type $name is redundant with a class") }
+        else if bits == MAY_BE_OBJECT && (out.classes != "" || out.bits & MAY_BE_STATIC != 0) { r.fail("the type $name is redundant with a class") }
+        else if bits == MAY_BE_STATIC && out.bits & MAY_BE_OBJECT != 0 { r.fail("the type $name is redundant with object") }
         else if !result && bits & (MAY_BE_VOID | MAY_BE_NEVER | MAY_BE_STATIC) != 0 { r.fail("only a result can have the type $name") }
         else if bits == MAY_BE_STATIC && !r.in_class { r.fail("the type static is possible only in a class") }
         // As in PHP, `iterable` is a short form of Traversable|array.
@@ -218,6 +219,7 @@ priv fn Reader.class_type(mut r: Reader, text: str, mut out: Types) {
     for i in (if full { 1u64 } else { 0u64 })..bytes.len() { plain.push(bytes[i]) }
     let name = std.text.from_utf8_lossy(plain.view_of())
     let spaced = plain.contains(92u8)
+    if full && (type_bits(name) != 0 || is_name(name, "self") || is_name(name, "parent")) { r.fail("write $name without a backslash") }
     if is_name(text, "parent") { r.fail("a class has no parent") }
     if is_name(text, "self") {
         if !r.in_class { r.fail("the type self is possible only in a class") }
@@ -454,6 +456,20 @@ test "a wrong signature gives a problem" {
     assert problem_of("f(A\\ b): int") == "the name A\\ is not correct"
     assert problem_of("f(self b): int") == "the type self is possible only in a class"
     assert problem_of("f(): static") == "the type static is possible only in a class"
+    for name in ["int", "SELF", "static", "parent", "iterable", "null", "mixed", "void"] {
+        assert problem_of("f(\\$name b): int") == "write $name without a backslash"
+        assert problem_of("f(A\\$name b): int") == "none"
+    }
+    let .Err(first) = read_signature("f(): static|object", false) else {
+        assert false
+        return
+    }
+    assert first == "the type object is redundant with a class"
+    let .Err(second) = read_signature("f(): object|static", false) else {
+        assert false
+        return
+    }
+    assert second == "the type static is redundant with object"
     assert problem_of("f(parent b): int") == "a class has no parent"
     assert problem_of("f(A b = 1): int") == "the default value of b has a different type"
     assert problem_of("f(?A b = null): int") == "none"

@@ -95,6 +95,7 @@ same('__call', Types\invoke(new Magic, 'any', $o), ['any', [$o]]);
 same('exception', attempt(fn() => Types\invoke($o, 'stop'))[0], 'Exception: stop');
 same('wrong argument', attempt(fn() => Types\invoke($o, 'add', 'x'))[0], attempt(fn() => array_map([$o, 'add'], ['x']))[0]);
 foreach (['none', 'own', ''] as $name) same("no method $name", str_contains(attempt(fn() => Types\invoke($o, $name))[0], 'Error: Invalid callback Test\Child::' . $name), true);
+same('empty name', [str_contains(attempt(fn() => Types\invoke(fn() => 'called', ''))[0], 'Error: Invalid callback Closure::'), str_contains(attempt(fn() => Types\call_name(''))[0], 'Error: Invalid callback ')], [true, true]);
 [$a, $b] = [1, [$o]]; same('references', [Types\invoke_refs($o, 'swap', $a, $b), $a, $b], ['swapped', [$o], 1]);
 $list = [fn() => 1, fn() => 2]; $sorted = new ArrayObject($list); $want = $list; usort($want, fn($x, $y) => $y() <=> $x());
 same('sort a list of closures', Types\sort_by($list, fn($x, $y) => $y() <=> $x()), $want);

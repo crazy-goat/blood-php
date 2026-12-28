@@ -26,7 +26,7 @@ m.function("demo_next_day(DateTimeImmutable day): DateTimeImmutable", next_day)
 
 You can use these types in unions, for example `?DateTime` or `Countable|int`. Write the full name of a class, because there is no `use`.
 
-If the first letter of a class name is small and the name has no namespace, write a backslash before it: `\stdClass`. Because of this rule, PHP can show an error for a wrong name such as `strin`.
+Do not write a backslash before a type of PHP, such as `int` or `self`. If the first letter of a class name is small and the name has no namespace, write a backslash before it: `\stdClass`. Because of this rule, PHP can show an error for a wrong name such as `strin`.
 
 If a class does not exist, PHP does not load it for the check. No object agrees with this type then.
 
@@ -64,6 +64,7 @@ m.function("demo_full_name(object user): string", full_name)
 - `property` copies a string or an array. `property_direct` gives a [`php.Ref`](large-values.md) for it.
 - `o.method("name")` gives a callable for [named arguments and references](calls.md#php-functions).
 - A function sees only public properties. A method of your class also sees the private properties of its own class.
+- `o.call` follows the rules for a callback. For example, `"Base::name"` calls the method of the parent class, but PHP reports that this is deprecated.
 - If the PHP code that calls your function can call a private method, your function can also call it. This is the rule of PHP for callbacks.
 
 ## Make an object
