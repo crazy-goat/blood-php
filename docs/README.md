@@ -24,6 +24,7 @@ Start with [Your first extension](first-extension.md).
 | [Calls to PHP](calls.md) | Callbacks, PHP functions, exceptions |
 | [Errors](errors.md) | Exceptions and traps |
 | [Build](build.md) | Build for your machine and for a different machine |
+| [Your own project](own-project.md) | Use the package outside of this repository, Docker, GitHub Actions |
 | [PHP versions](php-versions.md) | Supported versions, NTS and ZTS, how to add a version |
 | [Tests](testing.md) | Run the tests of this project |
 | [Workflow](workflow.md), [Release](release-workflow.md) | How we develop and release this project |

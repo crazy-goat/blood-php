@@ -72,6 +72,10 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: tests/run.sh "$(ls /usr/sbin/php-fpm*)"
       - run: python3 tests/docs.py
+      - run: python3 tests/project.py
+      - run: python3 tests/project.py --docker
+        env:
+          IMAGES: 8.4-cli 8.2-fpm 8.6-zts
       - if: failure()
         run: tail -n 50 out/test/*.txt
 
