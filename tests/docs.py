@@ -398,7 +398,7 @@ want += "/users/listtrueuse Demo\\LIMIT"
 test += blocks("docs/resources.md", "php")[0]
 want += "2 demo note\nUnknown\n"
 test += blocks("docs/streams.md", "php")[0]
-want += "line 1\nline 2\nline 3\nline 1,line 2,,"
+want += "line 1\nline 2\nline 3\nline 1,line 2,"
 test += "echo demo_first_line(fopen('demo-count://9', 'r'));"
 want += "line 1\n"
 os.makedirs("pkg/demo")

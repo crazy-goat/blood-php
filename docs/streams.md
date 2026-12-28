@@ -42,13 +42,13 @@ m.stream_protocol("demo-count", "Demo\\CountStream")
 
 ```php
 echo file_get_contents('demo-count://3'); // three lines
-foreach (new SplFileObject('demo-count://2') as $line) echo trim($line), ',';
+foreach (file('demo-count://2', FILE_IGNORE_NEW_LINES) as $line) echo $line, ',';
 ```
 
 - `m.stream_protocol(name, class)` connects the protocol with a class of this extension. The name can have letters, digits, `+`, `-` and `.`. The order of the class and the protocol is not important.
 - The class needs the property `mixed context = null`. PHP puts the stream context or `null` there. Without the property, PHP reports a dynamic property as deprecated.
 - Keep the state of the stream in a [Blood value](native-data.md), as in the example. Set it in the constructor.
-- If a method is missing, only the functions that need it fail, with a warning from PHP. For example, `unlink` needs the method `unlink`, and `file_exists` needs `url_stat`.
+- If a method is missing, only the functions that need it fail, with a warning from PHP. For example, `unlink` needs the method `unlink`, and `file_exists` and `SplFileObject` need `url_stat`.
 - `stream_read` must not give more bytes than PHP asked for, usually 8192. PHP ignores the other bytes and shows a warning.
 - An exception or a trap in a method goes to the PHP code that uses the stream.
 
