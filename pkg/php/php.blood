@@ -5,7 +5,30 @@ pub enum Data { Null, Int(i64), Float(f64), Bool(bool), Str(Vec<u8>), Array(Arra
 
 /// The arguments of one call, numbered from 0. The library checks their types before it calls your
 /// function. Optional arguments are always present.
-pub struct Args { items: Vec<Data> }
+pub struct Args {
+    items: Vec<Data>
+    /// True for a parameter by reference.
+    refs: Vec<bool>
+    changed: Vec<bool>
+}
+
+/// Arguments for tests. `set` works for all of them.
+pub fn args(move items: Vec<Data>) -> Args {
+    let n = items.len()
+    Args { items, refs: Vec.filled<bool>(n, true), changed: Vec.filled<bool>(n, false) }
+}
+
+/// The number of arguments. It is larger than the number of parameters if a variadic parameter gets
+/// more than one argument.
+pub fn Args.len(a: Args) -> u64 { a.items.len() }
+
+/// Changes the variable of the caller. Parameter `i` must be by reference, else this traps. PHP gets
+/// the value after your function, but only if the function gives no error.
+pub fn Args.set(mut a: Args, i: u64, move value: Data) {
+    assert a.refs[i] // php: the parameter is not by reference
+    a.items[i] = value
+    a.changed[i] = true
+}
 
 /// Whether argument `i` is null. Check this before you read a parameter that accepts null.
 pub fn Args.is_null(a: Args, i: u64) -> bool { a.items[i] is .Null }
@@ -93,9 +116,9 @@ pub enum Value {
 
 @derive(Copy)
 pub enum Run {
-    Plain(fn(Args) -> Value)
-    Method(fn(mut Object, Args) -> Value)
-    Static(fn(Args) -> Value)
+    Plain(fn(mut Args) -> Value)
+    Method(fn(mut Object, mut Args) -> Value)
+    Static(fn(mut Args) -> Value)
 }
 
 /// `result` is a set of MAY_BE bits, or 0 for no declared type.
@@ -113,7 +136,7 @@ pub fn module(name: str, version: str) -> Module {
 }
 
 /// Adds a function. `signature` is as in PHP: "repeat(string text, int times = 2): string".
-pub fn Module.function(mut m: Module, signature: str, run: fn(Args) -> Value) {
+pub fn Module.function(mut m: Module, signature: str, run: fn(mut Args) -> Value) {
     match read_signature(signature, true) {
         .Ok(s) => m.functions.push(Function { name: s.name, params: s.params, result: s.result, run: .Plain(run) }),
         .Err(problem) => m.fail(signature, problem),

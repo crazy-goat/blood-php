@@ -12,12 +12,19 @@ const MODULE_NUMBER: u64 = 152
 const ARG_SIZE: u64 = 32
 const ARG_MASK: u64 = 16
 const ARG_DEFAULT: u64 = 24
+/// Flags in ARG_MASK, above the type.
+const ARG_BY_REF: u32 = 33554432u32
+const ARG_VARIADIC: u32 = 134217728u32
+const ARG_TYPES: u32 = 33554431u32
 const ZVAL_SIZE: u64 = 16
 const ZVAL_TYPE: u64 = 8
 /// Position of the first argument in zend_execute_data.
 const FIRST_ARG: u64 = 80
 /// zend_execute_data.This.u2.num_args
 const NUM_ARGS: u64 = 44
+/// zend_execute_data.This.u1.type_info
+const CALL_INFO: u64 = 40
+const CALL_EXTRA_NAMED: u32 = 134217728u32
 const CALL_FUNC: u64 = 24
 const CALL_THIS: u64 = 32
 /// The caller.
@@ -42,6 +49,8 @@ const IS_STRING_EX: u32 = 262u32
 const IS_ARRAY_EX: u32 = 775u32
 /// zend_reference.val
 const REFERENCE_VAL: u64 = 8
+/// zend_reference.sources: 0 if no typed property uses the reference.
+const REFERENCE_SOURCES: u64 = 24
 const ARRAY_FLAGS: u64 = 8
 /// Address of the elements: zvals in a packed array, else buckets.
 const ARRAY_DATA: u64 = 16
@@ -65,22 +74,29 @@ const ACC_FINAL: u32 = 32u32
 const ACC_NO_DYNAMIC_PROPERTIES: u32 = 8192u32
 const ACC_STRICT_TYPES: u32 = 0x80000000u32
 const MAY_BE_NULL: u32 = 2u32
+const MAY_BE_FALSE: u32 = 4u32
+const MAY_BE_TRUE: u32 = 8u32
 const MAY_BE_BOOL: u32 = 12u32
 const MAY_BE_LONG: u32 = 16u32
 const MAY_BE_DOUBLE: u32 = 32u32
 const MAY_BE_STRING: u32 = 64u32
 const MAY_BE_ARRAY: u32 = 128u32
 const MAY_BE_VOID: u32 = 16384u32
+const MAY_BE_NEVER: u32 = 131072u32
+/// `mixed`, with objects and resources.
+const MAY_BE_ANY: u32 = 1022u32
+/// The types that Data can hold.
+const MAY_BE_DATA: u32 = 254u32
 const MAY_BE_SCALAR: u32 = 124u32
 const E_DEPRECATED: i32 = 8192
 const E_CORE_ERROR: i32 = 16
 const E_CORE_WARNING: i32 = 32
 
 @derive(Copy)
-struct Handler { run: fn(Args) -> Value }
+struct Handler { run: fn(mut Args) -> Value }
 
 @derive(Copy)
-struct MethodHandler { run: fn(mut Object, Args) -> Value }
+struct MethodHandler { run: fn(mut Object, mut Args) -> Value }
 
 /// Before the zend_function_entry table: for a class, its Property records, their number and their
 /// Default records. For the module, its Class records and their number, then its Constant records
@@ -139,6 +155,9 @@ pub extern service Runtime {
     fn emalloc(size: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "_emalloc";
     /// Converts `arg` to one of the types in `mask` by the rules of PHP. False for a wrong type.
     fn convert(mask: u32, arg: std.ffi.Ptr<u8>, strict: bool, internal: bool) -> bool = "zend_verify_scalar_type_hint";
+    fn extra_named_error() = "zend_unexpected_extra_named_error";
+    /// Checks the types of the properties that use the reference, then releases the old value. It takes `value`.
+    fn assign(reference: std.ffi.Ptr<u8>, mut value: Zval) -> i32 = "zend_try_assign_typed_ref";
     fn count_error(min: u32, max: u32) = "zend_wrong_parameters_count_error";
     fn new_array(size: u32) -> std.ffi.MutPtr<u8> = "_zend_new_array";
     fn set_int(array: std.ffi.MutPtr<u8>, key: i64, mut value: Zval) -> std.ffi.MutPtr<u8> = "zend_hash_index_update";
@@ -245,15 +264,19 @@ fn run_entry(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
         let mask = if declared == 0 { MAY_BE_VOID } else { declared }
         if get_u64(handler, HANDLER_METHOD) == 0 {
             let run = std.ffi.Ptr.from_raw<Handler>(handler).read().run
-            give_back(ex, ret.raw(), mask, run(args))
+            let value = run(mut args)
+            if value_mask(value) & mask != 0 && !write_refs(ex, args) { return }
+            give_back(ex, ret.raw(), mask, value)
             return
         }
         let this = get_u64(ex, CALL_THIS)
         // No PHP code runs between this read and the write below.
         let .Some(object) = read_object(ex, this, functions - HEADER_SIZE) else { return }
         let run = std.ffi.Ptr.from_raw<MethodHandler>(handler).read().run
-        let value = run(mut object, args)
-        if value_mask(value) & mask != 0 && !write_object(ex, class, this, functions - HEADER_SIZE, object) { return }
+        let value = run(mut object, mut args)
+        if value_mask(value) & mask != 0 {
+            if !write_object(ex, class, this, functions - HEADER_SIZE, object) || !write_refs(ex, args) { return }
+        }
         give_back(ex, ret.raw(), mask, value)
     }
 }
@@ -297,6 +320,20 @@ priv fn write_object(ex: u64, class: u64, object: u64, header: u64, from: Object
         Runtime.update_property(std.ffi.Ptr.from_raw<u8>(class), std.ffi.Ptr.from_raw<u8>(object), std.ffi.Ptr.from_raw<u8>(get_u64(at, 0)), std.ffi.CSize.from_u64(get_u64(at, PROPERTY_LEN)), mut value)
         Runtime.release(mut value)
         // PHP can refuse the value, for example because of a reference from a property with a different type.
+        if has_exception() { return false }
+    }
+    true
+}
+
+/// Writes the changed arguments to the variables of the caller. Returns false after a PHP exception.
+priv fn write_refs(ex: u64, args: Args) -> bool needs { Runtime, Threads, std.Unsafe } {
+    for i in 0..args.items.len() {
+        // PHP can call the function with fewer arguments than parameters, or without a reference.
+        if !args.changed[i] || i >= get_u32(ex, NUM_ARGS).to_u64() { continue }
+        let slot = ex + FIRST_ARG + i * ZVAL_SIZE
+        if get_u8(slot, ZVAL_TYPE) != IS_REFERENCE { continue }
+        let value = new_zval(args.items[i])
+        let _ = Runtime.assign(std.ffi.Ptr.from_raw<u8>(get_u64(slot, 0)), mut value)
         if has_exception() { return false }
     }
     true
@@ -348,32 +385,52 @@ priv fn same_text(a: u64, b: u64) -> bool needs { std.Unsafe } {
 /// Copies the arguments and adds the missing optional ones, or returns `.None` after a PHP exception.
 priv fn read_args(ex: u64, entry: u64, defaults: u64) -> Option<Args> needs { Runtime, Version, Threads, std.Unsafe } {
     let given = get_u32(ex, NUM_ARGS)
-    let max = get_u32(entry, 24)
     let info = get_u64(entry, 16)
+    let params = get_u32(entry, 24)
+    let variadic = get_u32(info, params.to_u64() * ARG_SIZE + ARG_MASK) & ARG_VARIADIC != 0
+    let max = if variadic { std.u32.MAX } else { params }
     let min = get_u64(info, 0).to_u32()
     if given < min || given > max {
         Runtime.count_error(min, max)
         return .None
     }
-    let strict = strict_caller(ex)
-    let items = Vec.new<Data>()
-    for i in 0..given {
-        let .Some(arg) = read_arg(ex, info + (i.to_u64() + 1) * ARG_SIZE, i + 1, strict) else { return .None }
-        items.push(arg)
+    if get_u32(ex, CALL_INFO) & CALL_EXTRA_NAMED != 0 {
+        Runtime.extra_named_error()
+        return .None
     }
-    for i in given..max { items.push(default_arg(defaults + i.to_u64() * DEFAULT_SIZE)) }
-    .Some(Args { items })
+    let strict = strict_caller(ex)
+    let out = Args { items: Vec.new<Data>(), refs: Vec.new<bool>(), changed: Vec.new<bool>() }
+    for i in 0..given {
+        // All arguments of a variadic parameter use its description.
+        let at = info + (if i < params { i + 1 } else { params }).to_u64() * ARG_SIZE
+        let .Some(arg) = read_arg(ex, at, i + 1, strict) else { return .None }
+        out.add(arg, at)
+    }
+    let named = if variadic { params - 1 } else { params }
+    for i in given..named { out.add(default_arg(defaults + i.to_u64() * DEFAULT_SIZE), info + (i.to_u64() + 1) * ARG_SIZE) }
+    .Some(out)
+}
+
+/// `info` describes the parameter of the argument.
+priv fn Args.add(mut a: Args, move value: Data, info: u64) needs { std.Unsafe } {
+    a.items.push(value)
+    a.refs.push(get_u32(info, ARG_MASK) & ARG_BY_REF != 0)
+    a.changed.push(false)
 }
 
 priv fn read_arg(ex: u64, info: u64, num: u32, strict: bool) -> Option<Data> needs { Runtime, Version, Threads, std.Unsafe } {
-    let zval = ex + FIRST_ARG + (num - 1).to_u64() * ZVAL_SIZE
-    let mask = get_u32(info, ARG_MASK)
+    let slot = ex + FIRST_ARG + (num - 1).to_u64() * ZVAL_SIZE
+    let reference = if get_u8(slot, ZVAL_TYPE) == IS_REFERENCE { get_u64(slot, 0) } else { 0 }
+    let zval = if reference != 0 { reference + REFERENCE_VAL } else { slot }
+    let mask = get_u32(info, ARG_MASK) & ARG_TYPES
     let arg = std.ffi.Ptr.from_raw<u8>(zval)
     let t = get_u8(zval, ZVAL_TYPE)
     let accepted = mask & (1u32 << t.to_u32()) != 0
-    if t == IS_NULL && !accepted && !strict && mask & MAY_BE_SCALAR != 0 { return null_arg(ex, info, mask, num) }
-    // PHP converts only to a scalar type.
-    if !accepted && !(mask & MAY_BE_ARRAY == 0 && Runtime.convert(mask, arg, strict, true)) {
+    if t == IS_NULL && !accepted && !strict && null_becomes_scalar(mask) { return null_arg(ex, info, mask, num) }
+    // PHP converts only to a scalar type. As in PHP, a conversion also changes the variable of a reference,
+    // but not if a typed property uses it.
+    let convertible = t != IS_NULL && mask & MAY_BE_SCALAR != 0 && (reference == 0 || get_u64(reference, REFERENCE_SOURCES) == 0)
+    if !accepted && !(convertible && Runtime.convert(mask, arg, strict, true)) {
         let given = c_text(Version.type_name(arg).raw())
         argument_type_error(num, "must be of type ${type_text(mask)}, $given given")
         return .None
@@ -387,6 +444,10 @@ priv fn read_arg(ex: u64, info: u64, num: u32, strict: bool) -> Option<Data> nee
     }
 }
 
+priv fn null_becomes_scalar(mask: u32) -> bool {
+    mask & (MAY_BE_LONG | MAY_BE_DOUBLE | MAY_BE_STRING) != 0 || mask & MAY_BE_BOOL == MAY_BE_BOOL
+}
+
 /// PHP still accepts null for a scalar parameter of an internal function, but it is deprecated.
 priv fn null_arg(ex: u64, info: u64, mask: u32, num: u32) -> Option<Data> needs { Runtime, Threads, std.Unsafe } {
     let name = c_text(get_u64(info, 0))
@@ -394,9 +455,10 @@ priv fn null_arg(ex: u64, info: u64, mask: u32, num: u32) -> Option<Data> needs 
     Runtime.report(E_DEPRECATED, format.view_of())
     // An error handler can throw.
     if has_exception() { return .None }
-    if mask & MAY_BE_STRING != 0 { return .Some(.Str(Vec.new<u8>())) }
+    // The order of types is as in the conversions of PHP.
     if mask & MAY_BE_LONG != 0 { return .Some(.Int(0)) }
     if mask & MAY_BE_DOUBLE != 0 { return .Some(.Float(0.0)) }
+    if mask & MAY_BE_STRING != 0 { return .Some(.Str(Vec.new<u8>())) }
     .Some(.Bool(false))
 }
 
@@ -423,15 +485,26 @@ priv fn strict_caller(ex: u64) -> bool needs { std.Unsafe } {
     func != 0 && get_u32(func, FUNC_FLAGS) & ACC_STRICT_TYPES != 0
 }
 
-/// A parameter type as PHP writes it.
+/// A type as PHP writes it.
 fn type_text(mask: u32) -> str {
-    let type_ = if mask & MAY_BE_NULL != 0 { mask - MAY_BE_NULL } else { mask }
-    let name = if type_ == MAY_BE_LONG { "int" }
-        else if type_ == MAY_BE_DOUBLE { "float" }
-        else if type_ == MAY_BE_BOOL { "bool" }
-        else if type_ == MAY_BE_ARRAY { "array" }
-        else { "string" }
-    if type_ == mask { name } else { "?$name" }
+    if mask == MAY_BE_ANY { return "mixed" }
+    let names = Vec.new<str>()
+    if mask & MAY_BE_ARRAY != 0 { names.push("array") }
+    if mask & MAY_BE_STRING != 0 { names.push("string") }
+    if mask & MAY_BE_LONG != 0 { names.push("int") }
+    if mask & MAY_BE_DOUBLE != 0 { names.push("float") }
+    if mask & MAY_BE_BOOL == MAY_BE_BOOL { names.push("bool") }
+    else if mask & MAY_BE_FALSE != 0 { names.push("false") }
+    else if mask & MAY_BE_TRUE != 0 { names.push("true") }
+    let null = mask & MAY_BE_NULL != 0
+    if null && names.len() == 1 { return "?${names[0]}" }
+    if null { names.push("null") }
+    let out = ""
+    for name in names {
+        if out != "" { out.push("|") }
+        out.push(name)
+    }
+    out
 }
 
 /// The text at `from`, up to its NUL.
@@ -442,10 +515,11 @@ priv fn c_text(from: u64) -> str needs { Runtime, std.Unsafe } {
 }
 
 @derive(Copy)
-enum ArrayProblem { Element, Depth }
+enum ArrayProblem { Value, Element, Depth }
 
 priv fn ArrayProblem.text(p: ArrayProblem) -> str {
     match p {
+        .Value => "must be of type ${type_text(MAY_BE_DATA)}",
         .Element => "must contain only null, bool, int, float, string and array values",
         .Depth => "must not contain more than $MAX_DEPTH levels of arrays",
     }
@@ -491,7 +565,7 @@ priv fn read_data(zval: u64, depth: u32) -> Result<Data, ArrayProblem> needs { R
     if t == IS_LONG { return .Ok(.Int(get_i64(zval, 0))) }
     if t == IS_DOUBLE { return .Ok(.Float(get_f64(zval, 0))) }
     if t == IS_STRING { return .Ok(.Str(string_bytes(get_u64(zval, 0)))) }
-    if t != IS_ARRAY { return .Err(.Element) }
+    if t != IS_ARRAY { return .Err(if depth == 0 { .Value } else { .Element }) }
     match read_array(get_u64(zval, 0), depth + 1) {
         .Ok(a) => .Ok(.Array(a)),
         .Err(problem) => .Err(problem),
@@ -601,7 +675,7 @@ priv fn value_mask_of(value: Data) -> u32 {
         .Null => MAY_BE_NULL,
         .Int(_) => MAY_BE_LONG,
         .Float(_) => MAY_BE_DOUBLE,
-        .Bool(_) => MAY_BE_BOOL,
+        .Bool(v) => if v { MAY_BE_TRUE } else { MAY_BE_FALSE },
         .Str(_) => MAY_BE_STRING,
         .Array(_) => MAY_BE_ARRAY,
     }
@@ -613,7 +687,7 @@ priv fn value_mask(value: Value) -> u32 {
         .Null => MAY_BE_NULL | MAY_BE_VOID,
         .Int(_) => MAY_BE_LONG,
         .Float(_) => MAY_BE_DOUBLE,
-        .Bool(_) => MAY_BE_BOOL,
+        .Bool(v) => if v { MAY_BE_TRUE } else { MAY_BE_FALSE },
         .Str(_) => MAY_BE_STRING,
         .Array(_) => MAY_BE_ARRAY,
         _ => 0u32,
@@ -868,7 +942,9 @@ priv fn arg_table(params: Vec<Param>, result: u32) -> u64 needs { Runtime, std.U
     for i in 0..params.len() {
         let at = table + (i + 1) * ARG_SIZE
         put_u64(at, 0, permanent_text(params[i].name))
-        put_u32(at, ARG_MASK, params[i].types)
+        let by_ref = if params[i].by_ref { ARG_BY_REF } else { 0u32 }
+        let variadic = if params[i].variadic { ARG_VARIADIC } else { 0u32 }
+        put_u32(at, ARG_MASK, params[i].types | by_ref | variadic)
         if params[i].default is .Some(v) { put_u64(at, ARG_DEFAULT, permanent_text(php_literal(v))) }
     }
     table
@@ -876,7 +952,7 @@ priv fn arg_table(params: Vec<Param>, result: u32) -> u64 needs { Runtime, std.U
 
 priv fn required_count(params: Vec<Param>) -> u64 {
     let n = params.len()
-    while n > 0 && params[n - 1].default.is_some() { n -= 1 }
+    while n > 0 && (params[n - 1].default.is_some() || params[n - 1].variadic) { n -= 1 }
     n
 }
 

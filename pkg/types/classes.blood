@@ -24,7 +24,7 @@ fn counter() -> php.Class {
     c
 }
 
-fn construct(mut this: php.Object, args: php.Args) -> php.Value {
+fn construct(mut this: php.Object, mut args: php.Args) -> php.Value {
     if args.int(0) < 0 { return .BadArg { arg: 0u32, message: "must be greater than or equal to 0" } }
     this.set(COUNT, .Int(args.int(0)))
     if !args.is_null(1) { this.set(LABEL, .Str(args.items[1].bytes().to_vec())) }
@@ -32,7 +32,7 @@ fn construct(mut this: php.Object, args: php.Args) -> php.Value {
 }
 
 /// Adds the step `times` times and remembers the old count.
-fn add(mut this: php.Object, args: php.Args) -> php.Value {
+fn add(mut this: php.Object, mut args: php.Args) -> php.Value {
     let old = this.int(COUNT)
     let log = this.array(HISTORY).to_owned()
     log.push(.Int(old))
@@ -44,24 +44,24 @@ fn add(mut this: php.Object, args: php.Args) -> php.Value {
     .Int(this.int(COUNT))
 }
 
-fn count(mut this: php.Object, _args: php.Args) -> php.Value { .Int(this.int(COUNT)) }
+fn count(mut this: php.Object, mut _args: php.Args) -> php.Value { .Int(this.int(COUNT)) }
 
-fn history(mut this: php.Object, _args: php.Args) -> php.Value { .Array(this.array(HISTORY).to_owned()) }
+fn history(mut this: php.Object, mut _args: php.Args) -> php.Value { .Array(this.array(HISTORY).to_owned()) }
 
-fn reset(mut this: php.Object, _args: php.Args) -> php.Value {
+fn reset(mut this: php.Object, mut _args: php.Args) -> php.Value {
     this.set(COUNT, .Int(0))
     this.set(HISTORY, .Array(php.Array.new()))
     this.set(NOTE, .Null)
     .Null
 }
 
-fn to_string(mut this: php.Object, _args: php.Args) -> php.Value {
+fn to_string(mut this: php.Object, mut _args: php.Args) -> php.Value {
     let label = std.text.from_utf8_lossy(this.bytes(LABEL))
     let n = this.int(COUNT)
     .Str(std.bytes.of_str("$label: $n"))
 }
 
-fn sum(args: php.Args) -> php.Value {
+fn sum(mut args: php.Args) -> php.Value {
     let n: i64 = 0
     for e in args.array(0).items { n += e.value.int() }
     .Int(n)
@@ -94,18 +94,18 @@ fn end() -> php.Class {
 }
 
 /// Changes two properties. PHP can refuse the first one.
-fn change(mut this: php.Object, _args: php.Args) -> php.Value {
+fn change(mut this: php.Object, mut _args: php.Args) -> php.Value {
     this.set(1, .Null)
     this.set(2, .Int(1))
     .Null
 }
 
-fn destruct(mut this: php.Object, _args: php.Args) -> php.Value {
+fn destruct(mut this: php.Object, mut _args: php.Args) -> php.Value {
     this.set(0, .Bool(true))
     .Null
 }
 
-fn put(mut this: php.Object, args: php.Args) -> php.Value {
+fn put(mut this: php.Object, mut args: php.Args) -> php.Value {
     if !this.is_null(4) && this.array(0).len().to_i64() >= this.int(4) { return .Bool(false) }
     let items = this.array(0).to_owned()
     items.push(args.items[0].clone())
@@ -114,15 +114,15 @@ fn put(mut this: php.Object, args: php.Args) -> php.Value {
     .Bool(true)
 }
 
-fn has_owner(mut this: php.Object, _args: php.Args) -> php.Value { .Bool(this.is_set(3)) }
+fn has_owner(mut this: php.Object, mut _args: php.Args) -> php.Value { .Bool(this.is_set(3)) }
 
-fn break_type(mut this: php.Object, _args: php.Args) -> php.Value {
+fn break_type(mut this: php.Object, mut _args: php.Args) -> php.Value {
     this.set(2, .Float(9.0))
     this.set(1, .Int(5))
     .Null
 }
 
-fn break_trap(mut this: php.Object, _args: php.Args) -> php.Value {
+fn break_trap(mut this: php.Object, mut _args: php.Args) -> php.Value {
     this.set(2, .Float(9.0))
     this.set(3, .Str(Vec.new<u8>()))
     .Int(this.int(1))
@@ -130,7 +130,43 @@ fn break_trap(mut this: php.Object, _args: php.Args) -> php.Value {
 
 test "a method changes its object" {
     let o = php.object([.Int(5), .Int(2), .Null, .Array(php.Array.new()), .Null])
-    assert add(mut o, php.Args { items: [.Int(3)] }) is .Int(11)
+    let args = php.args([.Int(3)])
+    assert add(mut o, mut args) is .Int(11)
     assert o.int(COUNT) == 11
     assert o.array(HISTORY).len() == 1
+}
+
+/// The class for tests/parameters.php: references, variadic methods and all kinds of property types.
+fn mixer() -> php.Class {
+    let c = php.class("Types\\Mixer")
+    c.property("int|string|null union = 1")
+    c.property("mixed any = 'any'")
+    c.property("null nothing = null")
+    c.property("true yes = true")
+    c.property("string|false maybe = false")
+    c.method("swap(int number, mixed &value): mixed", swap)
+    c.method("fill(mixed new, mixed &...vars): int", fill_method)
+    c.method("fail(mixed &value): int", fail_method)
+    c.static_method("replace(int|string &v, mixed new): mixed", replace)
+    c.static_method("fill_all(mixed new, mixed &...vars): int", fill)
+    c
+}
+
+/// Exchanges the value of a property and a variable.
+fn swap(mut this: php.Object, mut args: php.Args) -> php.Value {
+    let i = args.int(0).to_u64()
+    let old = copy(this.get(i))
+    let new = copy(args.items[1])
+    this.set(i, new)
+    args.set(1, old)
+    .Int(args.len().to_i64())
+}
+
+fn fill_method(mut _this: php.Object, mut args: php.Args) -> php.Value { fill(mut args) }
+
+/// Changes a property and a variable, then gives an error.
+fn fail_method(mut this: php.Object, mut args: php.Args) -> php.Value {
+    this.set(0, .Int(99))
+    args.set(0, .Int(99))
+    .Error("no change")
 }

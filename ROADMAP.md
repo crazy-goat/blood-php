@@ -15,8 +15,8 @@ The steps go from the easiest to the most difficult. Each step is one change. A 
 | 3 | Clear errors: the function name and the cause in place of `Blood trap` | done |
 | 4 | Constants of a module | done |
 | 5 | Functions described with a PHP signature: `"repeat(string text, int times = 2): string"` | done |
-| 6 | Union types, `mixed`, by-reference and variadic parameters | |
-| 7 | Calls from Blood to PHP functions and callables | |
+| 6 | Union types, `mixed`, by-reference and variadic parameters | done |
+| 7 | Calls from Blood to PHP functions and callables, unknown named arguments | |
 | 8 | PHP values without a copy: large strings and arrays | |
 | 9 | Objects as arguments and results: properties, methods, `new` | |
 | 10 | Exceptions: throw any class, catch, exception classes of the module | |

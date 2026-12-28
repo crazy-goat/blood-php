@@ -14,7 +14,7 @@ fn describe() -> php.Module {
 }
 
 /// Counts the bytes that are equal to `byte`.
-fn count_byte(args: php.Args) -> php.Value {
+fn count_byte(mut args: php.Args) -> php.Value {
     let byte = args.int(1)
     if byte < 0 || byte > 255 { return .BadArg { arg: 1u32, message: "must be between 0 and 255" } }
     let n: i64 = 0
@@ -25,7 +25,7 @@ fn count_byte(args: php.Args) -> php.Value {
 }
 
 /// Reverses the bytes, not the characters.
-fn reverse(args: php.Args) -> php.Value {
+fn reverse(mut args: php.Args) -> php.Value {
     let data = args.bytes(0)
     let out = Vec.with_capacity<u8>(data.len())
     for i in 0..data.len() { out.push(data[data.len() - 1 - i]) }

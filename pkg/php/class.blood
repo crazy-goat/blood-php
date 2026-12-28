@@ -22,9 +22,9 @@ pub fn Class.property(mut c: Class, signature: str) {
 
 /// Adds a public method, for example "add(int times = 1): int" or "__construct(int start = 0)".
 /// `run` of a constructor returns `.Null`, or an error.
-pub fn Class.method(mut c: Class, signature: str, run: fn(mut Object, Args) -> Value) { c.add(signature, .Method(run)) }
+pub fn Class.method(mut c: Class, signature: str, run: fn(mut Object, mut Args) -> Value) { c.add(signature, .Method(run)) }
 
-pub fn Class.static_method(mut c: Class, signature: str, run: fn(Args) -> Value) { c.add(signature, .Static(run)) }
+pub fn Class.static_method(mut c: Class, signature: str, run: fn(mut Args) -> Value) { c.add(signature, .Static(run)) }
 
 priv fn Class.add(mut c: Class, signature: str, run: Run) {
     match read_signature(signature, false) {

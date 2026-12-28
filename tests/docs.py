@@ -25,13 +25,26 @@ if os.path.exists("pkg/demo"):
 
 package, extension = blocks("docs/first-extension.md", "blood")
 readme = blocks("README.md", "blood")[0]
+functions = blocks("docs/functions.md", "blood")
 extension = extension.replace(
     "    m\n}",
     '    m.function("demo_double(int n): int", double)\n'
     '    m.function("demo_squares(array a): array", squares)\n'
-    "    m.class(counter())\n" + textwrap.indent(blocks("docs/constants.md", "blood")[0], "    ") + "    m\n}",
+    '    m.function("demo_kind(int|string|null v): string", kind)\n'
+    + textwrap.indent(functions[2] + functions[4], "    ")
+    + "    m.class(counter())\n"
+    + textwrap.indent(blocks("docs/constants.md", "blood")[0], "    ")
+    + "    m\n}",
 )
-parts = [extension, readme[readme.index("fn double") :], *blocks("docs/arrays.md", "blood"), *blocks("docs/classes.md", "blood")]
+parts = [
+    extension,
+    readme[readme.index("fn double") :],
+    functions[0],
+    functions[1],
+    functions[3],
+    *blocks("docs/arrays.md", "blood"),
+    *blocks("docs/classes.md", "blood"),
+]
 # A mistake in the description must stop PHP with a message. The first two messages are in the documentation.
 broken_starts = {
     'm.function("demo_repeat(strin text): string", repeat)': (
@@ -47,7 +60,8 @@ $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
 try { demo_repeat("a", -1); } catch (ValueError $e) { echo $e->getMessage(), " "; }
 """
 test += "echo DEMO_LIMIT, ' ', \\Demo\\VERSION;"
-want = "abababxx 42 [1,4,9] 7 demo_repeat(): Argument #2 ($times) must be greater than or equal to 0 100 1.2"
+test += "echo ' ', demo_kind(null), demo_kind('1'), demo_split('AB', $p), json_encode($p), demo_sum(1, 2, 3);"
+want = "abababxx 42 [1,4,9] 7 demo_repeat(): Argument #2 ($times) must be greater than or equal to 0 100 1.2 nullstring2[65,66]6"
 os.makedirs("pkg/demo")
 try:
     with open("pkg/demo/package.blood", "w", encoding="utf-8") as f:

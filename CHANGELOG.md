@@ -4,6 +4,8 @@
 
 ### Added
 
+- Union types, `mixed`, `null`, `true`, `false` and `never`.
+- Parameters by reference, with `args.set`, and variadic parameters. The functions of an extension now have the parameter `mut args: php.Args`.
 - PHP signatures describe functions, methods and properties: `m.function("repeat(string text, int times = 2): string", repeat)`.
 - The `php` package: functions with `int`, `float`, `bool`, `string` and `array`, optional parameters, `null`, and simple classes. Array keys and destructors work as in PHP.
 - PHP 8.2, 8.3, 8.4, 8.5 and 8.6, NTS and ZTS, on Linux (x86-64, arm64) and macOS (Apple silicon).

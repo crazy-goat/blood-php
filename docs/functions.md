@@ -14,6 +14,7 @@ repeat(string text, int times = 2): string
 - The result type is necessary. For a function without a result, write `: void`.
 - The name of a function can have a namespace: `"Demo\\repeat(string text): string"`.
 - Put optional parameters after the required ones.
+- A parameter can be [by reference](#references) or [variadic](#variadic-parameters).
 
 If a signature is wrong, PHP does not start. It shows the signature and the problem:
 
@@ -30,11 +31,33 @@ Fatal error: The extension did not start: "demo_repeat(strin text): string": the
 | `bool` | `args.bool(0)` | `.Bool(true)` | `true`, `false` |
 | `string` | `args.bytes(0)` | `.Str(bytes)` | `'text'`, `"line\n"` |
 | `array` | `args.array(0)` | `.Array(array)` | `[]` |
+| `null` | | `.Null` | `null` |
 | `void` | | `.Null` | |
+| `never` | | an error | |
 
 Arguments have numbers from 0. Write a number as a decimal number. Constants of your module and expressions cannot be default values.
 
+`true` and `false` are also types. Only a result can be `void` or `never`.
+
 PHP converts arguments with its usual rules. For example, `"12"` becomes `12` for an `int` parameter. With `declare(strict_types=1)`, PHP throws `TypeError`.
+
+## Union types
+
+A type can be a union, for example `int|string|null`. `mixed` accepts all types. Use `match` to find the type of the argument:
+
+```blood
+fn kind(mut args: php.Args) -> php.Value {
+    let name = match args.items[0] {
+        .Int(_) => "int",
+        .Str(_) => "string",
+        .Null => "null",
+        _ => "other",
+    }
+    .Str(std.bytes.of_str(name))
+}
+```
+
+Objects and resources are not possible yet. A `mixed` parameter throws `TypeError` for them.
 
 ## Strings are bytes
 
@@ -49,3 +72,43 @@ A PHP string can hold any bytes, so Blood gets bytes and not text. To get text, 
 ## Optional parameters
 
 Your function always gets all arguments, because the package adds the default values. Named arguments also work.
+
+## References
+
+Write `&` before the name of a parameter. `args.set` then changes the variable of the caller:
+
+```blood
+fn split(mut args: php.Args) -> php.Value {
+    let parts = php.Array.new()
+    for b in args.bytes(0) { parts.push(.Int(b.to_i64())) }
+    let count = parts.len().to_i64()
+    args.set(1, .Array(parts))
+    .Int(count)
+}
+```
+
+```blood
+m.function("demo_split(string text, mixed &parts = null): int", split)
+```
+
+- PHP gets the new value after your function. If the function gives an error, the variable does not change.
+- PHP checks the type only before the call. For a variable that has no value yet, use `mixed` or a type with `null`.
+- If a typed property uses the variable, PHP checks the new value and can throw `TypeError`. The variables of the earlier parameters then keep their new values.
+
+## Variadic parameters
+
+The last parameter can accept any number of arguments. Write `...` before its name:
+
+```blood
+fn sum(mut args: php.Args) -> php.Value {
+    let sum: i64 = 0
+    for i in 0..args.len() { sum += args.int(i) }
+    .Int(sum)
+}
+```
+
+```blood
+m.function("demo_sum(int ...numbers): int", sum)
+```
+
+`args.len()` is the number of all arguments. A variadic parameter can also be by reference: `mixed &...vars`. A variadic parameter does not accept unknown named arguments.

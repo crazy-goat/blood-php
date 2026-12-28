@@ -41,7 +41,7 @@ You need these programs:
        m
    }
 
-   fn repeat(args: php.Args) -> php.Value {
+   fn repeat(mut args: php.Args) -> php.Value {
        if args.int(1) < 0 { return .BadArg { arg: 1u32, message: "must be greater than or equal to 0" } }
        let out = Vec.new<u8>()
        for _ in 0..args.int(1) {
