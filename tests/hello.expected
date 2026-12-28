@@ -1,0 +1,5 @@
+int(3)
+string(5) "doolB"
+string(0) ""
+int(5000000)
+blood_count_byte(): Argument #2 ($byte) must be between 0 and 255

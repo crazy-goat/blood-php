@@ -1,6 +1,6 @@
 <?php
 // Calls the blood_types extension with many values and prints the results.
-// test_types.expected holds the output of the same extension written in C.
+// types.expected holds the output of the same extension written in C.
 set_error_handler(function ($n, $m) { echo "  [$n] $m\n"; return true; });
 class S { function __toString() { return '12'; } }
 function call(string $f, array $a): void {

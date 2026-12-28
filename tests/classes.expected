@@ -1,0 +1,52 @@
+3028 comparisons OK
+bool(true)
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+bool(true)
+bool(true)
+object(BloodBag)#27 (5) {
+  ["items"]=>
+  array(4) {
+    [0]=>
+    string(1) "a"
+    [1]=>
+    string(1) "b"
+    [2]=>
+    string(1) "c"
+    [3]=>
+    string(1) "d"
+  }
+  ["open"]=>
+  bool(true)
+  ["weight"]=>
+  float(2.5)
+  ["owner"]=>
+  string(2) "me"
+  ["limit"]=>
+  NULL
+}
+type: Error: The extension method set property $open to a value of a wrong type
+trap: Error: Blood trap
+object in array: Error: Property $items must contain only null, bool, int, float, string and array values
+extra argument: ArgumentCountError: BloodBag::put() expects exactly 1 argument, 0 given
+object(BloodBag)#19 (4) {
+  ["items"]=>
+  array(0) {
+  }
+  ["open"]=>
+  bool(true)
+  ["weight"]=>
+  float(1.5)
+  ["owner"]=>
+  uninitialized(string)
+  ["limit"]=>
+  int(3)
+}
+dynamic property: Error: Cannot create dynamic property BloodBag::$other
+bool(true)
+float(2.5)
+string(2) "me"
+unset: Blood trap
+memory growth: 0 bytes

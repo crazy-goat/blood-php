@@ -1,0 +1,4 @@
+types_wrong_result: The extension function returned a value of a wrong type
+types_null_result: The extension function returned a value of a wrong type
+bool(true)
+memory growth: 0 bytes

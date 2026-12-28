@@ -1,5 +1,5 @@
 <?php
-// Prints the result of unusual calls. The output must be the same for both versions of the extension.
+// Prints the result of unusual calls. arguments.expected holds the output of experiments/with-c.
 class S { function __toString() { return 'żó'; } }
 class T { function __toString(): string { throw new Exception('from __toString'); } }
 set_error_handler(function ($n, $m) { echo "  [$n] $m\n"; return true; });

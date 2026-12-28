@@ -59,7 +59,7 @@ class Fpm:
             f.write(f"[global]\nerror_log={log}\ndaemonize=no\n[www]\nlisten={sock}\npm=static\npm.max_children={children}\ncatch_workers_output=yes\n")
         args = [fpm, "-n", "-F", "-y", f"{work}/fpm.conf"]
         if os.geteuid() == 0: args.append("-R")
-        for e in ("hello", "types"): args += ["-d", f"extension={os.path.dirname(here)}/out/{e}.so"]
+        for e in ("hello", "types"): args += ["-d", f"extension={os.path.dirname(os.path.dirname(here))}/out/{e}.so"]
         args += ["-d", f"opcache.enable={int(opcache)}", "-d", "display_errors=1", "-d", "html_errors=0"]
         self.p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.wait()
