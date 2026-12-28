@@ -20,6 +20,8 @@ const MODULE_NUMBER: u64 = 152
 const ARG_SIZE: u64 = 32
 const ARG_CLASSES: u64 = 8
 const ARG_MASK: u64 = 16
+/// Space that PHP does not use: a type with `resource`, which PHP code cannot write. PHP sees no type.
+const ARG_HIDDEN: u64 = 20
 const ARG_DEFAULT: u64 = 24
 /// Flags in ARG_MASK, above the type.
 const ARG_BY_REF: u32 = 33554432u32
@@ -78,6 +80,10 @@ const CALLABLE_SILENT: u32 = 2u32
 const IS_STRING_EX: u32 = 262u32
 const IS_ARRAY_EX: u32 = 775u32
 const IS_OBJECT_EX: u32 = 776u32
+const IS_RESOURCE: u8 = 9u8
+const IS_RESOURCE_EX: u32 = 265u32
+/// zend_resource.ptr
+const RESOURCE_POINTER: u64 = 24
 /// zend_object.ce
 const OBJECT_CLASS: u64 = 16
 const OBJECT_HANDLERS: u64 = 24
@@ -141,6 +147,7 @@ const MAY_BE_DOUBLE: u32 = 32u32
 const MAY_BE_STRING: u32 = 64u32
 const MAY_BE_ARRAY: u32 = 128u32
 const MAY_BE_OBJECT: u32 = 256u32
+const MAY_BE_RESOURCE: u32 = 512u32
 const MAY_BE_STATIC: u32 = 32768u32
 const MAY_BE_CALLABLE: u32 = 4096u32
 const MAY_BE_VOID: u32 = 16384u32
@@ -165,6 +172,7 @@ const E_CORE_WARNING: i32 = 32
 /// Default records, and the position of the class. For the module, its Class records and their number, then its Constant records
 /// and their number.
 const HEADER_SIZE: u64 = 80
+const HEADER_RESOURCES: u64 = 72
 const HEADER_COUNT: u64 = 8
 const HEADER_DEFAULTS: u64 = 16
 const HEADER_CLASS: u64 = 24
@@ -381,6 +389,15 @@ pub extern service Runtime {
     @c_symbol("php_ext_clone_object")
     fn clone_object() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8>>;
 
+    /// Gives the number of the type.
+    fn resource_type(end: std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>, persistent: Option<std.ffi.Ptr<u8>>, name: std.ffi.Ptr<u8>, module: i32) -> i32 = "zend_register_list_destructors_ex";
+    fn new_resource(pointer: std.ffi.Ptr<u8>, kind: i32) -> std.ffi.Ptr<u8> = "zend_register_resource";
+    /// Throws a TypeError and gives 0 if the value is not an open resource of this type.
+    fn fetch_resource(mut value: Zval, name: std.ffi.Ptr<u8>, kind: i32) -> Option<std.ffi.Ptr<u8>> = "zend_fetch_resource_ex";
+    fn close_resource(resource: std.ffi.Ptr<u8>) = "zend_list_close";
+    @c_symbol("php_ext_end_resource")
+    fn end_resource() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>;
+
     @c_symbol("php_ext_operator")
     fn operator() -> std.ffi.CFn<fn(u8, std.ffi.MutPtr<u8>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>) -> i32>;
     @c_symbol("php_ext_compare")
@@ -490,6 +507,10 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
         run_handler(ret, describe)
         return 1
     }
+    if call == CALL_RESOURCE {
+        run_resource(ret, describe)
+        return 1
+    }
     if is_native_call(call) {
         run_native(call, ret, describe)
         return 1
@@ -534,7 +555,7 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     if has_exception() { return 1 }
     // A constructor has no declared result type.
     let info = get_u64(entry, 16)
-    let declared = get_u32(info, ARG_MASK) & ARG_TYPES
+    let declared = type_mask(info)
     let classes = get_u64(info, ARG_CLASSES)
     let mask = if declared == 0 && classes == 0 { MAY_BE_VOID } else { declared }
     let fits = value_mask(value) & mask != 0
@@ -727,6 +748,12 @@ priv fn read_named(ex: u64, info: u64, given: u32, strict: bool, direct: bool, m
     true
 }
 
+/// The types that the parameter or the result accepts.
+priv fn type_mask(info: u64) -> u32 needs { std.Unsafe } {
+    let hidden = get_u32(info, ARG_HIDDEN)
+    if hidden != 0 { hidden } else { get_u32(info, ARG_MASK) & ARG_TYPES }
+}
+
 /// `info` describes the parameter of the argument.
 priv fn Args.add(mut a: Args, move value: Data, info: u64) needs { std.Unsafe } {
     a.items.push(value)
@@ -738,7 +765,7 @@ priv fn Args.add(mut a: Args, move value: Data, info: u64) needs { std.Unsafe } 
 priv fn read_arg(ex: u64, slot: u64, info: u64, num: u32, strict: bool, direct: bool) -> Option<Data> needs { Runtime, Version, Threads, std.Unsafe } {
     let reference = if get_u8(slot, ZVAL_TYPE) == IS_REFERENCE { get_u64(slot, 0) } else { 0 }
     let zval = if reference != 0 { reference + REFERENCE_VAL } else { slot }
-    let mask = get_u32(info, ARG_MASK) & ARG_TYPES
+    let mask = type_mask(info)
     let arg = std.ffi.Ptr.from_raw<u8>(zval)
     let t = get_u8(zval, ZVAL_TYPE)
     let classes = get_u64(info, ARG_CLASSES)
@@ -858,11 +885,14 @@ fn class_name(class: u64) -> str needs { Runtime, std.Unsafe } {
 /// A type as PHP writes it. `classes` is the address of the class names, or 0.
 priv fn type_text(mask: u32, classes: u64) -> str needs { Runtime, std.Unsafe } {
     if mask == MAY_BE_ANY { return "mixed" }
+    // As in PHP, which has no `?resource`.
+    if mask == MAY_BE_RESOURCE | MAY_BE_NULL { return "resource or null" }
     let names = Vec.new<str>()
     if classes != 0 { names.push(c_text(classes)) }
     if mask & MAY_BE_STATIC != 0 { names.push("static") }
     if mask & MAY_BE_CALLABLE != 0 { names.push("callable") }
     if mask & MAY_BE_OBJECT != 0 { names.push("object") }
+    if mask & MAY_BE_RESOURCE != 0 { names.push("resource") }
     if mask & MAY_BE_ARRAY != 0 { names.push("array") }
     if mask & MAY_BE_STRING != 0 { names.push("string") }
     if mask & MAY_BE_LONG != 0 { names.push("int") }
@@ -1180,6 +1210,7 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
     set_u64(table - HEADER_SIZE, HEADER_ROW_COUNT, m.rows.len())
     set_u64(module, MODULE_INFO, Runtime.info().raw())
     set_u64(table - HEADER_SIZE, HEADER_HOOKS, m.hooks)
+    set_u64(table - HEADER_SIZE, HEADER_RESOURCES, resource_table(m.resources))
     set_u64(module, MODULE_SHUTDOWN, Runtime.shutdown().raw())
     set_u64(module, MODULE_REQUEST_START, Runtime.request_start().raw())
     set_u64(module, MODULE_REQUEST_END, Runtime.request_end().raw())
@@ -1284,6 +1315,7 @@ fn register_entry(number: i32) -> i32 {
                 return 2
             }
         }
+        register_resources(header, number)
         for i in 0..get_u64(header, HEADER_CONSTANT_COUNT) {
             register_constant(get_u64(header, HEADER_CONSTANTS) + i * CONSTANT_SIZE, number)
         }
@@ -1584,6 +1616,12 @@ fn interned_string(from: u64, len: u64) -> u64 needs { Runtime, Pointers, std.Un
 
 /// PHP makes a class name for reflection from the text of the names.
 priv fn set_type(info: u64, mask: u32, classes: str) needs { Runtime, std.Unsafe } {
+    let types = mask & ARG_TYPES
+    if types & MAY_BE_RESOURCE != 0 && types != MAY_BE_ANY {
+        set_u32(info, ARG_HIDDEN, types)
+        set_u32(info, ARG_MASK, mask ^ types)
+        return
+    }
     if classes != "" { set_u64(info, ARG_CLASSES, permanent_text(classes)) }
     set_u32(info, ARG_MASK, if classes != "" { mask | TYPE_CLASS_TEXT } else { mask })
 }

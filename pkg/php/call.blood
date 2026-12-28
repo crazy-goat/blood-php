@@ -88,6 +88,18 @@ pub service Php {
     fn native(_object: Ref) -> u64 { 0 }
     /// Gives the box to the object. False if its class has no native value.
     fn keep_native(_object: Ref, _raw: u64) -> bool { true }
+    /// Gives the box to a new resource. `.None` for an unknown type.
+    fn new_resource(_name: str, _raw: u64) -> Option<Ref> {
+        let _ = no_php()
+        .None
+    }
+    /// The box with the Blood value of the resource, or 0 after an exception.
+    fn resource(_r: Ref, _name: str) -> u64 { no_php() }
+    fn use_resource(_r: Ref, _used: bool) { let _ = no_php() }
+    fn close_resource(_r: Ref) -> bool {
+        let _ = no_php()
+        false
+    }
     fn caught() -> Option<Ref> {
         let _ = no_php()
         .None
@@ -364,6 +376,46 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
         let slot = native_slot(object.value)
         if slot == 0 { return false }
         set_u64(slot, 0, raw)
+        true
+    }
+
+    fn new_resource(name: str, raw: u64) -> Option<Ref> {
+        let table = resource_types()
+        let .Some(position) = resource_position(table, name) else { return .None }
+        let block = Runtime.emalloc(std.ffi.CSize.from_u64(RESOURCE_BLOCK)).raw()
+        set_u64(block, 0, raw)
+        set_u64(block, RESOURCE_KIND, position)
+        set_u64(block, RESOURCE_USED, 0)
+        let made = Zval { value: Runtime.new_resource(std.ffi.Ptr.from_raw<u8>(block), resource_number(table, position)).raw(), type_: IS_RESOURCE_EX, extra: 0 }
+        hold(current_call(), made)
+        .Some(Ref { value: made.value, type_: made.type_, own: false })
+    }
+
+    fn resource(r: Ref, name: str) -> u64 {
+        if has_exception() { return 0 }
+        let table = resource_types()
+        let .Some(position) = resource_position(table, name) else {
+            throw_error("The extension has no resource type $name")
+            return 0
+        }
+        let value = Zval { value: r.value, type_: r.type_, extra: 0 }
+        // PHP throws the TypeError.
+        let .Some(block) = Runtime.fetch_resource(mut value, std.ffi.Ptr.from_raw<u8>(get_u64(table, 8 + position * RESOURCE_RECORD_SIZE)), resource_number(table, position)) else { return 0 }
+        get_u64(block.raw(), 0)
+    }
+
+    fn use_resource(r: Ref, used: bool) {
+        // A closed resource has no block.
+        let block = get_u64(r.value, RESOURCE_POINTER)
+        if block != 0 { set_u64(block, RESOURCE_USED, if used { 1 } else { 0 }) }
+    }
+
+    fn close_resource(r: Ref) -> bool {
+        if get_u64(get_u64(r.value, RESOURCE_POINTER), RESOURCE_USED) != 0 {
+            throw_error(RESOURCE_BUSY)
+            return false
+        }
+        Runtime.close_resource(std.ffi.Ptr.from_raw<u8>(r.value))
         true
     }
 

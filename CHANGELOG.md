@@ -8,6 +8,7 @@
 
 ### Added
 
+- Resources with a Blood value: `m.resource`, `php.new_resource`, `with_resource` and `close_resource`. A signature can have the type `resource`.
 - Attributes in signatures: `"demo_login(#[SensitiveParameter] string password): bool"`, also on classes, properties and constants. A class can be an attribute.
 - Operators, comparison and casts for objects: `c.operators`, `c.compare` and `c.casts`.
 - Blood values in objects: `c.native`, `c.native_with_clone`, `set_native` and `with_native`. PHP frees the value with the object.

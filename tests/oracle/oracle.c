@@ -258,7 +258,47 @@ static void amount_register(void) {
     amount_handlers.cast_object = amount_cast;
 }
 
-PHP_MINIT_FUNCTION(oracle) { REGISTER_INI_ENTRIES(); amount_register(); return SUCCESS; }
+/* The same resources as in pkg/types/resources.blood. */
+static int le_text, le_number;
+static void text_end(zend_resource *r) { zend_string_release((zend_string *) r->ptr); }
+ZEND_BEGIN_ARG_INFO_EX(ai_text_open, 0, 0, 1) ZEND_ARG_TYPE_INFO(0, text, IS_STRING, 0) ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_INFO_EX(ai_text_file, 0, 0, 1) ZEND_ARG_INFO(0, file) ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_INFO_EX(ai_text_maybe, 0, 0, 0) ZEND_ARG_INFO_WITH_DEFAULT_VALUE(0, file, "null") ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(ai_text_read, 0, 1, IS_STRING, 0) ZEND_ARG_INFO(0, file) ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(ai_text_close, 0, 1, IS_VOID, 0) ZEND_ARG_INFO(0, file) ZEND_END_ARG_INFO()
+ZEND_BEGIN_ARG_INFO_EX(ai_number_open, 0, 0, 0) ZEND_END_ARG_INFO()
+PHP_FUNCTION(text_open)
+{
+    zend_string *s;
+    ZEND_PARSE_PARAMETERS_START(1, 1) Z_PARAM_STR(s) ZEND_PARSE_PARAMETERS_END();
+    RETURN_RES(zend_register_resource(zend_string_copy(s), le_text));
+}
+PHP_FUNCTION(number_open) { ZEND_PARSE_PARAMETERS_NONE(); RETURN_RES(zend_register_resource(NULL, le_number)); }
+PHP_FUNCTION(text_read)
+{
+    zval *z; zend_string *s;
+    ZEND_PARSE_PARAMETERS_START(1, 1) Z_PARAM_RESOURCE(z) ZEND_PARSE_PARAMETERS_END();
+    if (!(s = zend_fetch_resource(Z_RES_P(z), "types text", le_text))) RETURN_THROWS();
+    RETURN_STR_COPY(s);
+}
+PHP_FUNCTION(text_close)
+{
+    zval *z;
+    ZEND_PARSE_PARAMETERS_START(1, 1) Z_PARAM_RESOURCE(z) ZEND_PARSE_PARAMETERS_END();
+    if (!zend_fetch_resource(Z_RES_P(z), "types text", le_text)) RETURN_THROWS();
+    zend_list_close(Z_RES_P(z));
+}
+PHP_FUNCTION(text_same)
+{
+    zval *z = NULL;
+    ZEND_PARSE_PARAMETERS_START(0, 1) Z_PARAM_OPTIONAL Z_PARAM_RESOURCE_OR_NULL(z) ZEND_PARSE_PARAMETERS_END();
+    if (z) RETURN_COPY(z);
+}
+
+PHP_MINIT_FUNCTION(oracle) { REGISTER_INI_ENTRIES(); amount_register();
+    le_text = zend_register_list_destructors_ex(text_end, NULL, "types text", module_number);
+    le_number = zend_register_list_destructors_ex(NULL, NULL, "types number", module_number);
+    return SUCCESS; }
 PHP_MSHUTDOWN_FUNCTION(oracle) { UNREGISTER_INI_ENTRIES(); return SUCCESS; }
 PHP_MINFO_FUNCTION(oracle)
 {
@@ -274,7 +314,10 @@ static const zend_function_entry functions[] = {
     PHP_FE(blood_count_byte, ai_count_byte) PHP_FE(blood_reverse, ai_reverse) PHP_FE(blood_levenshtein, ai_levenshtein)
     PHP_FE(types_scalar, ai_scalar) PHP_FE(types_maybe, ai_maybe) PHP_FE(types_optional, ai_optional) PHP_FE(types_special, ai_special)
     PHP_FE(types_int, ai_types_int) PHP_FE(types_float, ai_types_float) PHP_FE(types_bool, ai_types_bool) PHP_FE(types_string, ai_types_string)
-    PHP_FE(types_void, ai_void) PHP_FE_END
+    PHP_FE(types_void, ai_void)
+    ZEND_NS_NAMED_FE("Types", text_open, ZEND_FN(text_open), ai_text_open) ZEND_NS_NAMED_FE("Types", text_read, ZEND_FN(text_read), ai_text_read)
+    ZEND_NS_NAMED_FE("Types", text_close, ZEND_FN(text_close), ai_text_close) ZEND_NS_NAMED_FE("Types", text_same, ZEND_FN(text_same), ai_text_maybe)
+    ZEND_NS_NAMED_FE("Types", number_open, ZEND_FN(number_open), ai_number_open) PHP_FE_END
 };
 
 /* The name appears in the reflection output of the types test. */
