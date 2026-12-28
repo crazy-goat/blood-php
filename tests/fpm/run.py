@@ -176,8 +176,8 @@ def flat_blocks(lows):
     return sum(b - a <= 4096 for a, b in zip(lows, lows[1:], strict=False))
 
 
-# The C library takes and gives back 10 to 35 MB at once or in some rounds, so one block can grow without a leak.
-# A leak grows in all blocks.
+# The C library takes and gives back up to about 75 MB between two blocks, so some blocks can grow without a leak.
+# A steady leak grows in all blocks.
 FLAT = 2
 BLOCKS = 8
 assert flat_blocks([n * 100 * 200 for n in range(BLOCKS)]) == 0, "200 KB in each round"
