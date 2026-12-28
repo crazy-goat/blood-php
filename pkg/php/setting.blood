@@ -1,0 +1,231 @@
+namespace php
+
+// Settings in php.ini, and the section of the extension in phpinfo().
+
+/// `kind` is IS_LONG, IS_DOUBLE, IS_FALSE for a bool, or IS_STRING. `access` says where the setting can change.
+struct Setting { name: str, access: u8, kind: u8, bytes: Vec<u8>, checked: bool }
+
+/// ZEND_INI_ALL, ZEND_INI_PERDIR | ZEND_INI_SYSTEM and ZEND_INI_SYSTEM.
+const SETTING_ALL: u8 = 7u8
+const SETTING_FOLDER: u8 = 6u8
+const SETTING_SYSTEM: u8 = 4u8
+
+/// In place of the position of a class in a Task: PHP asks for the check of a setting.
+const CHECKS_SETTING: u64 = 18446744073709551615
+
+/// Adds a setting, for example `m.setting("demo.limit", .Int(100))`. The default value gives the type.
+/// PHP code can change it with `ini_set`. "system demo.limit" can change only in php.ini, and
+/// "perdir demo.limit" also for one folder.
+pub fn Module.setting(mut m: Module, name: str, move default: Data) {
+    if !m.task.running { m.add_setting(name, default, false) }
+}
+
+/// The same with a check. If `check` gives false, PHP keeps the old value, or the default value at the start.
+/// PHP can run `check` before the first request, so it cannot call PHP.
+pub fn Module.checked_setting(mut m: Module, name: str, move default: Data, check: (Data) -> bool) {
+    if m.task.running {
+        if m.task.class == CHECKS_SETTING && m.task.here() { m.task.result = .Some(.Bool(check(m.task.args.items[0]))) }
+        return
+    }
+    if !check(default) { m.fail(name, "the check refuses the default value") }
+    m.add_setting(name, default, true)
+}
+
+/// Adds a line to the section of the extension in `phpinfo()`.
+pub fn Module.info(mut m: Module, name: str, value: str) {
+    if m.task.running { return }
+    m.rows.push(Row { name: name.clone(), value: value.clone() })
+}
+
+pub struct Row { name: str, value: str }
+
+priv fn Module.add_setting(mut m: Module, text: str, move default: Data, checked: bool) {
+    let access = SETTING_ALL
+    let name = text
+    let words = std.text.split(text, " ")
+    if words.len() == 2 && (words[0] == "system" || words[0] == "perdir") {
+        access = if words[0] == "system" { SETTING_SYSTEM } else { SETTING_FOLDER }
+        name = words[1]
+    }
+    if name == "" { m.fail(text, "the name of the setting is missing") }
+    for b in std.bytes.of_str(name) {
+        let right = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8 || b == 46u8 || b == 45u8
+        if !right { m.fail(text, "the name of a setting has only letters, digits and the characters _ . -") }
+    }
+    for other in m.settings {
+        if other.name == name { m.fail(text, "the extension already has this setting") }
+    }
+    let (kind, value) = match default {
+        .Int(n) => (IS_LONG, "$n"),
+        .Bool(b) => (IS_FALSE, if b { "1" } else { "0" }),
+        .Float(x) => {
+            if x.is_nan() || x.is_infinite() { m.fail(text, "a setting cannot be NAN or INF") }
+            (IS_DOUBLE, "$x")
+        }
+        .Str(_) => (IS_STRING, ""),
+        _ => {
+            m.fail(text, "a setting is an int, a float, a bool or a string")
+            (IS_STRING, "")
+        }
+    }
+    let bytes = if default is .Str(b) { b.clone() } else { std.bytes.of_str(value) }
+    m.settings.push(Setting { name: name.clone(), access, kind, bytes, checked })
+}
+
+/// The value of a setting of PHP or of an extension. An `int` can have the letters K, M and G, as in php.ini.
+pub fn setting_int(name: str) -> i64 needs { Php } { setting(name, IS_LONG).int() }
+
+pub fn setting_float(name: str) -> f64 needs { Php } { setting(name, IS_DOUBLE).float() }
+
+pub fn setting_bool(name: str) -> bool needs { Php } { setting(name, IS_FALSE).bool() }
+
+pub fn setting_bytes(name: str) -> Vec<u8> needs { Php } { setting(name, IS_STRING).bytes().to_vec() }
+
+/// Whether PHP has the setting. The other functions trap for a setting that does not exist.
+pub fn has_setting(name: str) -> bool needs { Php } { Php.setting(name, IS_STRING) is .Some(_) }
+
+priv fn setting(name: str, kind: u8) -> Data needs { Php } {
+    if Php.setting(name, kind) is .Some(value) { return value }
+    assert false // php: PHP does not have the setting
+    .Null
+}
+
+// zend_ini_entry_def
+
+const SETTING_SIZE: u64 = 64
+const SETTING_CHANGE: u64 = 8
+const SETTING_RECORD: u64 = 16
+const SETTING_VALUE: u64 = 40
+const SETTING_DISPLAY: u64 = 48
+const SETTING_VALUE_LEN: u64 = 56
+const SETTING_NAME_LEN: u64 = 60
+const SETTING_ACCESS: u64 = 62
+
+/// For a change of a setting: the kind of the value, then the position of its check plus 1, or 0.
+const CHANGE_SIZE: u64 = 16
+
+/// `describe` gets this in place of a call, and the address of a Check.
+const CALL_CHECK: u64 = 1
+/// A check: its position, the kind of the value, the zend_string, and the answer.
+const CHECK_KIND: u64 = 8
+const CHECK_VALUE: u64 = 16
+const CHECK_ANSWER: u64 = 24
+const CHECK_SIZE: u64 = 32
+
+/// The table for zend_register_ini_entries.
+fn setting_table(settings: Vec<Setting>) -> u64 needs { Runtime, std.Unsafe } {
+    let table = permanent((settings.len() + 1) * SETTING_SIZE)
+    let changes = permanent((settings.len() + 1) * CHANGE_SIZE)
+    let checks: u64 = 0
+    for i in 0..settings.len() {
+        let at = table + i * SETTING_SIZE
+        let change = changes + i * CHANGE_SIZE
+        set_u64(change, 0, settings[i].kind.to_u64())
+        if settings[i].checked {
+            checks += 1
+            set_u64(change, 8, checks)
+        }
+        set_u64(at, 0, permanent_text(settings[i].name))
+        set_u64(at, SETTING_CHANGE, Runtime.change_setting().raw())
+        set_u64(at, SETTING_RECORD, change)
+        set_u64(at, SETTING_VALUE, permanent_bytes(settings[i].bytes.view_of()))
+        if settings[i].kind == IS_FALSE { set_u64(at, SETTING_DISPLAY, Runtime.display_bool().raw()) }
+        set_u32(at, SETTING_VALUE_LEN, settings[i].bytes.len().to_u32())
+        std.ffi.MutPtr.from_raw<u16>(at + SETTING_NAME_LEN).write(settings[i].name.len().to_u16())
+        std.ffi.MutPtr.from_raw<u8>(at + SETTING_ACCESS).write(settings[i].access)
+    }
+    table
+}
+
+/// PHP calls this for each new value, also at the start. A status other than 0 refuses the value.
+@c_fn("php_ext_change_setting")
+fn change_setting(entry: std.ffi.Ptr<u8>, value: Option<std.ffi.Ptr<u8>>, change: std.ffi.Ptr<u8>, _b: Option<std.ffi.Ptr<u8>>, _c: Option<std.ffi.Ptr<u8>>, _stage: i32) -> i32 {
+    provide { Runtime, std.Unsafe } {
+        let .Some(text) = value else { return 0 }
+        let kind = get_u64(change.raw(), 0)
+        // It shows a warning for a wrong number, as for an extension in C.
+        if kind == IS_LONG.to_u64() { let _ = Runtime.parse_int_warn(text, std.ffi.Ptr.from_raw<u8>(get_u64(entry.raw(), 0))) }
+        let check = get_u64(change.raw(), 8)
+        if check == 0 { return 0 }
+        let at = Runtime.calloc(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(CHECK_SIZE)).raw()
+        set_u64(at, 0, check - 1)
+        set_u64(at, CHECK_KIND, kind)
+        set_u64(at, CHECK_VALUE, text.raw())
+        if Runtime.describe(CALL_CHECK, at) == 0 {
+            let format = c_format("The check of the setting ${std.text.from_utf8_lossy(string_bytes(get_u64(entry.raw(), 0)).view_of())} failed: Blood ${c_text(Runtime.trap_message().raw())}")
+            Runtime.report(E_WARNING, format.view_of())
+        }
+        let right = get_u64(at, CHECK_ANSWER) == 1
+        Runtime.free(std.ffi.MutPtr.from_raw<u8>(at))
+        if right { 0 } else { -1 }
+    }
+}
+
+/// Runs the check at the address `at`.
+fn run_check(at: u64, describe: (mut Module) -> ()) needs { Runtime, std.Unsafe } {
+    let value = setting_data(get_u64(at, CHECK_VALUE), get_u64(at, CHECK_KIND).to_u8())
+    let m = new_module(Task { running: true, class: CHECKS_SETTING, function: 0, left: get_u64(at, 0), args: args([value]), object: object([]), result: .None })
+    describe(mut m)
+    if m.task.result is .Some(.Bool(right)) {
+        if right { set_u64(at, CHECK_ANSWER, 1) }
+    }
+}
+
+/// The value of a setting from its text, by the rules of PHP.
+fn setting_data(text: u64, kind: u8) -> Data needs { Runtime, std.Unsafe } {
+    let at = std.ffi.Ptr.from_raw<u8>(text)
+    if kind == IS_LONG {
+        let problem: u64 = 0
+        let n = Runtime.parse_int(at, mut problem)
+        if problem != 0 {
+            let message = Zval { value: problem, type_: IS_STRING_EX, extra: 0 }
+            Runtime.release(mut message)
+        }
+        return .Int(n)
+    }
+    if kind == IS_DOUBLE { return .Float(Runtime.parse_float(std.ffi.Ptr.from_raw<u8>(text + STRING_VAL), .None)) }
+    if kind == IS_FALSE { return .Bool(Runtime.parse_bool(at)) }
+    .Str(string_bytes(text))
+}
+
+/// PHP calls this when the process ends.
+@c_fn("php_ext_shutdown")
+fn shutdown_entry(_type: i32, number: i32) -> i32 {
+    provide { Runtime } { Runtime.remove_settings(number) }
+    0
+}
+
+/// PHP calls this for phpinfo() and `php --ri`.
+@c_fn("php_ext_info")
+fn info_entry(module: std.ffi.Ptr<u8>) {
+    provide { Runtime, std.Unsafe } {
+        let header = get_u64(module.raw(), MODULE_FUNCTIONS) - HEADER_SIZE
+        let title = with_nul("${c_text(get_u64(module.raw(), 32))} support")
+        let enabled = with_nul("enabled")
+        Runtime.table_start()
+        Runtime.table_header(2, title.view_of(), enabled.view_of(), .None, .None, .None, .None, .None, title.view_of(), enabled.view_of())
+        info_row("Version", c_text(get_u64(module.raw(), MODULE_VERSION)))
+        for i in 0..get_u64(header, HEADER_ROW_COUNT) {
+            let at = get_u64(header, HEADER_ROWS) + i * 16
+            info_row(c_text(get_u64(at, 0)), c_text(get_u64(at, 8)))
+        }
+        Runtime.table_end()
+        Runtime.display_settings(module)
+    }
+}
+
+priv fn info_row(name: str, value: str) needs { Runtime } {
+    let left = with_nul(name)
+    let right = with_nul(value)
+    Runtime.table_row(2, left.view_of(), right.view_of(), .None, .None, .None, .None, .None, left.view_of(), right.view_of())
+}
+
+/// Address of two C texts for each row.
+fn row_table(rows: Vec<Row>) -> u64 needs { Runtime, std.Unsafe } {
+    let out = permanent((rows.len() + 1) * 16)
+    for i in 0..rows.len() {
+        set_u64(out + i * 16, 0, permanent_text(rows[i].name))
+        set_u64(out + i * 16, 8, permanent_text(rows[i].value))
+    }
+    out
+}

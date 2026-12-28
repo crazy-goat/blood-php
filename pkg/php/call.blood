@@ -70,6 +70,10 @@ pub service Php {
         let _ = no_php()
         .None
     }
+    fn setting(_name: str, _kind: u8) -> Option<Data> {
+        let _ = no_php()
+        .None
+    }
     fn set_static_property(_class: str, _name: str, move _value: Data) -> bool {
         let _ = no_php()
         false
@@ -286,6 +290,14 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
         let out: Option<Data> = if direct { .Some(ref_data(frame, at, true)) } else { read_data(frame, at, true, 0) }
         if out is .None { throw_error("$class::$$$name $TOO_DEEP") }
         out
+    }
+
+    fn setting(name: str, kind: u8) -> Option<Data> {
+        let text = Zval { value: new_string(std.bytes.of_str(name).view_of()), type_: IS_STRING_EX, extra: 0 }
+        let found = Runtime.setting(std.ffi.Ptr.from_raw<u8>(text.value))
+        Runtime.release(mut text)
+        let .Some(value) = found else { return .None }
+        .Some(setting_data(value.raw(), kind))
     }
 
     fn set_static_property(class: str, name: str, move value: Data) -> bool {

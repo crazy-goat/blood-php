@@ -19,6 +19,13 @@ function work(): void {
 class Text { function __construct(public Closure $f) {} function __toString(): string { return ($this->f)(); } }
 $n = (int) ($_GET['n'] ?? 1);
 switch ($_GET['action']) {
+    // The settings of the pool, and a change that must end with the request.
+    case 'settings':
+        need(Types\settings()[0] === 4096 && Types\settings()[7] === 'pool' && Types\settings()[8] === 9, 'settings of the pool: ' . json_encode(Types\settings()));
+        need(ini_set('blood_types.int', '1') === false && ini_set('blood_types.positive', '-1') === false && ini_set('blood_types.positive', '8') === '9' && Types\settings()[8] === 8, 'ini_set');
+        ob_start(); phpinfo(INFO_MODULES); $info = ob_get_clean();
+        need(str_contains($info, '<tr><td class="e">Library </td><td class="v">Blood &amp; PHP 100% </td></tr>') && str_contains($info, '<td class="v">a &lt;b&gt; text</td>'), 'phpinfo');
+        break;
     case 'trap':
         for ($i = 0; $i < $n; $i++) try { types_summary([PHP_INT_MAX, 1]); need(false, 'no trap'); } catch (Error $e) { need(preg_match('/^types_summary\(\): Blood trap: integer_overflow in .* at \S+\.blood:\d+$/', $e->getMessage()) === 1, 'trap'); }
         break;

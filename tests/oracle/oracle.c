@@ -3,6 +3,7 @@
  * versions. It is one module, so load it in place of both extensions. */
 #include "php.h"
 #include "zend_smart_str.h"
+#include "ext/standard/info.h"
 #include <inttypes.h>
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(ai_count_byte, 0, 2, IS_LONG, 0)
@@ -149,6 +150,37 @@ SAME(types_string, IS_STRING, zend_string *v, Z_PARAM_STR_OR_NULL(v), if (!v) RE
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(ai_void, 0, 0, IS_VOID, 0) ZEND_END_ARG_INFO()
 PHP_FUNCTION(types_void) { ZEND_PARSE_PARAMETERS_NONE(); }
 
+static PHP_INI_MH(number) { zend_ini_parse_quantity_warn(new_value, entry->name); return SUCCESS; }
+/* Without a function, ini_restore() does nothing. */
+static PHP_INI_MH(any) { return SUCCESS; }
+static PHP_INI_MH(positive) { return zend_ini_parse_quantity_warn(new_value, entry->name) > 0 ? SUCCESS : FAILURE; }
+static PHP_INI_MH(shorter) { return ZSTR_LEN(new_value) <= 3 ? SUCCESS : FAILURE; }
+
+PHP_INI_BEGIN()
+    PHP_INI_ENTRY("blood_types.int", "100", PHP_INI_ALL, number)
+    PHP_INI_ENTRY("blood_types.float", "0.5", PHP_INI_ALL, any)
+    PHP_INI_ENTRY_EX("blood_types.bool", "1", PHP_INI_ALL, any, zend_ini_boolean_displayer_cb)
+    PHP_INI_ENTRY_EX("blood_types.off", "0", PHP_INI_ALL, any, zend_ini_boolean_displayer_cb)
+    PHP_INI_ENTRY("blood_types.text", "a <b> text", PHP_INI_ALL, any)
+    PHP_INI_ENTRY("blood_types.empty", "", PHP_INI_ALL, any)
+    PHP_INI_ENTRY("blood_types.folder", "-1", PHP_INI_PERDIR | PHP_INI_SYSTEM, number)
+    PHP_INI_ENTRY("blood_types.system", "fixed", PHP_INI_SYSTEM, any)
+    PHP_INI_ENTRY("blood_types.positive", "5", PHP_INI_ALL, positive)
+    PHP_INI_ENTRY("blood_types.short", "abc", PHP_INI_ALL, shorter)
+PHP_INI_END()
+
+PHP_MINIT_FUNCTION(oracle) { REGISTER_INI_ENTRIES(); return SUCCESS; }
+PHP_MSHUTDOWN_FUNCTION(oracle) { UNREGISTER_INI_ENTRIES(); return SUCCESS; }
+PHP_MINFO_FUNCTION(oracle)
+{
+    php_info_print_table_start();
+    php_info_print_table_header(2, "blood_types support", "enabled");
+    php_info_print_table_row(2, "Version", "0.1.0");
+    php_info_print_table_row(2, "Library", "Blood & PHP 100%");
+    php_info_print_table_end();
+    DISPLAY_INI_ENTRIES();
+}
+
 static const zend_function_entry functions[] = {
     PHP_FE(blood_count_byte, ai_count_byte) PHP_FE(blood_reverse, ai_reverse) PHP_FE(blood_levenshtein, ai_levenshtein)
     PHP_FE(types_scalar, ai_scalar) PHP_FE(types_maybe, ai_maybe) PHP_FE(types_optional, ai_optional) PHP_FE(types_special, ai_special)
@@ -157,7 +189,7 @@ static const zend_function_entry functions[] = {
 };
 
 /* The name appears in the reflection output of the types test. */
-zend_module_entry oracle_module_entry = { STANDARD_MODULE_HEADER, "blood_types", functions, NULL, NULL, NULL, NULL, NULL, "0.1.0", STANDARD_MODULE_PROPERTIES };
+zend_module_entry oracle_module_entry = { STANDARD_MODULE_HEADER, "blood_types", functions, PHP_MINIT(oracle), PHP_MSHUTDOWN(oracle), NULL, NULL, PHP_MINFO(oracle), "0.1.0", STANDARD_MODULE_PROPERTIES };
 
 #ifdef ZTS
 ZEND_TSRMLS_CACHE_DEFINE()

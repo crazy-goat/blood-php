@@ -23,7 +23,7 @@ The steps go from the easiest to the most difficult. Each step is one change. A 
 | 11 | Classes: constants, static properties, readonly, protected, abstract | done |
 | 12 | Interfaces, inheritance, `Countable`, `ArrayAccess`, `IteratorAggregate` | done |
 | 13 | Enums | done |
-| 14 | INI settings and `phpinfo()` | |
+| 14 | INI settings and `phpinfo()` | done |
 | 15 | Start and end of the process and of a request, state for one request | |
 | 16 | Native data in an object, with cleanup | |
 | 17 | Object handlers: operators, comparison, casts, `clone` | |
