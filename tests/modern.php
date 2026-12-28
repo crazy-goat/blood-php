@@ -87,8 +87,7 @@ foreach (['Types', 'Plain'] as $n) {
         }
     }
     eval("class {$n}Magic extends $n\\MagicChild { static function __callStatic(string \$name, array \$args): mixed { return [\$name, \$args]; } static function __set_state(array \$data): object { return (object) \$data; } static function own(string \$text): string { return \$text; } }");
-    // PHP 8.2 runs the abstract method of a class in PHP code, and then the result is missing.
-    $magic = "{$n}Magic"; $out['magic'] = [$magic::own('mine'), $error(fn() => "$n\\MagicChild"::own('a')), $magic::any(1, 'b'), (array) $magic::__set_state(['a' => 1]), $n === 'Plain' && PHP_VERSION_ID < 80300 ? 'Error: Cannot call abstract method Magic::__callStatic()' : $error(fn() => "$n\\Magic"::any()), $error(fn() => "$n\\Magic"::__set_state([]))];
+    $magic = "{$n}Magic"; $out['magic'] = [$magic::own('mine'), $error(fn() => "$n\\MagicChild"::own('a')), $magic::any(1, 'b'), (array) $magic::__set_state(['a' => 1]), $error(fn() => "$n\\Magic"::__set_state([]))];
     if (PHP_VERSION_ID >= 80500) {
         foreach (['Shared::put', 'SharedChild::put', 'SharedChild::put_child', 'SharedOther::put_other'] as $method) {
             foreach (['total', 'part', 'inner'] as $k => $name) {
@@ -101,6 +100,8 @@ foreach (['Types', 'Plain'] as $n) {
     $results[$n] = json_decode(str_replace('TypesSaving', 'PlainSaving', json_encode($out)), true);
 }
 check($results['Types'], $results['Plain'], 'classes');
+// PHP 8.2 and old releases of PHP 8.3 run the abstract method, so PHP code gets a different error there. A newer PHP writes the name "any".
+check(str_starts_with($got = $error(fn() => Types\Magic::any()), 'Error: Cannot call abstract method Magic::'), true, "abstract __callStatic: $got");
 
 // PHP refuses the same child classes.
 $run = fn(string $code) => trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d html_errors=0 -d extension=' . escapeshellarg(getenv('EXTENSION')) . ' -r ' . escapeshellarg($code) . ' 2>&1'));
