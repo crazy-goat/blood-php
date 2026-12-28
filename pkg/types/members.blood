@@ -1,0 +1,180 @@
+namespace types
+
+/// The classes for tests/members.php. The test has the same classes in PHP.
+fn members(mut m: php.Module) needs { php.Php } {
+    m.class("abstract Types\\Shape", shape)
+    m.class("final readonly Types\\Point", point)
+    m.class("Types\\Single", single)
+    m.class("Types\\HttpError", http_error)
+    m.function("Types\\static_get(string class, string name): mixed", static_get)
+    m.direct_function("Types\\static_len(string class, string name): int", static_len)
+    m.function("Types\\static_set(string class, string name, mixed value): void", static_set)
+    m.function("Types\\call_method(object o, string name): mixed", call_method)
+}
+
+fn text(value: str) -> php.Data { .Str(std.bytes.of_str(value)) }
+
+fn shape(mut c: php.Class) needs { php.Php } {
+    c.constant("SIDES", .Int(0))
+    c.constant("protected UNIT", text("cm"))
+    c.constant("private SECRET", .Float(1.5))
+    c.constant("final public KIND", text("shape"))
+    c.constant("NOTHING", .Null)
+    c.constant("FINAL", .Bool(true))
+    c.static_property("int made = 0")
+    c.static_property("private array log = []")
+    c.static_property("protected ?string last = null")
+    c.static_property("public string late")
+    c.property("protected readonly string name")
+    c.property("private int id = 0")
+    c.method("protected __construct(string name)", shape_start)
+    c.abstract_method("public area(): float")
+    c.abstract_method("protected scale(float by, self|int ...$$rest): static")
+    c.method("final public describe(): string", describe_shape)
+    c.method("twice(): static", twice)
+    c.method("rename(string name): void", rename)
+    c.method("private secret(int n): string", secret)
+    c.static_method("log(): array", shape_log)
+    c.static_method("final protected static_part(): int", static_part)
+}
+
+fn shape_start(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(made) = php.static_property("Types\\Shape", "made") else { return .Thrown }
+    let .Some(log) = php.static_property("Types\\Shape", "log") else { return .Thrown }
+    let list = log.array().to_owned()
+    list.push(copy(args.items[0]))
+    if !php.set_static_property("Types\\Shape", "made", .Int(made.int() + 1)) { return .Thrown }
+    if !php.set_static_property("types\\shape", "log", .Array(list)) { return .Thrown }
+    if !php.set_static_property("Types\\Shape", "last", copy(args.items[0])) { return .Thrown }
+    this.set(0, copy(args.items[0]))
+    this.set(1, .Int(made.int() + 1))
+    .Null
+}
+
+/// Uses an abstract method, which PHP code has, and a private method.
+fn describe_shape(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(area) = this.object().call("area", []) else { return .Thrown }
+    let .Some(end) = this.object().call("SECRET", [.Int(3)]) else { return .Thrown }
+    .Str(std.bytes.of_str("${text_of(this.bytes(0))} ${this.int(1)}: ${area.float()} ${text_of(end.bytes())}"))
+}
+
+fn twice(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } { result(this.object().call("scale", [.Float(2.0)])) }
+
+fn rename(mut this: php.Object, mut args: php.Args) -> php.Value {
+    this.set(0, copy(args.items[0]))
+    .Null
+}
+
+fn secret(mut this: php.Object, mut args: php.Args) -> php.Value { .Str(std.bytes.of_str("secret ${args.int(0) + this.int(1)}")) }
+
+fn shape_log(mut _args: php.Args) -> php.Value needs { php.Php } { result(php.static_property("Types\\Shape", "log")) }
+
+fn static_part(mut _args: php.Args) -> php.Value { .Int(8) }
+
+fn point(mut c: php.Class) needs { php.Php } {
+    c.property("int x")
+    c.property("private ?int y")
+    c.method("__construct(int x, ?int y = null)", point_start)
+    c.method("with_x(int x): static", with_x)
+    c.method("change(): void", change_point)
+}
+
+fn point_start(mut this: php.Object, mut args: php.Args) -> php.Value {
+    this.set(0, .Int(args.int(0)))
+    this.set(1, copy(args.items[1]))
+    .Null
+}
+
+fn with_x(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(out) = php.new_object("Types\\Point", [.Int(args.int(0)), copy(this.get(1))]) else { return .Thrown }
+    .Ref(out)
+}
+
+fn change_point(mut this: php.Object, mut _args: php.Args) -> php.Value {
+    this.set(0, .Int(1))
+    .Null
+}
+
+/// A class with a private constructor, which PHP code can extend.
+fn single(mut c: php.Class) needs { php.Php } {
+    c.static_property("private ?self one = null")
+    c.property("int n = 1")
+    c.method("private __construct(int n)", single_start)
+    c.static_method("get(): self", single_get)
+    c.static_method("wrong(object o): static", single_wrong)
+    c.method("private step(): string", single_step)
+    c.method("protected hook(): string", single_hook)
+    c.method("run(): string", single_run)
+}
+
+fn single_start(mut this: php.Object, mut args: php.Args) -> php.Value {
+    this.set(0, .Int(args.int(0)))
+    .Null
+}
+
+fn single_get(mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(one) = php.static_property("Types\\Single", "one") else { return .Thrown }
+    if one is .Ref(object) { return .Ref(object) }
+    let .Some(made) = php.new_object("Types\\Single", [.Int(7)]) else { return .Thrown }
+    if !php.set_static_property("Types\\Single", "one", .Ref(made)) { return .Thrown }
+    .Ref(made)
+}
+
+fn single_wrong(mut args: php.Args) -> php.Value { .Ref(args.ref(0)) }
+
+fn single_step(mut this: php.Object, mut _args: php.Args) -> php.Value { .Str(std.bytes.of_str("step ${this.int(0)}")) }
+
+fn single_hook(mut _this: php.Object, mut _args: php.Args) -> php.Value { .Str(std.bytes.of_str("hook")) }
+
+fn single_run(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(step) = this.object().call("step", []) else { return .Thrown }
+    let .Some(hook) = this.object().call("Hook", []) else { return .Thrown }
+    .Str(std.bytes.of_str("${text_of(step.bytes())} ${text_of(hook.bytes())}"))
+}
+
+fn http_error(mut c: php.Class) needs { php.Php } {
+    c.extends("RuntimeException")
+    c.constant("NOT_FOUND", .Int(404))
+    c.property("protected int status = 500")
+    c.property("?string url = null")
+    c.method("__construct(string message, int status = 500, ?Throwable previous = null)", http_start)
+    c.method("status(): int", http_status)
+    c.method("__toString(): string", http_text)
+    c.method("no_parent(string name): mixed", no_parent)
+    c.static_method("not_found(string url): never", not_found)
+}
+
+fn http_start(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    if this.call_parent("__construct", [copy(args.items[0]), copy(args.items[1]), copy(args.items[2])]) is .None { return .Thrown }
+    this.set(0, copy(args.items[1]))
+    .Null
+}
+
+fn http_status(mut this: php.Object, mut _args: php.Args) -> php.Value { .Int(this.int(0)) }
+
+fn http_text(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(all) = this.call_parent("__tostring", []) else { return .Thrown }
+    .Str(std.bytes.of_str("${this.int(0)} ${std.text.split(text_of(all.bytes()), " in ")[0]}"))
+}
+
+fn no_parent(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } { result(this.call_parent(text_of(args.bytes(0)), [])) }
+
+fn not_found(mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(e) = php.new_object("Types\\HttpError", [text("no page"), .Int(404)]) else { return .Thrown }
+    if !e.set_property("url", copy(args.items[0])) { return .Thrown }
+    .Throw(e)
+}
+
+fn static_get(mut args: php.Args) -> php.Value needs { php.Php } { result(php.static_property(text_of(args.bytes(0)), text_of(args.bytes(1)))) }
+
+fn static_len(mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(v) = php.static_property_direct(text_of(args.ref(0).bytes()), text_of(args.ref(1).bytes())) else { return .Thrown }
+    .Int(v.ref().len().to_i64())
+}
+
+fn static_set(mut args: php.Args) -> php.Value needs { php.Php } {
+    if !php.set_static_property(text_of(args.bytes(0)), text_of(args.bytes(1)), copy(args.items[2])) { return .Thrown }
+    .Null
+}
+
+fn call_method(mut args: php.Args) -> php.Value needs { php.Php } { result(args.ref(0).call(text_of(args.bytes(1)), [])) }

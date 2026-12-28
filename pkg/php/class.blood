@@ -1,27 +1,109 @@
 namespace php
 
-/// A PHP class. It is final, has no parent and allows no dynamic properties. The state of an object
-/// is in its PHP properties, so `clone`, `serialize` and `var_dump` work.
-/// `parent` is empty, except for an exception class.
-pub struct Class { name: str, parent: str, properties: Vec<Property>, methods: Vec<Function>, problem: Option<str>, task: Task }
-
-pub struct Property { param: Param, private: bool }
-
-fn new_class(name: str, move task: Task) -> Class {
-    Class { name: name.clone(), parent: "", properties: Vec.new<Property>(), methods: Vec.new<Function>(), problem: .None, task }
+/// A PHP class. It allows no dynamic properties. The state of an object is in its PHP properties, so
+/// `clone`, `serialize` and `var_dump` work.
+pub struct Class {
+    name: str
+    access: u32
+    /// The name of an exception class, or empty.
+    parent: str
+    constants: Vec<ClassConstant>
+    properties: Vec<Property>
+    statics: Vec<Property>
+    methods: Vec<Function>
+    problem: Option<str>
+    task: Task
 }
 
-/// Adds a property, for example "private int count = 0" or "?string label = null". It is public without
-/// `private`. Properties have numbers from 0, in the order of the calls.
-pub fn Class.property(mut c: Class, signature: str) {
+pub struct Property { param: Param, access: u32 }
+
+pub struct ClassConstant { name: str, access: u32, value: Data }
+
+fn new_class(name: str, access: u32, move task: Task) -> Class {
+    Class {
+        name: name.clone(), access, parent: "", constants: Vec.new<ClassConstant>(), properties: Vec.new<Property>(),
+        statics: Vec.new<Property>(), methods: Vec.new<Function>(), problem: .None, task,
+    }
+}
+
+/// The class extends an exception class: one of PHP, such as "RuntimeException", or one that the
+/// extension added before.
+pub fn Class.extends(mut c: Class, parent: str) {
     if c.task.running { return }
-    match read_property(signature) {
-        .Ok(p) => c.properties.push(Property { param: p.param, private: p.private }),
+    if parent == "" { c.fail("extends", "the name of the parent is missing") }
+    if c.parent != "" { c.fail(parent, "a class can extend only one class") }
+    if c.access & ACC_READONLY != 0 { c.fail(parent, "a readonly class cannot extend an exception class") }
+    c.parent = parent.clone()
+}
+
+/// Adds a constant, for example "LIMIT" or "final protected LIMIT". It is public without a visibility.
+/// The value cannot be an array.
+pub fn Class.constant(mut c: Class, signature: str, move value: Data) {
+    if c.task.running { return }
+    if !(value is .Null || value is .Int(_) || value is .Float(_) || value is .Bool(_) || value is .Str(_)) {
+        c.fail(signature, "a constant must be null, a bool, a number or a string")
+    }
+    match read_name(signature, false, VISIBILITY | ACC_FINAL) {
+        .Ok(read) => {
+            if is_name(read.name, "class") { c.fail(signature, "a constant cannot have the name class") }
+            if read.access & ACC_FINAL != 0 && read.access & ACC_PRIVATE != 0 { c.fail(signature, "a private constant cannot be final") }
+            for other in c.constants {
+                if other.name == read.name { c.fail(signature, "the class already has this constant") }
+            }
+            c.constants.push(ClassConstant { name: read.name, access: visible(read.access), value })
+        }
         .Err(problem) => c.fail(signature, problem),
     }
 }
 
-/// Adds a public method, for example "add(int times = 1): int" or "__construct(int start = 0)".
+/// Adds a property, for example "private int count = 0" or "protected readonly ?string label". It is public
+/// without a visibility. Properties have numbers from 0, in the order of the calls.
+pub fn Class.property(mut c: Class, signature: str) {
+    if c.task.running { return }
+    match read_property(signature, VISIBILITY | ACC_READONLY, c.access & ACC_READONLY) {
+        .Ok(p) => {
+            c.check_property(signature, p.param.name)
+            c.properties.push(Property { param: p.param, access: visible(p.access) })
+        }
+        .Err(problem) => c.fail(signature, problem),
+    }
+}
+
+/// Adds a static property, for example "private int count = 0". It has no number: use `php.static_property`.
+pub fn Class.static_property(mut c: Class, signature: str) {
+    if c.task.running { return }
+    if c.access & ACC_READONLY != 0 { c.fail(signature, "a readonly class cannot have a static property") }
+    match read_property(signature, VISIBILITY, 0u32) {
+        .Ok(p) => {
+            c.check_property(signature, p.param.name)
+            c.statics.push(Property { param: p.param, access: visible(p.access) | ACC_STATIC })
+        }
+        .Err(problem) => c.fail(signature, problem),
+    }
+}
+
+priv fn Class.check_property(mut c: Class, signature: str, name: str) {
+    for p in c.properties {
+        if p.param.name == name { c.fail(signature, "the class already has this property") }
+    }
+    for p in c.statics {
+        if p.param.name == name { c.fail(signature, "the class already has this property") }
+    }
+}
+
+/// The flags with a visibility.
+priv fn visible(access: u32) -> u32 { if access & VISIBILITY == 0 { access | ACC_PUBLIC } else { access } }
+
+/// Looks for problems of the complete class.
+fn Class.check(mut c: Class) {
+    if c.access & ACC_ABSTRACT != 0 { return }
+    for m in c.methods {
+        if m.kind == .Abstract { c.fail(m.name, "a class with an abstract method must be abstract") }
+    }
+}
+
+/// Adds a method, for example "add(int times = 1): int" or "private __construct(int start = 0)". It is public
+/// without a visibility, and can be `final`.
 /// `run` of a constructor returns `.Null`, or an error.
 pub fn Class.method(mut c: Class, signature: str, run: (mut Object, mut Args) -> Value) { c.add_method(signature, false, run) }
 
@@ -36,6 +118,7 @@ priv fn Class.add_method(mut c: Class, signature: str, direct: bool, run: (mut O
     c.add(signature, .Method, direct)
 }
 
+/// Adds a method without an object. Do not write `static`.
 pub fn Class.static_method(mut c: Class, signature: str, run: (mut Args) -> Value) { c.add_static_method(signature, false, run) }
 
 /// The same, but strings and arrays stay in PHP: `run` gets a `Ref` for them.
@@ -49,9 +132,25 @@ priv fn Class.add_static_method(mut c: Class, signature: str, direct: bool, run:
     c.add(signature, .Static, direct)
 }
 
+/// Adds a method that a child class must have, for example "protected area(): float". The class must be abstract.
+pub fn Class.abstract_method(mut c: Class, signature: str) {
+    if c.task.running {
+        // It has a position between the methods, but no function.
+        let _ = c.task.here()
+        return
+    }
+    c.add(signature, .Abstract, false)
+}
+
 priv fn Class.add(mut c: Class, signature: str, kind: Kind, direct: bool) {
-    match read_signature(signature, false) {
-        .Ok(s) => c.methods.push(Function { name: s.name, params: s.params, result: s.result, kind, direct }),
+    match read_signature(signature, false, if kind == .Abstract { ACC_PUBLIC | ACC_PROTECTED } else { VISIBILITY | ACC_FINAL }) {
+        .Ok(s) => {
+            // Only a private constructor can be final in PHP.
+            if s.access & ACC_FINAL != 0 && s.access & ACC_PRIVATE != 0 && !is_name(s.name, "__construct") {
+                c.fail(signature, "a private method cannot be final")
+            }
+            c.methods.push(Function { name: s.name, params: s.params, result: s.result, kind, direct, access: visible(s.access) })
+        }
         .Err(problem) => c.fail(signature, problem),
     }
 }
@@ -79,6 +178,11 @@ pub fn object(move items: Vec<Data>) -> Object {
 /// The object in PHP memory. It has the current properties, and not the copies. Use it to give `$this`
 /// back, or to see changes that PHP code made during the method.
 pub fn Object.object(o: Object) -> Ref { o.itself }
+
+/// Calls the method of the parent class, as `parent::name()` in PHP. Gives `.None` after an exception.
+pub fn Object.call_parent(o: Object, name: str, move args: Vec<Data>) -> Option<Data> needs { Php } {
+    Php.call_parent(o.itself, name, mut args)
+}
 
 /// Whether property `i` has a value. A property without a default value has none before the first `set`.
 pub fn Object.is_set(o: Object, i: u64) -> bool { o.ready[i] }

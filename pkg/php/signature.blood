@@ -6,22 +6,26 @@ namespace php
 /// between them.
 pub struct Param { name: str, types: u32, classes: str, default: Option<Data>, by_ref: bool, variadic: bool }
 
-struct Signature { name: str, params: Vec<Param>, result: Types }
+struct Signature { access: u32, name: str, params: Vec<Param>, result: Types }
 
 struct Types { bits: u32, classes: str }
 
-struct PropertySignature { param: Param, private: bool }
+struct PropertySignature { param: Param, access: u32 }
+
+/// The words before the name of a class or a constant.
+struct Named { name: str, access: u32 }
 
 /// The place in a signature. After the first problem, `at` is the end of the text.
 struct Reader { text: Vec<u8>, at: u64, problem: Option<str>, in_class: bool }
 
 /// Reads for example "repeat(string text, int times = 2): string". Only the name of a plain function can
-/// have a namespace.
-fn read_signature(text: str, namespaces: bool) -> Result<Signature, str> {
+/// have a namespace. A method can have the modifiers in `allowed`.
+fn read_signature(text: str, namespaces: bool, allowed: u32) -> Result<Signature, str> {
     let r = reader(text, !namespaces)
+    let access = r.modifiers(allowed)
     let name = r.word()
     if name == "" { r.fail("the name is missing") } else { r.check_name(name, namespaces) }
-    let out = Signature { name, params: Vec.new<Param>(), result: Types { bits: 0, classes: "" } }
+    let out = Signature { access, name, params: Vec.new<Param>(), result: Types { bits: 0, classes: "" } }
     r.expect(40u8, "\"(\" is missing after the name")
     while r.problem is .None && !r.take(41u8) {
         let p = r.param()
@@ -52,18 +56,63 @@ fn read_signature(text: str, namespaces: bool) -> Result<Signature, str> {
     .Ok(out)
 }
 
-/// Reads for example "private int count = 0".
-fn read_property(text: str) -> Result<PropertySignature, str> {
+/// Reads for example "private int count = 0". `always` has modifiers that each property of the class has.
+fn read_property(text: str, allowed: u32, always: u32) -> Result<PropertySignature, str> {
     let r = reader(text, true)
-    let start = r.at
-    let first = r.word()
-    let private = is_name(first, "private")
-    if !private && !is_name(first, "public") { r.at = start }
+    let access = r.modifiers(allowed) | always
     let param = r.param()
+    if access & ACC_READONLY != 0 && param.default is .Some(_) { r.fail("a readonly property cannot have a default value") }
     if param.types & MAY_BE_CALLABLE != 0 { r.fail("a property cannot have the type callable") }
     if param.by_ref || param.variadic { r.fail("a property cannot be by reference or variadic") }
     if r.end() is .Some(problem) { return .Err(problem) }
-    .Ok(PropertySignature { param, private })
+    .Ok(PropertySignature { param, access })
+}
+
+/// Reads for example "abstract Demo\\Shape" or "protected LIMIT".
+fn read_name(text: str, namespaces: bool, allowed: u32) -> Result<Named, str> {
+    let r = reader(text, true)
+    let access = r.modifiers(allowed)
+    let name = r.word()
+    if name == "" { r.fail("the name is missing") } else { r.check_name(name, namespaces) }
+    if r.end() is .Some(problem) { return .Err(problem) }
+    .Ok(Named { name, access })
+}
+
+/// Reads the words before a name or a type, such as "final protected". A method or a constant can also have
+/// the name of a modifier.
+priv fn Reader.modifiers(mut r: Reader, allowed: u32) -> u32 {
+    let out = 0u32
+    while r.problem is .None {
+        r.space()
+        let start = r.at
+        let word = r.word()
+        let bit = modifier(word)
+        r.space()
+        if bit == 0 || r.at >= r.text.len() || r.peek() == 40u8 {
+            r.at = start
+            break
+        }
+        if out & bit != 0 || (bit & VISIBILITY != 0 && out & VISIBILITY != 0) {
+            r.fail("there are too many modifiers")
+        } else if allowed & bit == 0 {
+            r.fail("the modifier $word is not possible here")
+        }
+        out |= bit
+    }
+    if out & ACC_ABSTRACT != 0 && out & ACC_FINAL != 0 { r.fail("abstract and final are not possible together") }
+    out
+}
+
+/// The flag of the modifier, or 0.
+priv fn modifier(word: str) -> u32 {
+    if is_name(word, "public") { return ACC_PUBLIC }
+    if is_name(word, "protected") { return ACC_PROTECTED }
+    if is_name(word, "private") { return ACC_PRIVATE }
+    if is_name(word, "static") { return ACC_STATIC }
+    if is_name(word, "final") { return ACC_FINAL }
+    if is_name(word, "abstract") { return ACC_ABSTRACT }
+    if is_name(word, "readonly") { return ACC_READONLY }
+    0
 }
 
 priv fn reader(text: str, in_class: bool) -> Reader { Reader { text: std.bytes.of_str(text), at: 0, problem: .None, in_class } }
@@ -148,7 +197,7 @@ priv fn is_name_byte(b: u8, first: bool) -> bool {
 priv fn is_digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
 
 /// PHP ignores the case of types, of `null`, `true` and `false`, and of method names.
-priv fn is_name(text: str, lower: str) -> bool {
+fn is_name(text: str, lower: str) -> bool {
     let bytes = std.bytes.of_str(text)
     std.bytes.eq_ignore_ascii_case(bytes.view_of(), 0, bytes.len(), lower)
 }
@@ -408,14 +457,14 @@ priv fn hex_digit(b: u8) -> u8 {
 }
 
 priv fn problem_of(text: str) -> str {
-    match read_signature(text, true) {
+    match read_signature(text, true, 0u32) {
         .Ok(_) => "none",
         .Err(problem) => problem,
     }
 }
 
 test "a signature has a name, parameters and a result" {
-    let .Ok(s) = read_signature(" Demo\\repeat ( string text , ?INT $$times = -2, ) : ?string ", true) else {
+    let .Ok(s) = read_signature(" Demo\\repeat ( string text , ?INT $$times = -2, ) : ?string ", true, 0u32) else {
         assert false
         return
     }
@@ -460,12 +509,12 @@ test "a wrong signature gives a problem" {
         assert problem_of("f(\\$name b): int") == "write $name without a backslash"
         assert problem_of("f(A\\$name b): int") == "none"
     }
-    let .Err(first) = read_signature("f(): static|object", false) else {
+    let .Err(first) = read_signature("f(): static|object", false, 0u32) else {
         assert false
         return
     }
     assert first == "the type object is redundant with a class"
-    let .Err(second) = read_signature("f(): object|static", false) else {
+    let .Err(second) = read_signature("f(): object|static", false, 0u32) else {
         assert false
         return
     }
@@ -473,18 +522,18 @@ test "a wrong signature gives a problem" {
     assert problem_of("f(parent b): int") == "a class has no parent"
     assert problem_of("f(A b = 1): int") == "the default value of b has a different type"
     assert problem_of("f(?A b = null): int") == "none"
-    assert read_signature("f(self b, static|int c): int", false) is .Err(_)
-    assert read_signature("f(self b): ?static", false) is .Ok(_)
-    assert read_property("?self a = null") is .Ok(_)
+    assert read_signature("f(self b, static|int c): int", false, 0u32) is .Err(_)
+    assert read_signature("f(self b): ?static", false, 0u32) is .Ok(_)
+    assert read_property("?self a = null", VISIBILITY, 0u32) is .Ok(_)
     assert problem_of("f(int|string|null a, null b, true c, mixed d): never") == "none"
     assert problem_of("f(int ..a): int") == "a variadic parameter has three dots"
     assert problem_of("f(int ...a, int b): int") == "the parameter b is after a variadic one"
     assert problem_of("f(int ...a = 1): int") == "the variadic parameter a cannot have a default value"
     assert problem_of("f(int b = 1, int & ... $$a): int") == "none"
-    assert read_property("int &a") is .Err(_)
-    assert read_property("int ...a") is .Err(_)
-    assert read_property("never a") is .Err(_)
-    assert read_property("?callable a") is .Err(_)
+    assert read_property("int &a", VISIBILITY, 0u32) is .Err(_)
+    assert read_property("int ...a", VISIBILITY, 0u32) is .Err(_)
+    assert read_property("never a", VISIBILITY, 0u32) is .Err(_)
+    assert read_property("?callable a", VISIBILITY, 0u32) is .Err(_)
     assert problem_of("f(callable &a): int") == "the type callable cannot be by reference"
     assert problem_of("f(?callable a = null, callable|int ...b): callable") == "none"
     assert problem_of("f(a): int") == "the package does not know the type a here; for a class, write \\a"
@@ -508,14 +557,47 @@ test "a wrong signature gives a problem" {
     assert problem_of("a\\(): int") == "the name a\\ is not correct"
     assert problem_of("a\\\\b(): int") == "the name a\\\\b is not correct"
     assert problem_of("a\\1b(): int") == "the name a\\1b is not correct"
-    assert read_signature("a\\b(): int", false) is .Err(_)
-    assert read_property("int a\\b = 1") is .Err(_)
-    assert read_property("int $$ b = 1") is .Err(_)
-    assert read_property("private int b = 1") is .Ok(_)
+    assert read_signature("a\\b(): int", false, 0u32) is .Err(_)
+    assert read_property("int a\\b = 1", VISIBILITY, 0u32) is .Err(_)
+    assert read_property("int $$ b = 1", VISIBILITY, 0u32) is .Err(_)
+    assert read_property("private int b = 1", VISIBILITY, 0u32) is .Ok(_)
     assert problem_of("f(int a\\b): int") == "the name a\\b is not correct"
     assert problem_of("f(int $$ a): int") == "a name is missing after the dollar sign"
     assert problem_of("f(int $$this): int") == "a parameter cannot have the name this"
     assert problem_of("f(float a = 9223372036854775808): int") == "none"
     assert problem_of("f(): int;") == "unexpected text: ;"
     assert problem_of("__construct(): void") == "__construct cannot have a result type"
+}
+
+test "modifiers" {
+    let .Ok(m) = read_signature("final PROTECTED run(): void", false, VISIBILITY | ACC_FINAL) else {
+        assert false
+        return
+    }
+    assert m.name == "run" && m.access == ACC_PROTECTED | ACC_FINAL
+    // Names that are also modifiers.
+    let .Ok(final_) = read_signature("private final (): int", false, VISIBILITY) else {
+        assert false
+        return
+    }
+    assert final_.name == "final" && final_.access == ACC_PRIVATE
+    let .Ok(name) = read_name(" static ", false, VISIBILITY) else {
+        assert false
+        return
+    }
+    assert name.name == "static" && name.access == 0u32
+    assert name_problem("private public X") == "there are too many modifiers"
+    assert name_problem("final final X") == "there are too many modifiers"
+    assert name_problem("static X") == "the modifier static is not possible here"
+    assert name_problem("final abstract X") == "abstract and final are not possible together"
+    assert name_problem("X Y") == "unexpected text: Y"
+    assert name_problem("") == "the name is missing"
+    assert name_problem("A\\B") == "the name A\\B is not correct"
+}
+
+priv fn name_problem(text: str) -> str {
+    match read_name(text, false, VISIBILITY | ACC_FINAL | ACC_ABSTRACT) {
+        .Ok(_) => "no problem",
+        .Err(problem) => problem,
+    }
 }

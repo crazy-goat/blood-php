@@ -40,6 +40,8 @@ added = (
     + textwrap.indent(large[1] + large[3] + objects[1] + objects[3] + objects[5] + exceptions[1] + exceptions[3], "    ")
     + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
+    + '    m.class("Demo\\\\Ticket", ticket)\n'
+    + '    m.class("final Demo\\\\HttpError", http_error)\n'
     + textwrap.indent(blocks("docs/constants.md", "blood")[0], "    ")
 )
 parts = [
@@ -65,10 +67,6 @@ parts = [
 ]
 # A mistake in the description must stop PHP with a message. The first two messages are in the documentation.
 broken_starts = {
-    'm.exception("Bad", "")': '"Bad": an exception class must have a parent',
-    'm.exception("Demo\\\\Bad", "No\\\\Parent")': '"Demo\\Bad": PHP has no exception class No\\Parent that a class can extend',
-    'm.exception("Bad", "Throwable")': '"Bad": PHP has no exception class Throwable that a class can extend',
-    'm.exception("Bad", "stdClass")': '"Bad": PHP has no exception class stdClass that a class can extend',
     'm.function("demo_repeat(strin text): string", repeat)': (
         '"demo_repeat(strin text): string": the package does not know the type strin here; for a class, write \\strin'
     ),
@@ -77,7 +75,51 @@ broken_starts = {
     "let _ = php.new_ref()": "Blood trap: assertion_failed in php:php.current_call",
     'm.constant("DEMO_CALL", .Callable(php.function("strlen")))': '"DEMO_CALL": a constant cannot be a callable',
     "assert false": "Blood trap: assertion_failed in demo:demo.describe at ",
+    'm.exception("Bad", "")': '"Bad": an exception class must have a parent',
+    'm.class("final abstract Bad", counter)': '"final abstract Bad": abstract and final are not possible together',
+    'm.class("Bad Name", counter)': '"Bad Name": unexpected text: Name',
+    'm.exception("Demo\\\\Bad", "No\\\\Parent")': '"Demo\\Bad": PHP has no exception class No\\Parent that a class can extend',
+    'm.exception("Bad", "Throwable")': '"Bad": PHP has no exception class Throwable that a class can extend',
+    'm.exception("Bad", "stdClass")': '"Bad": PHP has no exception class stdClass that a class can extend',
 }
+for member, cause in {
+    'abstract_method("f(): int")': '"f": a class with an abstract method must be abstract',
+    'abstract_method("private f(): int")': '"private f(): int": the modifier private is not possible here',
+    'method("static f(): int", add)': '"static f(): int": the modifier static is not possible here',
+    'method("final private f(): int", add)': '"final private f(): int": a private method cannot be final',
+    'property("readonly int a = 1")': '"readonly int a = 1": a readonly property cannot have a default value',
+    'property("static int a")': '"static int a": the modifier static is not possible here',
+    'static_property("readonly int a")': '"readonly int a": the modifier readonly is not possible here',
+    'constant("final private A", .Null)': '"final private A": a private constant cannot be final',
+    'constant("Class", .Null)': '"Class": a constant cannot have the name class',
+    'constant("A", .Array(php.Array.new()))': '"A": a constant must be null, a bool, a number or a string',
+    'extends("")': '"extends": the name of the parent is missing',
+}.items():
+    broken_starts[f'm.class("Bad") {{ c => c.{member} }}'] = f"class Bad: {cause}"
+broken_starts['m.class("readonly Bad") { c => c.static_property("int a") }'] = (
+    'class Bad: "int a": a readonly class cannot have a static property'
+)
+broken_starts['m.class("readonly Bad") { c => c.extends("Exception") }'] = (
+    'class Bad: "Exception": a readonly class cannot extend an exception class'
+)
+broken_starts[
+    """m.class("Bad") { c =>
+        c.extends("Exception")
+        c.property("string message")
+    }"""
+] = "class Bad: the class Exception already has the property message"
+broken_starts[
+    """m.class("Bad") { c =>
+        c.property("int a")
+        c.static_property("int a")
+    }"""
+] = 'class Bad: "int a": the class already has this property'
+broken_starts[
+    """m.class("Bad") { c =>
+        c.constant("A", .Null)
+        c.constant("private A", .Null)
+    }"""
+] = 'class Bad: "private A": the class already has this constant'
 test = r"""
 echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
@@ -91,9 +133,11 @@ test += "$u = (object) ['first' => 'Ada', 'last' => 'L'];"
 test += "echo demo_next_day(demo_date('2020-01-31'))->format('Ymd'), demo_full_name($u), $u->greeted;"
 test += "echo demo_withdraw(5, 2); try { demo_withdraw(1, 2); } catch (Demo\\NoMoney $e) { echo $e->getMessage(); }"
 test += "try { demo_read_config('{'); } catch (InvalidArgumentException $e) { echo $e->getCode(), get_class($e->getPrevious()); }"
+test += "Demo\\Ticket::next(); echo Demo\\Ticket::PREFIX, Demo\\Ticket::next()->number;"
+test += "$e = new Demo\\HttpError('gone', 410); echo $e->getMessage(), $e->status();"
 want = "abababxx 42 [1,4,9] 7 demo_repeat(): Argument #2 ($times) must be greater than or equal to 0 100 1.2 nullstring2[65,66]6[10,20]A"
 want += '6{"0":"a","1":0,"last":true}'
-want += "20200201Ada L13The balance is too low10JsonException"
+want += "20200201Ada L13The balance is too low10JsonExceptionT-2gone410"
 os.makedirs("pkg/demo")
 try:
     with open("pkg/demo/package.blood", "w", encoding="utf-8") as f:

@@ -86,6 +86,18 @@ pub fn new_object(class: str, move args: Vec<Data>) -> Option<Ref> needs { Php }
     Php.create(class, mut args)
 }
 
+/// The static property of a class, as `Name::$$count` in PHP. Gives `.None` after an exception.
+/// A method can also read the private properties of its class.
+pub fn static_property(class: str, name: str) -> Option<Data> needs { Php } { Php.static_property(class, name, false) }
+
+/// The same, but a string or an array stays in PHP, as a `Ref`.
+pub fn static_property_direct(class: str, name: str) -> Option<Data> needs { Php } { Php.static_property(class, name, true) }
+
+/// Changes the static property at once. Gives false after an exception.
+pub fn set_static_property(class: str, name: str, move value: Data) -> bool needs { Php } {
+    Php.set_static_property(class, name, value)
+}
+
 /// Takes the exception that a call to PHP left, as `catch` in PHP. After this, the function can continue.
 /// Gives `.None` if there is no exception, or after `exit`: then return `.Thrown`.
 pub fn caught() -> Option<Ref> needs { Php } { Php.caught() }
