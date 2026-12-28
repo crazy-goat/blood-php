@@ -6,7 +6,7 @@ Run this command in the workspace folder. `demo` is the name of the package that
 sh pkg/php/build.sh demo
 ```
 
-The result is `out/demo.so`. Blood compiles the code. The C compiler only links it.
+The result is `out/demo.so`. Blood compiles the code, and needs Clang 16 or newer for this. The C compiler only links it.
 
 To use a different PHP, set `PHP_CONFIG`:
 

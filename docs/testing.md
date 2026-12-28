@@ -14,6 +14,7 @@ In a new clone, `blood lint` and `blood test` need the file `pkg/php/php_version
 
 - `tests/oracle` is the same extension in C, with the macros of PHP. `arguments`, `types`, `settings` and `operators` must give the same output in Blood and in C.
 - `tests/docs.py` builds the examples from this documentation.
+- `tests/project.py` follows [the guide for your own project](own-project.md) in an empty folder. With `--docker`, it builds the Docker image of the guide. This needs BuildKit.
 - `calls` compares callbacks and calls from Blood with the same calls in PHP. It also ends requests in the middle of a call.
 - `handlers` checks errors in operators, comparisons and casts, child classes, and the memory. `jit` repeats `handlers` and `operators` with the JIT compiler of PHP.
 - `attributes` compares the reflection of attributes with the same code in PHP, and checks the effects of the attributes of PHP.

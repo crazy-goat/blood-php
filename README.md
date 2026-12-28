@@ -39,6 +39,7 @@ This project is young. The API can change before version 1.0.
 ## Documentation
 
 - [Your first extension](docs/first-extension.md)
+- [Use the package in your own project](docs/own-project.md)
 - [All pages](docs/README.md)
 - [Examples](docs/examples.md): functions, a class, a full-text index
 
