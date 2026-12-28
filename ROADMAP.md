@@ -13,7 +13,7 @@ The steps go from the easiest to the most difficult. Each step is one change. A 
 | 1 | PHP 8.2, 8.3, 8.4, 8.5 and 8.6, NTS and ZTS, x86-64 and arm64 | done |
 | 2 | Public repository, license, CI for all PHP versions | |
 | 3 | Clear errors: the function name and the cause in place of `Blood trap` | done |
-| 4 | Constants of a module | |
+| 4 | Constants of a module | done |
 | 5 | Functions described with a PHP signature: `"repeat(string text, int times = 2): string"` | |
 | 6 | Union types, `mixed`, by-reference and variadic parameters | |
 | 7 | Calls from Blood to PHP functions and callables | |

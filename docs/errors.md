@@ -15,7 +15,7 @@ Blood stops a function with a trap if the code has a defect. Examples are a fail
 The message of the PHP `Error` shows the PHP function, the cause, the Blood function, the file and the line:
 
 ```text
-types_summary(): Blood trap: integer_overflow in types:types.summary at pkg/types/types.blood:66
+demo_sum(): Blood trap: integer_overflow in demo:demo.sum at pkg/demo/demo.blood:12
 ```
 
 If the place is in `php.blood`, your code used the package in a wrong way. The cause shows the problem:

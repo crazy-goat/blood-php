@@ -80,10 +80,13 @@ struct Handler { run: fn(Args) -> Value }
 struct MethodHandler { run: fn(mut Object, Args) -> Value }
 
 /// Before the zend_function_entry table: for a class, its Property records, their number and their
-/// Default records. For the module, its Class records and their number.
+/// Default records. For the module, its Class records and their number, then its Constant records
+/// and their number.
 const HEADER_SIZE: u64 = 32
 const HEADER_COUNT: u64 = 8
 const HEADER_DEFAULTS: u64 = 16
+const HEADER_CONSTANTS: u64 = 16
+const HEADER_CONSTANT_COUNT: u64 = 24
 
 /// A property: address and length of the name, type and access flags.
 const PROPERTY_SIZE: u64 = 24
@@ -95,6 +98,13 @@ const PROPERTY_ACCESS: u64 = 20
 const CLASS_RECORD_SIZE: u64 = 24
 const CLASS_RECORD_LEN: u64 = 8
 const CLASS_RECORD_FUNCTIONS: u64 = 16
+
+/// A constant: address and length of the name, then its value as a Default record.
+const CONSTANT_SIZE: u64 = 40
+const CONSTANT_LEN: u64 = 8
+const CONSTANT_VALUE: u64 = 16
+/// CONST_PERSISTENT: the constant stays until the process ends.
+const CONSTANT_FLAGS: i32 = 1
 
 /// One Handler and one name per function follow the zend_function_entry table.
 const HANDLER_SIZE: u64 = 32
@@ -130,6 +140,11 @@ pub extern service Runtime {
     fn set_string(mut array: Zval, @ptr key: [u8], len: std.ffi.CSize, mut value: Zval) = "add_assoc_zval_ex";
     fn register_class(class: std.ffi.Ptr<u8>, parent: Option<std.ffi.Ptr<u8>>) -> std.ffi.Ptr<u8> = "zend_register_internal_class_ex";
     fn declare_property(class: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mut default: Zval, access: i32, doc: Option<std.ffi.Ptr<u8>>, move type_: ZendType) -> std.ffi.Ptr<u8> = "zend_declare_typed_property";
+    fn null_constant(name: std.ffi.Ptr<u8>, len: std.ffi.CSize, flags: i32, module: i32) = "zend_register_null_constant";
+    fn bool_constant(name: std.ffi.Ptr<u8>, len: std.ffi.CSize, value: bool, flags: i32, module: i32) = "zend_register_bool_constant";
+    fn int_constant(name: std.ffi.Ptr<u8>, len: std.ffi.CSize, value: i64, flags: i32, module: i32) = "zend_register_long_constant";
+    fn float_constant(name: std.ffi.Ptr<u8>, len: std.ffi.CSize, value: f64, flags: i32, module: i32) = "zend_register_double_constant";
+    fn string_constant(name: std.ffi.Ptr<u8>, len: std.ffi.CSize, value: std.ffi.Ptr<u8>, value_len: std.ffi.CSize, flags: i32, module: i32) = "zend_register_stringl_constant";
     fn update_property(scope: std.ffi.Ptr<u8>, object: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, len: std.ffi.CSize, mut value: Zval) = "zend_update_property";
     fn release(mut value: Zval) = "zval_ptr_dtor";
     @c_symbol("module_registry")
@@ -149,7 +164,7 @@ pub extern service Runtime {
     @c_symbol("php_ext_startup")
     fn startup() -> std.ffi.CFn<fn(i32, i32) -> i32>;
     /// Returns 1, or 0 after a trap.
-    fn register_classes(number: i32) -> i32 = "php_ext_register_classes";
+    fn register(number: i32) -> i32 = "php_ext_register";
     fn trap_code() -> i32 = "blood_last_trap_code";
     /// For example "trap: division_by_zero in demo:demo.run at demo.blood:8".
     fn trap_message() -> std.ffi.Ptr<u8> = "blood_last_trap_msg";
@@ -614,13 +629,22 @@ pub fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Uns
         put_u64(at, CLASS_RECORD_LEN, m.classes[i].name.len())
         put_u64(at, CLASS_RECORD_FUNCTIONS, class_table(m.classes[i]))
     }
+    let constants = permanent((m.constants.len() + 1) * CONSTANT_SIZE)
+    put_u64(table - HEADER_SIZE, HEADER_CONSTANTS, constants)
+    put_u64(table - HEADER_SIZE, HEADER_CONSTANT_COUNT, m.constants.len())
+    for i in 0..m.constants.len() {
+        let at = constants + i * CONSTANT_SIZE
+        put_u64(at, 0, permanent_text(m.constants[i].name))
+        put_u64(at, CONSTANT_LEN, m.constants[i].name.len())
+        put_data(at + CONSTANT_VALUE, m.constants[i].value)
+    }
     let module = permanent(MODULE_SIZE)
     std.ffi.MutPtr.from_raw<u16>(module).write(MODULE_SIZE.to_u16())
     put_u32(module, 4, ZEND_API)
     std.ffi.MutPtr.from_raw<u8>(module + MODULE_ZTS).write(if ZTS { 1u8 } else { 0u8 })
     put_u64(module, 32, permanent_text(m.name))
     put_u64(module, MODULE_FUNCTIONS, table)
-    if m.classes.len() > 0 { put_u64(module, MODULE_STARTUP, Runtime.startup().raw()) }
+    if m.classes.len() + m.constants.len() > 0 { put_u64(module, MODULE_STARTUP, Runtime.startup().raw()) }
     put_u64(module, 88, permanent_text(m.version))
     put_u64(module, 160, build_id(ZTS).as_ptr())
     std.ffi.MutPtr.from_raw<u8>(module)
@@ -685,13 +709,16 @@ priv fn function_table(functions: Vec<Function>) -> u64 needs { Runtime, std.Uns
 /// PHP calls this once, after it has the module and before the first request.
 @c_fn("php_ext_startup")
 fn startup_entry(_type: i32, number: i32) -> i32 {
-    provide { Runtime } { if Runtime.register_classes(number) == 1 { 0 } else { -1 } }
+    provide { Runtime } { if Runtime.register(number) == 1 { 0 } else { -1 } }
 }
 
-@c_fn("php_ext_register_classes")
-fn register_classes_entry(number: i32) -> i32 {
+@c_fn("php_ext_register")
+fn register_entry(number: i32) -> i32 {
     provide { Runtime, std.Unsafe } {
         let header = get_u64(module_with_number(number), MODULE_FUNCTIONS) - HEADER_SIZE
+        for i in 0..get_u64(header, HEADER_CONSTANT_COUNT) {
+            register_constant(get_u64(header, HEADER_CONSTANTS) + i * CONSTANT_SIZE, number)
+        }
         for i in 0..get_u64(header, HEADER_COUNT) { register_class(get_u64(header, 0) + i * CLASS_RECORD_SIZE) }
         1
     }
@@ -709,6 +736,26 @@ priv fn module_with_number(number: i32) -> u64 needs { Runtime, std.Unsafe } {
     }
     assert false // php: the module is not in the registry
     0
+}
+
+/// Registers the constant at `record` for the module with `number`.
+priv fn register_constant(record: u64, number: i32) needs { Runtime, std.Unsafe } {
+    let name = std.ffi.Ptr.from_raw<u8>(get_u64(record, 0))
+    let len = std.ffi.CSize.from_u64(get_u64(record, CONSTANT_LEN))
+    let value = record + CONSTANT_VALUE
+    let t = get_u8(value, 0)
+    if t == IS_LONG {
+        Runtime.int_constant(name, len, get_i64(value, DEFAULT_VALUE), CONSTANT_FLAGS, number)
+    } else if t == IS_DOUBLE {
+        Runtime.float_constant(name, len, get_f64(value, DEFAULT_VALUE), CONSTANT_FLAGS, number)
+    } else if t == IS_TRUE || t == IS_FALSE {
+        Runtime.bool_constant(name, len, t == IS_TRUE, CONSTANT_FLAGS, number)
+    } else if t == IS_STRING {
+        let text = std.ffi.Ptr.from_raw<u8>(get_u64(value, DEFAULT_VALUE))
+        Runtime.string_constant(name, len, text, std.ffi.CSize.from_u64(get_u64(value, DEFAULT_LEN)), CONSTANT_FLAGS, number)
+    } else {
+        Runtime.null_constant(name, len, CONSTANT_FLAGS, number)
+    }
 }
 
 priv fn register_class(record: u64) needs { Runtime, std.Unsafe } {
@@ -776,7 +823,10 @@ priv fn default_table(params: Vec<Param>) -> u64 needs { Runtime, std.Unsafe } {
 
 /// Writes the Default record at `at`. It stays zeroed if there is no default value.
 priv fn put_default(at: u64, p: Param) needs { Runtime, std.Unsafe } {
-    let .Some(v) = p.default else { return }
+    if p.default is .Some(v) { put_data(at, v) }
+}
+
+priv fn put_data(at: u64, v: Data) needs { Runtime, std.Unsafe } {
     match v {
         .Null => put_u32(at, 0, IS_NULL.to_u32()),
         .Int(n) => {

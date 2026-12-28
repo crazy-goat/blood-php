@@ -160,10 +160,15 @@ pub enum Run {
 
 pub struct Function { name: str, params: Vec<Param>, result: Type, run: Run }
 
-pub struct Module { name: str, version: str, functions: Vec<Function>, classes: Vec<Class> }
+pub struct Constant { name: str, value: Data }
+
+pub struct Module { name: str, version: str, functions: Vec<Function>, classes: Vec<Class>, constants: Vec<Constant> }
 
 pub fn module(name: str, version: str) -> Module {
-    Module { name: name.clone(), version: version.clone(), functions: Vec.new<Function>(), classes: Vec.new<Class>() }
+    Module {
+        name: name.clone(), version: version.clone(),
+        functions: Vec.new<Function>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(),
+    }
 }
 
 /// Adds the PHP function `name`.
@@ -172,3 +177,9 @@ pub fn Module.function(mut m: Module, name: str, move params: Vec<Param>, result
 }
 
 pub fn Module.class(mut m: Module, move c: Class) { m.classes.push(c) }
+
+/// Adds a global constant. Write a namespace as "Name\\CONSTANT". The value cannot be an array.
+pub fn Module.constant(mut m: Module, name: str, move value: Data) {
+    assert !(value is .Array(_))
+    m.constants.push(Constant { name: name.clone(), value })
+}
