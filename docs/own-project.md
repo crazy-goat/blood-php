@@ -109,7 +109,7 @@ docker build -t my-php --build-arg PHP=8.4-cli .
 docker run --rm my-php php -r 'echo demo_repeat("ab"), "\n";'
 ```
 
-- `PHP` is a tag of the [official PHP image](https://hub.docker.com/_/php), such as `8.3-fpm` or `8.5-zts`. Use a tag with Debian. The tags with `alpine` do not work, because the package needs glibc.
+- `PHP` is a tag of the [official PHP image](https://hub.docker.com/_/php), such as `8.3-fpm` or `8.5-zts`. Use a tag with Debian 13 (`trixie`), which is the default. The tags with `bookworm` have an older Clang, and the tags with `alpine` have no glibc, so they do not work.
 - The build stops if the test fails.
 - An extension works only with one PHP version, and only with NTS or ZTS. So build it for each image that you use. See [PHP versions](php-versions.md).
 
@@ -134,7 +134,7 @@ jobs:
   build:
     strategy:
       matrix:
-        php: ['8.2-cli', '8.3-cli', '8.4-cli', '8.5-cli', '8.2-zts', '8.3-zts', '8.4-zts', '8.5-zts', '8.6-zts']
+        php: ['8.2-cli', '8.3-cli', '8.4-cli', '8.5-cli', '8.6-nts', '8.2-zts', '8.3-zts', '8.4-zts', '8.5-zts', '8.6-zts']
         os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
@@ -146,4 +146,4 @@ jobs:
           path: out/demo.so
 ```
 
-The official images of PHP 8.6 are all ZTS. If you use PHP 8.6 NTS from a different source, build the extension with the `php-config` of that PHP.
+For PHP 8.6, the tag `8.6-nts` gives NTS. The tag `8.6-cli` gives ZTS.

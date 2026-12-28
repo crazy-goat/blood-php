@@ -13,7 +13,7 @@ import sys
 import textwrap
 
 os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-root = os.path.abspath(os.environ.get("OUT", "out")) + "/project"
+root = os.path.abspath(os.environ.pop("OUT", "out")) + "/project"  # build.sh in the new project must not get OUT
 
 
 def blocks(page, language):
