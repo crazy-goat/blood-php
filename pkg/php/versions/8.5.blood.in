@@ -42,6 +42,21 @@ const CLASS_PROPERTY_COUNT: u64 = 32
 const ACC_USE_GUARDS: u32 = 1073741824u32
 /// zend_compiler_globals.class_table
 const GLOBALS_CLASSES: u64 = 64
+/// zend_compiler_globals.function_table and zend_executor_globals.zend_constants
+const GLOBALS_FUNCTIONS: u64 = 56
+const GLOBALS_CONSTANTS: u64 = 472
+/// The attributes of a function, a class, a property, a class constant and, from PHP 8.5, a global constant.
+const FUNC_ATTRIBUTES: u64 = 48
+const CLASS_ATTRIBUTES: u64 = 472
+const PROPERTY_INFO_ATTRIBUTES: u64 = 24
+const CONSTANT_INFO_ATTRIBUTES: u64 = 24
+const GLOBAL_CONSTANT_ATTRIBUTES: u64 = 32
+const TARGET_CONSTANT: u32 = 64u32
+const TARGET_REPEATABLE: u32 = 128u32
+/// zend_attribute.args
+const ATTRIBUTE_ARGS: u64 = 40
+/// A function with a result that the caller must use, or 0 before PHP 8.5.
+const ACC_NODISCARD: u32 = 536870912u32
 /// zend_executor_globals.fake_scope
 const GLOBALS_SCOPE: u64 = 520
 /// zend_executor_globals.current_execute_data

@@ -5,6 +5,7 @@ namespace php
 pub struct Class {
     name: str
     access: u32
+    attributes: Vec<Attribute>
     kind: ClassKind
     /// The name of the parent, or empty.
     parent: str
@@ -28,11 +29,11 @@ pub enum ClassKind { Class, Exception, Interface, Enum }
 
 pub struct Property { param: Param, access: u32 }
 
-pub struct ClassConstant { name: str, access: u32, value: Data }
+pub struct ClassConstant { name: str, access: u32, value: Data, attributes: Vec<Attribute> }
 
 fn new_class(name: str, access: u32, move task: Task) -> Class {
     Class {
-        name: name.clone(), access, kind: .Class, parent: "", interfaces: Vec.new<str>(), backing: 0u32, cases: Vec.new<ClassConstant>(), constants: Vec.new<ClassConstant>(), properties: Vec.new<Property>(),
+        name: name.clone(), access, attributes: Vec.new<Attribute>(), kind: .Class, parent: "", interfaces: Vec.new<str>(), backing: 0u32, cases: Vec.new<ClassConstant>(), constants: Vec.new<ClassConstant>(), properties: Vec.new<Property>(),
         statics: Vec.new<Property>(), methods: Vec.new<Function>(), native: 0, problem: .None, task,
     }
 }
@@ -108,7 +109,7 @@ pub fn Class.add_case_value(mut c: Class, name: str, move value: Data) {
     match read_name(name, false, 0u32) {
         .Ok(read) => {
             c.check_constant(name, read.name)
-            c.cases.push(ClassConstant { name: read.name, access: ACC_PUBLIC, value })
+            c.cases.push(ClassConstant { name: read.name, access: ACC_PUBLIC | constant_flags(read.attributes), value, attributes: read.attributes })
         }
         .Err(problem) => c.fail(name, problem),
     }
@@ -137,7 +138,7 @@ pub fn Class.constant(mut c: Class, signature: str, move value: Data) {
             if c.kind == .Interface && read.access & (ACC_PROTECTED | ACC_PRIVATE) != 0 { c.fail(signature, "a constant of an interface must be public") }
             c.check_constant(signature, read.name)
             if read.access & ACC_FINAL != 0 && read.access & ACC_PRIVATE != 0 { c.fail(signature, "a private constant cannot be final") }
-            c.constants.push(ClassConstant { name: read.name, access: visible(read.access), value })
+            c.constants.push(ClassConstant { name: read.name, access: visible(read.access) | constant_flags(read.attributes), value, attributes: read.attributes })
         }
         .Err(problem) => c.fail(signature, problem),
     }
@@ -201,6 +202,7 @@ fn Class.can_serialize(c: Class) -> bool {
 
 /// Looks for problems of the complete class.
 fn Class.check(mut c: Class) {
+    if c.attribute_problem() is .Some(problem) { c.fail(c.name, problem) }
     if c.access & ACC_ABSTRACT != 0 || c.kind == .Interface { return }
     for m in c.methods {
         if m.kind == .Abstract { c.fail(m.name, "a class with an abstract method must be abstract") }
@@ -263,7 +265,8 @@ priv fn Class.add(mut c: Class, signature: str, kind: Kind, direct: bool) {
                 c.fail(signature, "a private method cannot be final")
             }
             if c.kind == .Enum && !enum_method(s.name, c.backing != 0u32) { c.fail(signature, "an enum cannot have the method ${s.name}") }
-            c.methods.push(Function { name: s.name, params: s.params, result: s.result, kind, direct, access: visible(s.access) })
+            if function_problem(s.attributes, s.name, s.result) is .Some(problem) { c.fail(signature, problem) }
+            c.methods.push(Function { name: s.name, params: s.params, result: s.result, kind, direct, access: visible(s.access) | function_flags(s.attributes), attributes: s.attributes })
         }
         .Err(problem) => c.fail(signature, problem),
     }

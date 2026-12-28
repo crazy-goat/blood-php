@@ -14,6 +14,7 @@ Start with [Your first extension](first-extension.md).
 | [Objects](objects.md) | Properties, methods, new objects, class types |
 | [Inheritance and interfaces](inheritance.md) | Parent classes, `Countable`, `ArrayAccess`, iterators, your own interfaces |
 | [Enums](enums.md) | Cases, values, methods, cases as arguments and results |
+| [Attributes](attributes.md) | `#[Deprecated]`, `#[SensitiveParameter]` and your own attribute classes |
 | [Requests and values that stay](state.md) | Values for one request, code at the start and the end |
 | [Settings and phpinfo](settings.md) | `php.ini`, checks, lines in `phpinfo()` |
 | [Exceptions](exceptions.md) | Throw, catch, exception classes |

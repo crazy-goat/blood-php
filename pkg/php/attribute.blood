@@ -1,0 +1,313 @@
+namespace php
+
+// Attributes, such as #[SensitiveParameter]. They are at the start of a signature or of a parameter, as in PHP.
+
+/// An argument of an attribute. The name can be empty.
+pub struct AttributeArg { name: str, value: Data }
+
+/// An attribute of a function, a class or a member.
+pub struct Attribute { name: str, args: Vec<AttributeArg> }
+
+/// Reads all groups, for example "#[Demo\\Route('/list', name: 'list'), Deprecated]".
+fn Reader.attributes(mut r: Reader) -> Vec<Attribute> {
+    let out = Vec.new<Attribute>()
+    while r.problem is .None && r.take(35u8) {
+        r.expect(91u8, "\"[\" is missing after \"#\"")
+        while r.problem is .None {
+            let word = r.word()
+            let name = plain_name(word)
+            if name == "" { r.fail("the name of an attribute is missing") } else { r.check_name(name, true) }
+            let attribute = Attribute { name, args: Vec.new<AttributeArg>() }
+            if r.take(40u8) { r.attribute_args(mut attribute) }
+            out.push(attribute)
+            let more = r.take(44u8)
+            if r.take(93u8) { break }
+            if !more { r.fail("\",\" or \"]\" is missing after an attribute") }
+        }
+    }
+    out
+}
+
+priv fn Reader.attribute_args(mut r: Reader, mut a: Attribute) {
+    while r.problem is .None && !r.take(41u8) {
+        let start = r.at
+        let name = r.word()
+        // A colon after a name, but not two.
+        let named = name != "" && r.take(58u8) && r.peek() != 58u8
+        if !named {
+            r.at = start
+            name = ""
+            if a.args.len() > 0 && a.args[a.args.len() - 1].name != "" { r.fail("an argument without a name is after one with a name") }
+        }
+        for other in a.args {
+            if named && other.name == name { r.fail("two arguments of an attribute have the name $name") }
+        }
+        let value: Data = if r.flags() is .Some(flags) { .Int(flags) } else { r.value() }
+        a.args.push(AttributeArg { name, value })
+        if !r.take(44u8) {
+            r.expect(41u8, "\",\" or \")\" is missing after an argument")
+            break
+        }
+    }
+}
+
+/// Reads for example "Attribute::TARGET_CLASS | Attribute::IS_REPEATABLE". The numbers are different in each PHP.
+priv fn Reader.flags(mut r: Reader) -> Option<i64> {
+    let start = r.at
+    if !is_name(plain_name(r.word()), "attribute") || !r.take(58u8) {
+        r.at = start
+        return .None
+    }
+    r.expect(58u8, "\"::\" is missing after Attribute")
+    let flags = target_of(r.word())
+    if flags is .None { r.fail("the class Attribute has no such constant") }
+    let out = if flags is .Some(bits) { bits.to_i64() } else { 0 }
+    if r.take(124u8) {
+        if r.flags() is .Some(more) { out = out | more } else { r.fail("a constant of Attribute is missing after \"|\"") }
+    }
+    .Some(out)
+}
+
+priv fn target_of(name: str) -> Option<u32> {
+    let names = ["TARGET_CLASS", "TARGET_FUNCTION", "TARGET_METHOD", "TARGET_PROPERTY", "TARGET_CLASS_CONSTANT", "TARGET_PARAMETER"]
+    for i in 0..names.len() { if names[i] == name { return .Some(1u32 << i.to_u32()) } }
+    // PHP has this target from version 8.5.
+    if name == "TARGET_CONSTANT" { return .Some(TARGET_CONSTANT) }
+    if name == "TARGET_ALL" { return .Some(TARGET_REPEATABLE - 1u32) }
+    if name == "IS_REPEATABLE" { return .Some(TARGET_REPEATABLE) }
+    .None
+}
+
+const TARGET_CLASS: u32 = 1u32
+const TARGET_FUNCTION: u32 = 2u32
+const TARGET_METHOD: u32 = 4u32
+const TARGET_PROPERTY: u32 = 8u32
+const TARGET_CLASS_CONSTANT: u32 = 16u32
+const TARGET_PARAMETER: u32 = 32u32
+
+/// The flag of a class constant or an enum case.
+fn constant_flags(all: Vec<Attribute>) -> u32 { if has_attribute(all, "deprecated") { ACC_DEPRECATED } else { 0u32 } }
+
+fn has_attribute(all: Vec<Attribute>, lower: str) -> bool {
+    for a in all { if is_name(a.name, lower) { return true } }
+    false
+}
+
+/// The flags of a function with these attributes. PHP reads them in place of the attribute.
+fn function_flags(all: Vec<Attribute>) -> u32 {
+    let deprecated = if has_attribute(all, "deprecated") { ACC_DEPRECATED } else { 0u32 }
+    deprecated | if has_attribute(all, "nodiscard") { ACC_NODISCARD } else { 0u32 }
+}
+
+/// Why a function with this name and result cannot have the attributes.
+fn function_problem(all: Vec<Attribute>, name: str, result: Types) -> Option<str> {
+    let none = is_name(name, "__construct") || is_name(name, "__destruct") || is_name(name, "__clone")
+    if has_attribute(all, "nodiscard") && (none || result.bits & (MAY_BE_VOID | MAY_BE_NEVER) != 0) { return .Some("a function without a result cannot have the attribute NoDiscard") }
+    .None
+}
+
+/// Why the class cannot have its attributes. PHP refuses the same code.
+fn Class.attribute_problem(c: Class) -> Option<str> {
+    if has_attribute(c.attributes, "allowdynamicproperties") && (c.kind == .Interface || c.kind == .Enum || c.access & ACC_READONLY != 0) {
+        return .Some("only a class that is not readonly can have the attribute AllowDynamicProperties")
+    }
+    if has_attribute(c.attributes, "deprecated") { return .Some("a class cannot have the attribute Deprecated") }
+    for a in c.attributes {
+        if !is_name(a.name, "attribute") { continue }
+        if c.kind == .Interface || c.kind == .Enum || c.access & ACC_ABSTRACT != 0 { return .Some("only a class that is not abstract can be an attribute") }
+        let right = a.args.len() == 0
+        if a.args.len() == 1 {
+            if a.args[0].value is .Int(n) { right = (a.args[0].name == "" || a.args[0].name == "flags") && n >= 0 && n < (2 * TARGET_REPEATABLE).to_i64() }
+        }
+        if !right { return .Some("the argument of Attribute must be its constants, such as Attribute::TARGET_CLASS") }
+    }
+    .None
+}
+
+/// A list of attributes in memory: the count, and then the records. An argument has a name, its length and a Default.
+const ATTRIBUTE_SIZE: u64 = 40
+const ATTRIBUTE_LEN: u64 = 8
+const ATTRIBUTE_COUNT: u64 = 16
+const ATTRIBUTE_LIST: u64 = 24
+/// 0, or the number of the parameter from 1.
+const ATTRIBUTE_PARAMETER: u64 = 32
+const ATTRIBUTE_ARG_SIZE: u64 = 40
+const ATTRIBUTE_ARG_VALUE: u64 = 16
+
+/// The size of a zend_attribute_arg, and its zval.
+const ATTRIBUTE_VALUE_SIZE: u64 = 24
+const ATTRIBUTE_VALUE: u64 = 8
+
+/// The address of a list with the attributes of a function or a member, and of its parameters. 0 without attributes.
+fn attribute_table(all: Vec<Attribute>, params: Vec<Param>) -> u64 needs { Runtime, std.Unsafe } {
+    let count = all.len()
+    for p in params { count += p.attributes.len() }
+    if count == 0 { return 0 }
+    let out = permanent(8 + count * ATTRIBUTE_SIZE)
+    set_u64(out, 0, count)
+    let at = out + 8
+    for a in all {
+        put_attribute(at, a, 0)
+        at += ATTRIBUTE_SIZE
+    }
+    for i in 0..params.len() {
+        for a in params[i].attributes {
+            put_attribute(at, a, i + 1)
+            at += ATTRIBUTE_SIZE
+        }
+    }
+    out
+}
+
+priv fn put_attribute(at: u64, a: Attribute, parameter: u64) needs { Runtime, std.Unsafe } {
+    set_u64(at, 0, permanent_text(a.name))
+    set_u64(at, ATTRIBUTE_LEN, a.name.len())
+    set_u64(at, ATTRIBUTE_PARAMETER, parameter)
+    // PHP reads the first argument of `Attribute` without a check.
+    let empty = a.args.len() == 0 && is_name(a.name, "attribute")
+    let list = permanent((a.args.len() + 1) * ATTRIBUTE_ARG_SIZE)
+    set_u64(at, ATTRIBUTE_LIST, list)
+    set_u64(at, ATTRIBUTE_COUNT, if empty { 1 } else { a.args.len() })
+    if empty { put_data(list + ATTRIBUTE_ARG_VALUE, .Int((TARGET_REPEATABLE - 1u32).to_i64())) }
+    for i in 0..a.args.len() {
+        let arg = list + i * ATTRIBUTE_ARG_SIZE
+        if a.args[i].name != "" {
+            set_u64(arg, 0, permanent_text(a.args[i].name))
+            set_u64(arg, 8, a.args[i].name.len())
+        }
+        put_data(arg + ATTRIBUTE_ARG_VALUE, a.args[i].value)
+    }
+}
+
+/// Gives the attributes in `list` to PHP. `field` is the address of the HashTable pointer. The result is a problem.
+fn add_attributes(list: u64, field: u64, target: u32) -> Option<str> needs { Runtime, Pointers, std.Unsafe } {
+    if list == 0 { return .None }
+    let seen = Vec.new<str>()
+    for i in 0..get_u64(list, 0) {
+        let at = list + 8 + i * ATTRIBUTE_SIZE
+        let name = c_text(get_u64(at, 0))
+        let parameter = get_u64(at, ATTRIBUTE_PARAMETER)
+        // PHP checks its own attributes when it compiles PHP code, but not here.
+        if Runtime.internal_attribute(std.ffi.Ptr.from_raw<u8>(class_text(std.text.ascii_lower_str(name)))) is .Some(known) {
+            let flags = get_u32(known.raw(), 8)
+            if flags & (if parameter != 0 { TARGET_PARAMETER } else { target }) == 0u32 { return .Some("the attribute $name is not possible here") }
+            let key = "${std.text.ascii_lower_str(name)} $parameter"
+            if flags & TARGET_REPEATABLE == 0u32 && seen.contains(key) { return .Some("the attribute $name is possible only one time") }
+            seen.push(key)
+        }
+        let text = interned_string(get_u64(at, 0), get_u64(at, ATTRIBUTE_LEN))
+        let count = get_u64(at, ATTRIBUTE_COUNT)
+        // ZEND_ATTRIBUTE_PERSISTENT
+        let made = Runtime.add_attribute(std.ffi.Ptr.from_raw<u8>(field), std.ffi.Ptr.from_raw<u8>(text), count.to_u32(), 1u32, parameter.to_u32(), 0u32).raw()
+        for k in 0..count {
+            let from = get_u64(at, ATTRIBUTE_LIST) + k * ATTRIBUTE_ARG_SIZE
+            let to = made + ATTRIBUTE_ARGS + k * ATTRIBUTE_VALUE_SIZE
+            if get_u64(from, 0) != 0 { set_u64(to, 0, interned_string(get_u64(from, 0), get_u64(from, 8))) }
+            let value = default_zval(from + ATTRIBUTE_ARG_VALUE)
+            set_u64(to, ATTRIBUTE_VALUE, value.value)
+            set_u32(to, ATTRIBUTE_VALUE + ZVAL_TYPE, value.type_)
+        }
+    }
+    .None
+}
+
+/// Finds the entry with the name `key`, which has no zero byte, in a HashTable of pointers.
+priv fn entry_of(table: u64, key: str) -> u64 needs { Runtime, std.Unsafe } {
+    let text = with_nul(key)
+    let .Some(at) = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(table), text.view_of(), std.ffi.CSize.from_u64(key.len())) else {
+        assert false // php: PHP does not have what the extension registered
+        return 0
+    }
+    get_u64(at.raw(), 0)
+}
+
+/// The attributes of the functions in the table of the extension or of a class.
+fn add_function_attributes(functions: u64, table: u64, target: u32) -> Option<str> needs { Runtime, Pointers, std.Unsafe } {
+    let count = function_count(functions)
+    for i in 0..count {
+        let list = get_u64(functions + (count + 1) * FUNCTION_SIZE + i * HANDLER_SIZE, HANDLER_ATTRIBUTES)
+        if list == 0 { continue }
+        let name = c_text(get_u64(functions + i * FUNCTION_SIZE, 0))
+        let function = entry_of(table, std.text.ascii_lower_str(name))
+        if add_attributes(list, function + FUNC_ATTRIBUTES, target) is .Some(problem) { return .Some("$name: $problem") }
+    }
+    .None
+}
+
+/// The attributes of a class and its members. PHP copies the ones of methods and properties to child classes.
+fn add_class_attributes(record: u64, class: u64) -> Option<str> needs { Runtime, Pointers, std.Unsafe } {
+    let list = get_u64(record, CLASS_RECORD_ATTRIBUTES)
+    if add_attributes(list, class + CLASS_ATTRIBUTES, TARGET_CLASS) is .Some(problem) { return .Some(problem) }
+    let functions = get_u64(record, CLASS_RECORD_FUNCTIONS)
+    if add_function_attributes(functions, class + CLASS_METHODS, TARGET_METHOD) is .Some(problem) { return .Some(problem) }
+    let header = functions - HEADER_SIZE
+    for i in 0..get_u64(header, HEADER_COUNT) + get_u64(record, CLASS_RECORD_STATICS) {
+        let at = get_u64(header, 0) + i * PROPERTY_SIZE
+        if get_u64(at, PROPERTY_ATTRIBUTES) == 0 { continue }
+        let name = property_name(at)
+        if add_attributes(get_u64(at, PROPERTY_ATTRIBUTES), entry_of(class + CLASS_PROPERTIES, name) + PROPERTY_INFO_ATTRIBUTES, TARGET_PROPERTY) is .Some(problem) { return .Some("$name: $problem") }
+    }
+    for kind in [CLASS_RECORD_CONSTANTS, CLASS_RECORD_CASES] {
+        for i in 0..get_u64(record, kind + 8) {
+            let at = get_u64(record, kind) + i * CLASS_CONSTANT_SIZE
+            if get_u64(at, CLASS_CONSTANT_ATTRIBUTES) == 0 { continue }
+            let name = property_name(at)
+            let constant = entry_of(class + CLASS_CONSTANTS, name)
+            set_u32(constant, CONSTANT_INFO_FLAGS, get_u32(constant, CONSTANT_INFO_FLAGS) | get_u32(at, CLASS_CONSTANT_ACCESS) & ACC_DEPRECATED)
+            if add_attributes(get_u64(at, CLASS_CONSTANT_ATTRIBUTES), constant + CONSTANT_INFO_ATTRIBUTES, TARGET_CLASS_CONSTANT) is .Some(problem) { return .Some("$name: $problem") }
+        }
+    }
+    // With this, PHP checks the targets when it compiles PHP code.
+    if get_u64(record, CLASS_RECORD_FLAGS) & IS_ATTRIBUTE != 0 { let _ = Runtime.mark_attribute(std.ffi.Ptr.from_raw<u8>(class)) }
+    .None
+}
+
+/// The attributes of a global constant. Before PHP 8.5, a constant has none.
+fn add_constant_attributes(record: u64, number: i32) -> Option<str> needs { Runtime, Threads, Pointers, std.Unsafe } {
+    let list = get_u64(record, CONSTANT_ATTRIBUTES)
+    if list == 0 || TARGET_CONSTANT == 0u32 { return .None }
+    let name = c_text(get_u64(record, 0))
+    // PHP ignores the case of the namespace, but not of the name.
+    let parts = std.text.split(name, "\\")
+    let last = parts[parts.len() - 1].clone()
+    parts[parts.len() - 1] = ""
+    let key = "${std.text.ascii_lower_str(std.text.join(parts, "\\"))}$last"
+    let constant = entry_of(get_u64(executor_globals(), GLOBALS_CONSTANTS), key)
+    // After a warning, PHP keeps the constant of a different extension with the same name.
+    if get_u32(constant, CONSTANT_INFO_FLAGS) >> 8 != number.to_u32() { return .None }
+    if add_attributes(list, constant + GLOBAL_CONSTANT_ATTRIBUTES, TARGET_CONSTANT) is .Some(problem) { return .Some("$name: $problem") }
+    .None
+}
+
+priv fn attribute_problem_of(text: str) -> str {
+    match read_name(text, true, 0u32) {
+        .Ok(_) => "none",
+        .Err(problem) => problem,
+    }
+}
+
+test "attributes" {
+    let .Ok(s) = read_signature("#[Demo\\Route('/a', name: 'x',), \\B] #[C(-1.5, null)] list(#[D] #[E(flags: Attribute::TARGET_CLASS|\\Attribute::TARGET_METHOD)] int a = 1, int b = 2): void", true, 0u32) else {
+        assert false
+        return
+    }
+    assert s.name == "list" && s.attributes.len() == 3 && s.params.len() == 2
+    assert s.attributes[0].name == "Demo\\Route" && s.attributes[0].args.len() == 2
+    assert s.attributes[0].args[0].name == "" && s.attributes[0].args[1].name == "name"
+    assert s.attributes[1].name == "B" && s.attributes[2].args[0].value is .Float(_)
+    assert s.params[0].attributes.len() == 2 && s.params[0].attributes[1].args[0].value is .Int(5)
+    assert s.params[1].attributes.len() == 0
+    assert attribute_problem_of("#[A, ] X") == "none"
+    assert attribute_problem_of("# [A] X") == "none"
+    assert attribute_problem_of("#A X") == "\"[\" is missing after \"#\""
+    assert attribute_problem_of("#[] X") == "the name of an attribute is missing"
+    assert attribute_problem_of("#[A B] X") == "\",\" or \"]\" is missing after an attribute"
+    assert attribute_problem_of("#[A(1 2)] X") == "\",\" or \")\" is missing after an argument"
+    assert attribute_problem_of("#[A(a: 1, 2)] X") == "an argument without a name is after one with a name"
+    assert attribute_problem_of("#[A(a: 1, a: 2)] X") == "two arguments of an attribute have the name a"
+    assert attribute_problem_of("#[A(Attribute::X)] X") == "the class Attribute has no such constant"
+    assert attribute_problem_of("#[A(Attribute::TARGET_ALL | 1)] X") == "a constant of Attribute is missing after \"|\""
+    assert attribute_problem_of("#[A\\] X") == "the name A\\ is not correct"
+    assert attribute_problem_of("#[A]") == "the name is missing"
+    assert attribute_problem_of("X #[A]") == "unexpected text: #[A]"
+}

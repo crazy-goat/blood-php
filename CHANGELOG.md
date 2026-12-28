@@ -8,6 +8,7 @@
 
 ### Added
 
+- Attributes in signatures: `"demo_login(#[SensitiveParameter] string password): bool"`, also on classes, properties and constants. A class can be an attribute.
 - Operators, comparison and casts for objects: `c.operators`, `c.compare` and `c.casts`.
 - Blood values in objects: `c.native`, `c.native_with_clone`, `set_native` and `with_native`. PHP frees the value with the object.
 - Values that stay for one request: `php.set_state` and `php.state`. `m.on_start`, `m.on_request_start`, `m.on_request_end` and `m.on_end` run code at the start and the end.

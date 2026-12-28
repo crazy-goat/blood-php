@@ -152,9 +152,9 @@ pub enum Value {
 pub enum Kind { Plain, Method, Static, Abstract }
 
 /// `result.bits` is 0 for no declared type. A direct function gets no copies.
-pub struct Function { name: str, params: Vec<Param>, result: Types, kind: Kind, direct: bool, access: u32 }
+pub struct Function { name: str, params: Vec<Param>, result: Types, kind: Kind, direct: bool, access: u32, attributes: Vec<Attribute> }
 
-pub struct Constant { name: str, value: Data }
+pub struct Constant { name: str, value: Data, attributes: Vec<Attribute> }
 
 /// The description of an extension. PHP runs it once at the start and then for each call, when only the
 /// function that PHP calls runs.
@@ -229,7 +229,10 @@ priv fn Module.add(mut m: Module, signature: str, direct: bool, run: (mut Args) 
         return
     }
     match read_signature(signature, true, 0u32) {
-        .Ok(s) => m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain, direct, access: 0u32 }),
+        .Ok(s) => {
+            if function_problem(s.attributes, s.name, s.result) is .Some(problem) { m.fail(signature, problem) }
+            m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain, direct, access: function_flags(s.attributes), attributes: s.attributes })
+        }
         .Err(problem) => m.fail(signature, problem),
     }
 }
@@ -252,7 +255,7 @@ pub fn Module.class(mut m: Module, name: str, describe: (mut Class) -> ()) {
         m.task = std.mem.replace(mut c.task, no_task())
         return
     }
-    m.add_class(name, .Class, ACC_FINAL | ACC_ABSTRACT | ACC_READONLY, describe)
+    m.add_class(name, .Class, ACC_FINAL | ACC_ABSTRACT | ACC_READONLY, [], describe)
 }
 
 /// Adds an interface. `describe` adds its constants and its methods, with `abstract_method`.
@@ -262,7 +265,7 @@ pub fn Module.interface(mut m: Module, name: str, describe: (mut Class) -> ()) {
         if m.task.in_class() { let _ = m.task.here() }
         return
     }
-    m.add_class(name, .Interface, 0u32, describe)
+    m.add_class(name, .Interface, 0u32, [], describe)
 }
 
 /// Adds an enum: "Demo\\Suit", or with values "Demo\\Suit: string". `describe` adds its cases, constants and methods.
@@ -272,19 +275,24 @@ pub fn Module.add_enum(mut m: Module, signature: str, describe: (mut Class) -> (
         return
     }
     match read_enum(signature) {
-        .Ok(read) => m.add_class(read.name, .Enum, 0u32) { c =>
-            c.backing = read.access
-            describe(mut c)
-        },
+        .Ok(read) => {
+            let backing = read.access
+            m.add_class(read.name, .Enum, 0u32, read.attributes) { c =>
+                c.backing = backing
+                describe(mut c)
+            }
+        }
         .Err(problem) => m.fail(signature, problem),
     }
 }
 
-priv fn Module.add_class(mut m: Module, name: str, kind: ClassKind, allowed: u32, describe: (mut Class) -> ()) {
+priv fn Module.add_class(mut m: Module, name: str, kind: ClassKind, allowed: u32, move attributes: Vec<Attribute>, describe: (mut Class) -> ()) {
     match read_name(name, true, allowed) {
         .Ok(read) => {
             let c = new_class(read.name, read.access, no_task())
             c.kind = kind
+            // The name of an enum comes here without its attributes.
+            c.attributes = if kind == .Enum { attributes } else { read.attributes }
             describe(mut c)
             c.check()
             if c.problem is .Some(problem) {
@@ -305,7 +313,7 @@ pub fn Module.exception(mut m: Module, name: str, parent: str) {
         if m.task.in_class() { let _ = m.task.here() }
         return
     }
-    m.add_class(name, .Exception, ACC_FINAL | ACC_ABSTRACT) { c => c.extends(parent) }
+    m.add_class(name, .Exception, ACC_FINAL | ACC_ABSTRACT, []) { c => c.extends(parent) }
 }
 
 /// Adds a global constant. Write a namespace as "Name\\CONSTANT". The value cannot be an array.
@@ -313,5 +321,8 @@ pub fn Module.constant(mut m: Module, name: str, move value: Data) {
     if m.task.running { return }
     if value is .Array(_) { m.fail(name, "a constant cannot be an array") }
     if value is .Callable(_) { m.fail(name, "a constant cannot be a callable") }
-    m.constants.push(Constant { name: name.clone(), value })
+    match read_constant(name) {
+        .Ok(read) => m.constants.push(Constant { name: read.name, value, attributes: read.attributes }),
+        .Err(problem) => m.fail(name, problem),
+    }
 }
