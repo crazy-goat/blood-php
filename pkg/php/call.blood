@@ -84,6 +84,10 @@ pub service Php {
         .None
     }
     fn set_state(_name: str, move _value: Option<Data>) { let _ = no_php() }
+    /// The box with the Blood value of the object, or 0.
+    fn native(_object: Ref) -> u64 { 0 }
+    /// Gives the box to the object. False if its class has no native value.
+    fn keep_native(_object: Ref, _raw: u64) -> bool { true }
     fn caught() -> Option<Ref> {
         let _ = no_php()
         .None
@@ -347,6 +351,20 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
             }
             .None => { let _ = Runtime.remove(table, text.view_of(), len) }
         }
+    }
+
+    fn native(object: Ref) -> u64 {
+        if !object.is_object() { return 0 }
+        let slot = native_slot(object.value)
+        if slot == 0 { 0 } else { get_u64(slot, 0) }
+    }
+
+    fn keep_native(object: Ref, raw: u64) -> bool {
+        if !object.is_object() { return false }
+        let slot = native_slot(object.value)
+        if slot == 0 { return false }
+        set_u64(slot, 0, raw)
+        true
     }
 
     fn caught() -> Option<Ref> {

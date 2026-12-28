@@ -2,7 +2,7 @@
 
 ## Keep a value for one request
 
-Blood code keeps no data between two calls. To keep a value until the end of the request, give it to PHP:
+Blood code keeps no data between two calls, except [in an object](native-data.md). To keep a value until the end of the request, give it to PHP:
 
 ```blood
 fn next_number(mut _args: php.Args) -> php.Value needs { php.Php } {

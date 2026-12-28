@@ -33,7 +33,7 @@ You describe a property as in PHP, without `$`: `"private ?string label = null"`
 
 A `readonly` property gets its value one time, usually in the constructor: `"readonly string name"`. If a method sets it again, PHP throws `Error`.
 
-The state of an object is in its PHP properties. Because of this, `clone`, `serialize` and `var_dump` work.
+The state of an object is in its PHP properties. Because of this, `clone`, `serialize` and `var_dump` work. An object can also keep a [Blood value](native-data.md).
 
 `this` is a copy of the properties. The package writes the changed properties to PHP after the method. If the method gives an error, the object does not change.
 

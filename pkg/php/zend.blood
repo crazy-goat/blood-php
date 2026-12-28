@@ -81,6 +81,11 @@ const IS_OBJECT_EX: u32 = 776u32
 /// zend_object.ce
 const OBJECT_CLASS: u64 = 16
 const OBJECT_HANDLERS: u64 = 24
+/// zend_object.properties_table
+const OBJECT_PROPERTIES: u64 = 40
+/// zend_object_handlers.free_obj and clone_obj
+const HANDLERS_FREE: u64 = 8
+const HANDLERS_CLONE: u64 = 24
 /// zend_reference.val
 const REFERENCE_VAL: u64 = 8
 /// zend_reference.sources: 0 if no typed property uses the reference.
@@ -124,6 +129,7 @@ const ACC_VIRTUAL: u32 = 512u32
 /// In the type of an object: PHP does not call its destructor.
 const NO_DESTRUCTOR: u32 = 256u32
 const ACC_NO_DYNAMIC_PROPERTIES: u32 = 8192u32
+const ACC_NOT_SERIALIZABLE: u32 = 536870912u32
 const ACC_STRICT_TYPES: u32 = 0x80000000u32
 const MAY_BE_NULL: u32 = 2u32
 const MAY_BE_FALSE: u32 = 4u32
@@ -168,6 +174,8 @@ const HEADER_SETTING_COUNT: u64 = 40
 const HEADER_ROWS: u64 = 48
 const HEADER_ROW_COUNT: u64 = 56
 const HEADER_HOOKS: u64 = 64
+/// For a class with a native value: its zend_object_handlers.
+const HEADER_HANDLERS: u64 = 72
 
 /// A property: address and length of the name, type and access flags.
 const PROPERTY_SIZE: u64 = 40
@@ -180,7 +188,7 @@ const PROPERTY_CLASSES: u64 = 24
 const PROPERTY_PLACE: u64 = 32
 
 /// A class: address and length of the name, and its function table.
-const CLASS_RECORD_SIZE: u64 = 104
+const CLASS_RECORD_SIZE: u64 = 112
 const CLASS_RECORD_LEN: u64 = 8
 const CLASS_RECORD_FUNCTIONS: u64 = 16
 /// Address of the name of the parent, or 0.
@@ -197,6 +205,8 @@ const CLASS_RECORD_INTERFACES: u64 = 64
 const CLASS_RECORD_BACKING: u64 = 80
 const CLASS_RECORD_CASES: u64 = 88
 const CLASS_RECORD_CASE_COUNT: u64 = 96
+/// Bits such as NATIVE.
+const CLASS_RECORD_NATIVE: u64 = 104
 /// IS_INTERFACE, IS_EXCEPTION, IS_ENUM, or 0 for a different class.
 const CLASS_RECORD_KIND: u64 = 72
 const IS_INTERFACE: u64 = 1
@@ -340,6 +350,20 @@ pub extern service Runtime {
     @c_symbol("php_ext_info")
     fn info() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>;
 
+    @c_symbol("std_object_handlers")
+    fn object_handlers() -> std.ffi.Ptr<u8>;
+    fn start_object(object: std.ffi.Ptr<u8>, class: std.ffi.Ptr<u8>) = "zend_object_std_init";
+    fn start_properties(object: std.ffi.Ptr<u8>, class: std.ffi.Ptr<u8>) = "object_properties_init";
+    fn end_object(object: std.ffi.Ptr<u8>) = "zend_object_std_dtor";
+    /// Copies the properties, then calls __clone.
+    fn clone_members(made: std.ffi.Ptr<u8>, old: std.ffi.Ptr<u8>) = "zend_objects_clone_members";
+    @c_symbol("php_ext_create_object")
+    fn create_object() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8>>;
+    @c_symbol("php_ext_free_object")
+    fn free_object() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>;
+    @c_symbol("php_ext_clone_object")
+    fn clone_object() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8>>;
+
     @c_symbol("php_ext_call")
     fn entry() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.MutPtr<u8>) -> ()>;
     /// The entry function of the extension, which calls `run`. A trap stops there and gives 0.
@@ -434,6 +458,10 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
         run_hook(ret, describe)
         return 1
     }
+    if is_native_call(call) {
+        run_native(call, ret, describe)
+        return 1
+    }
     let ex = call
     let func = get_u64(ex, CALL_FUNC)
     let class = get_u64(func, FUNC_SCOPE)
@@ -451,6 +479,16 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     if method {
         let .Some(o) = read_object(ex, this, header, direct) else { return 1 }
         object = o
+        let slot = native_slot(this)
+        if slot != 0 {
+            object.native = get_u64(slot, 0)
+            let name = c_text(get_u64(entry, 0))
+            if object.native == 0 && !needs_no_native(name) {
+                // As in PHP, an incomplete object has nothing to clean.
+                if !is_name(name, "__destruct") { throw_error("${function_name(ex)}(): The object has no native value, because its constructor did not run") }
+                return 1
+            }
+        }
     }
     let position = if class == 0 { 0 } else { get_u64(header, HEADER_CLASS) }
     let left = if class == 0 { i } else { position }
@@ -483,7 +521,7 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
 /// the same places in an object of a child class, except with hooks.
 priv fn read_object(ex: u64, object: u64, header: u64, direct: bool) -> Option<Object> needs { Runtime, std.Unsafe } {
     let properties = get_u64(header, 0)
-    let out = Object { items: Vec.new<Data>(), ready: Vec.new<bool>(), hooked: Vec.new<bool>(), changed: Vec.new<bool>(), itself: Ref { value: object, type_: IS_OBJECT_EX, own: false } }
+    let out = Object { items: Vec.new<Data>(), ready: Vec.new<bool>(), hooked: Vec.new<bool>(), changed: Vec.new<bool>(), itself: Ref { value: object, type_: IS_OBJECT_EX, own: false }, native: 0 }
     for i in 0..get_u64(header, HEADER_COUNT) {
         let place = place_of(object, properties + i * PROPERTY_SIZE)
         out.hooked.push(place is .None)
@@ -812,7 +850,7 @@ priv fn type_text(mask: u32, classes: u64) -> str needs { Runtime, std.Unsafe } 
 }
 
 /// The text at `from`, up to its NUL.
-priv fn c_text(from: u64) -> str needs { Runtime, std.Unsafe } {
+fn c_text(from: u64) -> str needs { Runtime, std.Unsafe } {
     let len: u64 = 0
     while get_u8(from, len) != 0u8 { len += 1 }
     std.text.from_utf8_lossy(read_bytes(from, len).view_of())
@@ -1019,7 +1057,7 @@ fn new_string(bytes: [u8]) -> u64 needs { Runtime, std.Unsafe } {
 }
 
 /// `text` as a printf format that prints it unchanged, with a NUL at the end.
-priv fn c_format(text: str) -> Vec<u8> {
+fn c_format(text: str) -> Vec<u8> {
     let out = Vec.new<u8>()
     for b in std.bytes.of_str(text) {
         if b == 37u8 { out.push(37u8) }
@@ -1074,6 +1112,7 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
         set_u64(at, CLASS_RECORD_BACKING, m.classes[i].backing.to_u64())
         set_u64(at, CLASS_RECORD_CASES, class_constants(m.classes[i].cases))
         set_u64(at, CLASS_RECORD_CASE_COUNT, m.classes[i].cases.len())
+        set_u64(at, CLASS_RECORD_NATIVE, m.classes[i].native | if m.classes[i].can_serialize() { NATIVE_SERIALIZE } else { 0 })
         set_u64(table - HEADER_SIZE, HEADER_CLASS, i)
         set_u64(at, CLASS_RECORD_FUNCTIONS, table)
         if m.classes[i].parent != "" { set_u64(at, CLASS_RECORD_PARENT, permanent_text(m.classes[i].parent)) }
@@ -1286,7 +1325,7 @@ priv fn abstract_method(class: u64) -> Option<str> needs { Runtime, std.Unsafe }
 }
 
 /// Shows why PHP cannot start.
-priv fn refuse_class(record: u64, problem: str) -> bool needs { Runtime, std.Unsafe } {
+fn refuse_class(record: u64, problem: str) -> bool needs { Runtime, std.Unsafe } {
     report_start(E_CORE_ERROR, "class ${c_text(get_u64(record, 0))}: $problem")
     false
 }
@@ -1361,7 +1400,7 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, 
         let dynamic = if parent != 0 { get_u32(parent, CLASS_FLAGS) & ACC_ALLOW_DYNAMIC } else { 0u32 }
         set_u32(class.raw(), CLASS_FLAGS, get_u32(class.raw(), CLASS_FLAGS) | flags | if dynamic == 0u32 { ACC_NO_DYNAMIC_PROPERTIES } else { 0u32 })
     }
-    declare_properties(record, class)
+    register_native(record, class.raw()) && declare_properties(record, class)
 }
 
 /// Gives false after a message about a problem.
@@ -1599,7 +1638,7 @@ priv fn is_utf8(bytes: [u8]) -> bool {
 
 priv fn hex_letter(n: u8) -> u8 { if n < 10u8 { 48u8 + n } else { 87u8 + n } }
 
-priv fn permanent(size: u64) -> u64 needs { Runtime } {
+fn permanent(size: u64) -> u64 needs { Runtime } {
     Runtime.calloc(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(size)).raw()
 }
 

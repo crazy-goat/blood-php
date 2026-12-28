@@ -93,6 +93,12 @@ SAME(MODULE_DEP_REQUIRED, 1);
 SAME(offsetof(zend_module_entry, deps), 24);
 SAME(offsetof(zend_class_entry, ce_flags), 28);
 SAME(offsetof(zend_object, properties_table), 40);
+SAME(sizeof(zend_object), 56);
+SAME(sizeof(((zend_class_entry *)0)->default_properties_count), 4);
+SAME(offsetof(zend_object_handlers, offset), 0);
+SAME(offsetof(zend_object_handlers, free_obj), 8);
+SAME(offsetof(zend_object_handlers, clone_obj), 24);
+SAME(ZEND_ACC_NOT_SERIALIZABLE, 536870912);
 SAME(offsetof(zend_object, ce), 16);
 SAME(offsetof(zend_object, handlers), 24);
 SAME(ZEND_PROPERTY_ISSET, 0);
@@ -218,6 +224,16 @@ int main(void)
     U64("HANDLERS_HAS_PROPERTY", offsetof(zend_object_handlers, has_property));
     printf("/// zend_object_handlers.get_constructor\n");
     U64("HANDLERS_CONSTRUCTOR", offsetof(zend_object_handlers, get_constructor));
+    U64("HANDLERS_SIZE", sizeof(zend_object_handlers));
+    printf("/// zend_class_entry.create_object and default_object_handlers, or 0 before PHP 8.3\n");
+    U64("CLASS_CREATE", offsetof(zend_class_entry, create_object));
+#if PHP_VERSION_ID >= 80300
+    U64("CLASS_HANDLERS", offsetof(zend_class_entry, default_object_handlers));
+#else
+    U64("CLASS_HANDLERS", 0);
+#endif
+    U64("CLASS_PROPERTY_COUNT", offsetof(zend_class_entry, default_properties_count));
+    U32("ACC_USE_GUARDS", ZEND_ACC_USE_GUARDS);
     printf("/// zend_compiler_globals.class_table\n");
     U64("GLOBALS_CLASSES", offsetof(zend_compiler_globals, class_table));
     printf("/// zend_executor_globals.fake_scope\n");

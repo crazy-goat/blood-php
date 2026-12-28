@@ -1,7 +1,7 @@
 namespace php
 
 /// A PHP class. It allows no dynamic properties. The state of an object is in its PHP properties, so
-/// `clone`, `serialize` and `var_dump` work.
+/// `clone`, `serialize` and `var_dump` work. An object can also have a Blood value: see `native`.
 pub struct Class {
     name: str
     access: u32
@@ -16,6 +16,8 @@ pub struct Class {
     properties: Vec<Property>
     statics: Vec<Property>
     methods: Vec<Function>
+    /// Bits such as NATIVE.
+    native: u64
     problem: Option<str>
     task: Task
 }
@@ -31,7 +33,7 @@ pub struct ClassConstant { name: str, access: u32, value: Data }
 fn new_class(name: str, access: u32, move task: Task) -> Class {
     Class {
         name: name.clone(), access, kind: .Class, parent: "", interfaces: Vec.new<str>(), backing: 0u32, cases: Vec.new<ClassConstant>(), constants: Vec.new<ClassConstant>(), properties: Vec.new<Property>(),
-        statics: Vec.new<Property>(), methods: Vec.new<Function>(), problem: .None, task,
+        statics: Vec.new<Property>(), methods: Vec.new<Function>(), native: 0, problem: .None, task,
     }
 }
 
@@ -190,6 +192,13 @@ priv fn enum_method(name: str, values: bool) -> bool {
 /// The flags with a visibility.
 priv fn visible(access: u32) -> u32 { if access & VISIBILITY == 0 { access | ACC_PUBLIC } else { access } }
 
+/// Whether the class has its own code for `serialize`. PHP cannot copy a native value.
+fn Class.can_serialize(c: Class) -> bool {
+    let found: u64 = 0
+    for m in c.methods { if is_name(m.name, "__serialize") || is_name(m.name, "__unserialize") { found += 1 } }
+    found == 2
+}
+
 /// Looks for problems of the complete class.
 fn Class.check(mut c: Class) {
     if c.access & ACC_ABSTRACT != 0 || c.kind == .Interface { return }
@@ -260,7 +269,7 @@ priv fn Class.add(mut c: Class, signature: str, kind: Kind, direct: bool) {
     }
 }
 
-priv fn Class.fail(mut c: Class, signature: str, problem: str) {
+fn Class.fail(mut c: Class, signature: str, problem: str) {
     if c.problem is .None { c.problem = .Some(problem_text(signature, problem)) }
 }
 
@@ -274,12 +283,14 @@ pub struct Object {
     /// True if a child class in PHP code has a hook for a read of the property.
     hooked: Vec<bool>
     itself: Ref
+    /// Address of the box with the Blood value of the object, or 0.
+    native: u64
 }
 
 /// An object for tests, with `items` as its properties.
 pub fn object(move items: Vec<Data>) -> Object {
     let n = items.len()
-    Object { items, ready: Vec.filled<bool>(n, true), changed: Vec.filled<bool>(n, false), hooked: Vec.filled<bool>(n, false), itself: Ref { value: 0, type_: 0, own: false } }
+    Object { items, ready: Vec.filled<bool>(n, true), changed: Vec.filled<bool>(n, false), hooked: Vec.filled<bool>(n, false), itself: Ref { value: 0, type_: 0, own: false }, native: 0 }
 }
 
 /// The object in PHP memory. It has the current properties, and not the copies. Use it to give `$this`
