@@ -3,6 +3,7 @@
 - A class cannot have a parent or an interface.
 - An object cannot be an argument or a result.
 - Windows and macOS on Intel are not supported.
+- The CI tests only Linux. Run `tests/run.sh` on macOS before a release.
 - PHP cannot interrupt a call to an extension. If a call continues for more than 2 seconds after `max_execution_time`, PHP stops the process. The setting `hard_timeout` changes these 2 seconds. This is also true for extensions in C.
 - The memory that Blood uses does not count for `memory_limit`.
 
