@@ -1,0 +1,138 @@
+<?php
+// Calls from Blood to PHP: callbacks, names, references, named arguments, exceptions and nested calls.
+namespace Test;
+use Error, Exception, Throwable, Types, ReflectionFunction;
+
+set_error_handler(function ($level, $message) { global $warnings; $warnings[] = $message; return true; });
+function fail(string $what, mixed $got, mixed $want): never { echo "FAIL $what\n"; var_dump($got, $want); exit(1); }
+function same(string $what, mixed $got, mixed $want): void { if ($got !== $want) fail($what, $got, $want); }
+function attempt(callable $call): mixed {
+    try { return $call(); } catch (Throwable $e) { return get_class($e) . ': ' . $e->getMessage(); }
+}
+function twice(int $x): int { return 2 * $x; }
+final class Helper {
+    function __construct(private int $n = 3) {}
+    function times(int $x): int { return $this->n * $x; }
+    static function minus(int $x): int { return -$x; }
+    private function hidden(): void {}
+    function __invoke($x) { return [$x]; }
+    static function __callStatic($name, $arguments) { return "$name $arguments[0]"; }
+}
+
+// Each kind of callable, against array_map().
+$n = 10; $calls = 0;
+$callables = ['strrev', 'Test\twice', fn($x) => $x + $n, function ($x) use (&$calls) { $calls++; return $x; }, [new Helper, 'times'], [Helper::class, 'minus'],
+    'Test\Helper::minus', new Helper, twice(...), (new Helper(5))->times(...), [Helper::class, 'magic'], 'Types\is_even'];
+foreach ($callables as $i => $f) same("map $i", attempt(fn() => Types\map($f, [2, 4])), attempt(fn() => array_map($f, [2, 4])));
+same('calls', $calls, 4);
+same('give', Types\give($callables[2]), $callables[2]);
+same('give', Types\give('strrev'), 'strrev');
+same('give', Types\give($callables[5]), $callables[5]);
+same('kinds', [Types\kinds(), Types\kinds(null, 5, 'strrev', '7', fn() => 1), Types\kinds('strrev')], ['null;', 'null;int 5;callable;int 7;callable;', 'callable;']);
+same('text or callable', [Types\text_or_callable('strrev'), Types\text_or_callable(fn() => 1)], ['string 6 strrev;', 'callable;']);
+
+// Wrong callables, against array_map() and a PHP function with a union type.
+function union(callable|int $f) {}
+function text_or_callable(string|callable $f): string { return ''; }
+foreach (['no_such', [Helper::class, 'none', 1], [new Helper, 'hidden'], ['NoClass', 'x'], 5, 1.5, [], new \stdClass, '%s%n'] as $i => $f) {
+    $want = str_replace(['array_map()', '($callback)', ' or null'], ['Types\map()', '($f)', ''], attempt(fn() => array_map($f, [1])));
+    same("wrong callable $i", attempt(fn() => Types\map($f, [1])), $want);
+    same("nullable callable $i", str_replace('Types\kinds()', 'array_map()', attempt(fn() => Types\kinds($f))), str_replace('($callback)', '($f)', attempt(fn() => array_map($f, [1]))));
+}
+same('union', attempt(fn() => Types\kinds(null, 'none')), 'TypeError: Types\kinds(): Argument #2 must be of type ' . (new ReflectionFunction('Test\union'))->getParameters()[0]->getType() . ', string given');
+$want = attempt(fn() => text_or_callable([]));
+same('union text', str_replace('Types', 'Test', attempt(fn() => Types\text_or_callable([]))), substr($want, 0, strpos($want, ', called')));
+same('reflection', [(string) (new ReflectionFunction('Types\kinds'))->getParameters()[0]->getType(), (string) (new ReflectionFunction('Types\kinds'))->getParameters()[1]->getType()],
+    [(string) (new ReflectionFunction(fn(?callable $f) => 1))->getParameters()[0]->getType(), (string) (new ReflectionFunction('Test\union'))->getParameters()[0]->getType()]);
+
+// Calls by name.
+same('name', [Types\call_name('strlen', 'abcd'), Types\call_name('Test\Helper::minus', 4), Types\call_name('max', 1, 5, 3), Types\call_name('pi')], [4, -4, 5, pi()]);
+same('no function', attempt(fn() => Types\call_name('no_such')), attempt(fn() => throw new Error('Invalid callback no_such, function "no_such" not found or invalid function name')));
+same('wrong type', attempt(fn() => Types\call_name('strlen', [])), attempt(fn() => strlen([])));
+same('too few', attempt(fn() => Types\call_name('strlen')), attempt(fn() => \call_user_func('strlen')));
+same('weak types', Types\call_name('strlen', 12345), 5);
+same('object result', attempt(fn() => Types\call_name('date_create')), 'Error: date_create(): The result must be of type array|string|int|float|bool|null');
+same('object result', attempt(fn() => Types\map(fn($x) => [new Helper], [1])), 'Error: callback(): The result must contain only null, bool, int, float, string and array values');
+$array = range(1, 1000);
+same('large array', Types\call_name('array_sum', $array), 500500);
+function &reference(): array { static $a = [1, 2]; return $a; }
+same('result by reference', Types\call_name('Test\reference'), [1, 2]);
+
+// References.
+$a = [3, 1, 2]; $copy = $a;
+same('sort', [Types\call_refs('sort', $a), $a, $copy], [true, [1, 2, 3], [3, 1, 2]]);
+$subject = 'a1b22'; $pattern = '/\d+/';
+same('preg_match_all', [Types\call_refs('preg_match_all', $pattern, $subject, $found), $found], [2, [['1', '22']]]);
+function make_object(&$x) { $x = new Helper; }
+$x = 1;
+same('object by reference', attempt(function () use (&$x) { return Types\call_refs('Test\make_object', $x); }), 'Error: Test\make_object(): The new value of argument #1 must be of type array|string|int|float|bool|null');
+$warnings = []; $a = [2, 1]; Types\call_name('sort', $a);
+same('no reference', [$a, $warnings], [[2, 1], ['sort(): Argument #1 ($array) must be passed by reference, value given']]);
+
+// Named arguments.
+function named(int $a, int $b = 2, int ...$rest) { return [$a, $b, $rest]; }
+same('named', Types\call_with('Test\named', b: 5, a: 1), [1, 5, []]);
+same('named', Types\call_with('Test\named', 1, 2, 3, x: 4), [1, 2, [3, 'x' => 4]]);
+same('unknown name', attempt(fn() => Types\call_with('strlen', other: 1)), attempt(fn() => \call_user_func('strlen', other: 1)));
+same('named variadic', [Types\ints(1, 2, x: 3, y: '4'), Types\ints(...['k' => 5]), Types\ints()], [['x' => 3, 'y' => 4, 1, 2], ['k' => 5, ], []]);
+$list = ['n' => '7']; Types\ints(...$list); same('named argument is a copy', $list, ['n' => '7']);
+same('wrong named', attempt(fn() => Types\ints(1, x: 'a')), 'TypeError: Types\ints(): Argument #2 must be of type int, string given');
+
+// Exceptions.
+$throw = function ($x = 0) { throw new Exception("from PHP $x"); };
+same('exception', attempt(fn() => Types\map($throw, [7, 8])), 'Exception: from PHP 7');
+try { Types\map($throw, [1]); } catch (Exception $e) { same('trace', $e->getTrace()[1]['function'], 'Types\map'); }
+$calls = 0;
+same('exception without a stop', attempt(fn() => Types\ignore(function () use (&$calls) { $calls++; throw new Exception("call $calls"); })), 'Exception: call 1');
+same('no exception', Types\ignore(fn() => 0), 1);
+try { Types\trap_after($throw); } catch (Error $e) {
+    same('trap after an exception', [str_contains($e->getMessage(), 'assertion_failed in types:types.trap_after'), $e->getPrevious()->getMessage()], [true, 'from PHP 0']);
+}
+final class Loud { function __destruct() { throw new Exception('destructor'); } }
+same('destructor', attempt(fn() => Types\call_name('Test\make_loud')), 'Exception: destructor');
+function make_loud(): int { $GLOBALS['loud'] = new Loud; Types\call_refs('Test\clear', $GLOBALS['loud2']); unset($GLOBALS['loud']); return 1; }
+function clear(&$x) { $x = 1; }
+
+// Nested calls. An inner trap does not stop the outer function.
+$depth = function (int $n) use (&$depth) { return $n === 0 ? 0 : 1 + Types\map($depth, [$n - 1])[0]; };
+same('depth', $depth(100), 100);
+$trap = function ($x) { try { Types\trap_after(fn() => 1); } catch (Error $e) { return $x . (int) str_contains($e->getMessage(), 'trap_after'); } };
+same('inner trap', Types\map($trap, [1, 2]), ['11', '21']);
+same('inner trap to the outside', substr(attempt(fn() => Types\map(fn() => Types\trap_after(fn() => 1), [1])), 0, 55), 'Error: Types\trap_after(): Blood trap: assertion_failed');
+same('usort', (function () { $a = [3, 1, 2]; usort($a, fn($x, $y) => Types\call_name('strcmp', "$x", "$y")); return $a; })(), [1, 2, 3]);
+
+// Methods.
+$o = new Types\Caller(fn($n) => $n);
+same('constructor', $o->calls, 1);
+same('method', [$o->run(fn($n) => "call $n"), $o->calls, Types\Caller::start(fn() => 'static')], ['call 2', 2, 'static']);
+same('nested method', $o->run(fn() => $o->run(fn($n) => $n)), 3);
+same('method with an exception', [attempt(fn() => $o->run($throw)), $o->calls], ['Exception: from PHP 4', 3]);
+same('constructor with an exception', attempt(fn() => new Types\Caller($throw)), 'Exception: from PHP 1');
+
+// A callback that removes its own last variable.
+$self = function () use (&$self) { $self = null; return str_repeat('x', 3); };
+same('own variable', Types\ignore($self), 1);
+
+// The reference counts are correct: no value stays, and no value goes too early.
+$run = function () {
+    for ($i = 0; $i < 3000; $i++) {
+        $text = str_repeat('y', 50) . $i; $list = [$text, [$text]]; $f = fn($x) => $x;
+        if (Types\map($f, $list) !== $list || Types\give($f) !== $f) fail('values', $i, null);
+        Types\call_refs('array_push', $list, $text); Types\call_with($f, x: $list); Types\ints(...['a' . $i => 1]);
+        try { Types\map(fn() => throw new Exception($text), $list); } catch (Exception) {}
+        attempt(fn() => Types\map('no_such' . $i, []));
+    }
+    gc_collect_cycles();
+};
+$run(); $before = memory_get_usage(); $run();
+if (memory_get_usage() - $before > 1000) fail('memory', memory_get_usage() - $before, 0);
+
+// After `exit` or a fatal error in a callback, the extension still works.
+foreach (['exit(0);' => '', 'ini_set("memory_limit", "3M"); str_repeat("x", 9000000);' => 'Allowed memory size'] as $code => $want) {
+    $script = "register_shutdown_function(function () { try { Types\\trap_after(fn() => 1); } catch (Error \$e) { echo 'trap,'; } echo json_encode(Types\\map('strrev', ['ab'])); });
+        Types\\map(fn() => Types\\map(function () { $code }, [1]), [1]); echo 'not here';";
+    $output = shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d extension=' . escapeshellarg(ini_get_extension()) . ' -r ' . escapeshellarg($script) . ' 2>&1');
+    if (!str_ends_with($output, 'trap,["ba"]') || !str_contains($output, $want)) fail("after $code", $output, $want);
+}
+function ini_get_extension(): string { return getenv('TYPES_EXTENSION'); }
+echo "calls OK\n";

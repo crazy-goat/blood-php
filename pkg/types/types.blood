@@ -2,11 +2,16 @@ namespace types
 
 @export("get_module")
 pub fn get_module() -> Option<std.ffi.MutPtr<u8>> {
-    provide { php.Runtime, std.Unsafe } { php.load(types_module) }
+    provide { php.Runtime, std.Unsafe } { php.load() }
 }
 
-fn types_module() -> php.Module {
-    let m = php.module("blood_types", "0.1.0")
+@c_fn("php_ext_describe")
+fn entry(call: u64, ret: u64) -> u64 {
+    provide { std.Unsafe } { provide { php.Host } { php.run(call, ret, types_module) } }
+}
+
+fn types_module(mut m: php.Module) needs { php.Php } {
+    m.extension("blood_types", "0.1.0")
     m.function("types_scalar(int i, float f, bool b, string s): string", describe)
     m.function("types_maybe(?int i, ?float f, ?bool b, ?string s): string", describe)
     m.function(
@@ -50,6 +55,7 @@ fn types_module() -> php.Module {
     m.function("Types\\stop(): never", nothing)
     m.function("Types\\is_even(int v): true|string", is_even)
     m.function("Types\\not_a_reference(int v): void", not_a_reference)
+    calls(mut m)
     m.constant("TYPES_INT", .Int(std.i64.MIN))
     m.constant("TYPES_FLOAT", .Float(-0.5))
     m.constant("TYPES_TRUE", .Bool(true))
@@ -57,11 +63,10 @@ fn types_module() -> php.Module {
     m.constant("TYPES_NULL", .Null)
     m.constant("Types\\Deep\\TEXT", .Str(std.bytes.of_str("a\0ż")))
     m.constant("TYPES_EMPTY", .Str(Vec.new<u8>()))
-    m.class(counter())
-    m.class(bag())
-    m.class(end())
-    m.class(mixer())
-    m
+    m.class("Blood\\Counter", counter)
+    m.class("BloodBag", bag)
+    m.class("BloodEnd", end)
+    m.class("Types\\Mixer", mixer)
 }
 
 /// All arguments as text. A float shows as its bits.
@@ -74,6 +79,7 @@ fn describe(mut args: php.Args) -> php.Value {
             .Float(v) => { let bits = v.to_bits(); out.push("float $bits;") }
             .Bool(v) => out.push("bool $v;"),
             .Array(v) => { let n = v.len(); out.push("array $n;") }
+            .Callable(_) => out.push("callable;"),
             .Str(v) => { let n = v.len(); let text = std.text.from_utf8_lossy(v.view_of()); out.push("string $n $text;") }
         }
     }
@@ -88,6 +94,7 @@ fn same(mut args: php.Args) -> php.Value {
         .Bool(_) => .Bool(args.bool(0)),
         .Str(v) => .Str(v.clone()),
         .Array(v) => .Array(v.clone()),
+        .Callable(c) => .Callable(c.clone()),
     }
 }
 
@@ -107,6 +114,7 @@ fn copy(v: php.Data) -> php.Data {
         .Bool(b) => .Bool(b),
         .Str(bytes) => .Str(bytes.clone()),
         .Array(a) => .Array(a.clone()),
+        .Callable(c) => .Callable(c.clone()),
     }
 }
 

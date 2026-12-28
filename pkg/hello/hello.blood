@@ -2,15 +2,19 @@ namespace hello
 
 @export("get_module")
 pub fn get_module() -> Option<std.ffi.MutPtr<u8>> {
-    provide { php.Runtime, std.Unsafe } { php.load(describe) }
+    provide { php.Runtime, std.Unsafe } { php.load() }
 }
 
-fn describe() -> php.Module {
-    let m = php.module("blood_hello", "0.1.0")
+@c_fn("php_ext_describe")
+fn entry(call: u64, ret: u64) -> u64 {
+    provide { std.Unsafe } { provide { php.Host } { php.run(call, ret, describe) } }
+}
+
+fn describe(mut m: php.Module) {
+    m.extension("blood_hello", "0.1.0")
     m.function("blood_count_byte(string data, int byte): int", count_byte)
     m.function("blood_reverse(string data): string", reverse)
     m.function("blood_levenshtein(string a, string b): int", levenshtein)
-    m
 }
 
 /// Counts the bytes that are equal to `byte`.

@@ -57,6 +57,7 @@ fn read_property(text: str) -> Result<PropertySignature, str> {
     let private = is_name(first, "private")
     if !private && !is_name(first, "public") { r.at = start }
     let param = r.param()
+    if param.types & MAY_BE_CALLABLE != 0 { r.fail("a property cannot have the type callable") }
     if param.by_ref || param.variadic { r.fail("a property cannot be by reference or variadic") }
     if r.end() is .Some(problem) { return .Err(problem) }
     .Ok(PropertySignature { param, private })
@@ -158,6 +159,7 @@ priv fn Reader.param(mut r: Reader) -> Param {
     if r.take(36u8) && !is_name_byte(r.peek(), true) { r.fail("a name is missing after the dollar sign") }
     let name = r.word()
     if name == "" { r.fail("a name is missing after a type") } else { r.check_name(name, false) }
+    if by_ref && types & MAY_BE_CALLABLE != 0 { r.fail("the type callable cannot be by reference") }
     let out = Param { name, types, default: .None, by_ref, variadic }
     if r.take(61u8) {
         if variadic { r.fail("the variadic parameter ${out.name} cannot have a default value") }
@@ -206,6 +208,7 @@ priv fn type_bits(name: str, result: bool) -> u32 {
     else if is_name(name, "null") { MAY_BE_NULL }
     else if is_name(name, "false") { MAY_BE_FALSE }
     else if is_name(name, "true") { MAY_BE_TRUE }
+    else if is_name(name, "callable") { MAY_BE_CALLABLE }
     else if is_name(name, "mixed") { MAY_BE_ANY }
     else if result && is_name(name, "void") { MAY_BE_VOID }
     else if result && is_name(name, "never") { MAY_BE_NEVER }
@@ -412,6 +415,9 @@ test "a wrong signature gives a problem" {
     assert read_property("int &a") is .Err(_)
     assert read_property("int ...a") is .Err(_)
     assert read_property("never a") is .Err(_)
+    assert read_property("?callable a") is .Err(_)
+    assert problem_of("f(callable &a): int") == "the type callable cannot be by reference"
+    assert problem_of("f(?callable a = null, callable|int ...b): callable") == "none"
     assert problem_of("f(a): int") == "the package does not know the type a here"
     assert problem_of("f(int): int") == "a name is missing after a type"
     assert problem_of("f(int a int b): int") == "\",\" or \")\" is missing after a parameter"

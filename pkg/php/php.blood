@@ -1,7 +1,8 @@
 namespace php
 
 /// A PHP value: an argument, or an element of an array.
-pub enum Data { Null, Int(i64), Float(f64), Bool(bool), Str(Vec<u8>), Array(Array) }
+/// `Callable` comes only from a parameter with the type `callable`.
+pub enum Data { Null, Int(i64), Float(f64), Bool(bool), Str(Vec<u8>), Array(Array), Callable(Callable) }
 
 /// The arguments of one call, numbered from 0. The library checks their types before it calls your
 /// function. Optional arguments are always present.
@@ -10,12 +11,14 @@ pub struct Args {
     /// True for a parameter by reference.
     refs: Vec<bool>
     changed: Vec<bool>
+    /// The unknown named arguments of a variadic parameter.
+    named: Array
 }
 
 /// Arguments for tests. `set` works for all of them.
 pub fn args(move items: Vec<Data>) -> Args {
     let n = items.len()
-    Args { items, refs: Vec.filled<bool>(n, true), changed: Vec.filled<bool>(n, false) }
+    Args { items, refs: Vec.filled<bool>(n, true), changed: Vec.filled<bool>(n, false), named: Array.new() }
 }
 
 /// The number of arguments. It is larger than the number of parameters if a variadic parameter gets
@@ -44,6 +47,8 @@ pub fn Args.bool(a: Args, i: u64) -> bool { a.items[i].bool() }
 pub fn Args.bytes(a: Args, i: u64) -> [u8] { a.items[i].bytes() }
 
 pub fn Args.array(a: Args, i: u64) -> view Array { a.items[i].array() }
+
+pub fn Args.callable(a: Args, i: u64) -> view Callable { a.items[i].callable() }
 
 /// The int in `d`. A different type traps, which throws `Error` in PHP.
 pub fn Data.int(d: Data) -> i64 {
@@ -96,6 +101,16 @@ pub fn Data.array(d: Data) -> view Array {
     }
 }
 
+pub fn Data.callable(d: Data) -> view Callable {
+    match d {
+        .Callable(v) => v,
+        _ => {
+            assert false // php: the value is not a callable
+            d.callable()
+        }
+    }
+}
+
 /// What a function gives back to PHP. It must agree with the declared result type.
 /// Use `BadArg` and `Error` for expected problems. A trap, such as a failed `assert` or an integer
 /// overflow, also becomes an `Error` in PHP, but the memory of that call stays in use until the
@@ -112,45 +127,92 @@ pub enum Value {
     BadArg { arg: u32, message: str }
     /// Throws `Error`.
     Error(str)
+    Callable(Callable)
+    /// The caller gets the exception that a call to PHP left. Use it after a call that gave `.None`.
+    Thrown
 }
 
-@derive(Copy)
-pub enum Run {
-    Plain(fn(mut Args) -> Value)
-    Method(fn(mut Object, mut Args) -> Value)
-    Static(fn(mut Args) -> Value)
-}
+@derive(Copy, Eq)
+pub enum Kind { Plain, Method, Static }
 
 /// `result` is a set of MAY_BE bits, or 0 for no declared type.
-pub struct Function { name: str, params: Vec<Param>, result: u32, run: Run }
+pub struct Function { name: str, params: Vec<Param>, result: u32, kind: Kind }
 
 pub struct Constant { name: str, value: Data }
 
-pub struct Module { name: str, version: str, functions: Vec<Function>, classes: Vec<Class>, constants: Vec<Constant>, problem: Option<str> }
+/// The description of an extension. PHP runs it once at the start and then for each call, when only the
+/// function that PHP calls runs.
+pub struct Module {
+    name: str
+    version: str
+    functions: Vec<Function>
+    classes: Vec<Class>
+    constants: Vec<Constant>
+    problem: Option<str>
+    task: Task
+}
 
-pub fn module(name: str, version: str) -> Module {
+/// One call. `class` is 0 for a function, or the position of the class plus 1. `left` is the number of
+/// functions, or of classes, before the one that PHP calls.
+struct Task { running: bool, class: u64, function: u64, left: u64, args: Args, object: Object, result: Option<Value> }
+
+fn no_task() -> Task {
+    Task { running: false, class: 0, function: 0, left: 0, args: args([]), object: object([]), result: .None }
+}
+
+fn new_module(move task: Task) -> Module {
     Module {
-        name: name.clone(), version: version.clone(),
-        functions: Vec.new<Function>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(), problem: .None,
+        name: "", version: "", functions: Vec.new<Function>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(),
+        problem: .None, task,
     }
 }
 
+/// Whether PHP calls the next function or class.
+fn Task.here(mut t: Task) -> bool {
+    if t.result.is_some() { return false }
+    if t.left == 0 { return true }
+    t.left -= 1
+    false
+}
+
+/// Sets the name and the version of the extension.
+pub fn Module.extension(mut m: Module, name: str, version: str) {
+    if m.task.running { return }
+    m.name = name.clone()
+    m.version = version.clone()
+}
+
 /// Adds a function. `signature` is as in PHP: "repeat(string text, int times = 2): string".
-pub fn Module.function(mut m: Module, signature: str, run: fn(mut Args) -> Value) {
+pub fn Module.function(mut m: Module, signature: str, run: (mut Args) -> Value) {
+    if m.task.running {
+        if m.task.class == 0 && m.task.here() { m.task.result = .Some(run(mut m.task.args)) }
+        return
+    }
     match read_signature(signature, true) {
-        .Ok(s) => m.functions.push(Function { name: s.name, params: s.params, result: s.result, run: .Plain(run) }),
+        .Ok(s) => m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain }),
         .Err(problem) => m.fail(signature, problem),
     }
 }
 
 /// Keeps the first problem. `load` shows it.
-priv fn Module.fail(mut m: Module, signature: str, problem: str) {
+fn Module.fail(mut m: Module, signature: str, problem: str) {
     if m.problem is .None { m.problem = .Some(problem_text(signature, problem)) }
 }
 
 fn problem_text(signature: str, problem: str) -> str { "\"$signature\": $problem" }
 
-pub fn Module.class(mut m: Module, move c: Class) {
+/// Adds a class. Write a namespace as "Name\\Class". `describe` adds its properties and methods.
+pub fn Module.class(mut m: Module, name: str, describe: (mut Class) -> ()) {
+    if m.task.running {
+        if m.task.class == 0 || !m.task.here() { return }
+        let c = new_class(name, std.mem.replace(mut m.task, no_task()))
+        c.task.left = c.task.function
+        describe(mut c)
+        m.task = std.mem.replace(mut c.task, no_task())
+        return
+    }
+    let c = new_class(name, no_task())
+    describe(mut c)
     if c.problem is .Some(problem) {
         let text = "class ${c.name}: $problem"
         if m.problem is .None { m.problem = .Some(text) }
@@ -160,6 +222,7 @@ pub fn Module.class(mut m: Module, move c: Class) {
 
 /// Adds a global constant. Write a namespace as "Name\\CONSTANT". The value cannot be an array.
 pub fn Module.constant(mut m: Module, name: str, move value: Data) {
+    if m.task.running { return }
     if value is .Array(_) { m.fail(name, "a constant cannot be an array") }
     m.constants.push(Constant { name: name.clone(), value })
 }

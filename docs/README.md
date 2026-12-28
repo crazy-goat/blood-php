@@ -9,6 +9,7 @@ Start with [Your first extension](first-extension.md).
 | [Arrays](arrays.md) | Read and make PHP arrays |
 | [Constants](constants.md) | Global constants |
 | [Classes](classes.md) | Properties, constructor, methods, static methods |
+| [Calls to PHP](calls.md) | Callbacks, PHP functions, exceptions |
 | [Errors](errors.md) | Exceptions and traps |
 | [Build](build.md) | Build for your machine and for a different machine |
 | [PHP versions](php-versions.md) | Supported versions, NTS and ZTS, how to add a version |

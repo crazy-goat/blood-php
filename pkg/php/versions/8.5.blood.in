@@ -9,8 +9,12 @@ const FUNC_MODULE: u64 = 96
 const CLASS_SIZE: u64 = 520
 /// zend_class_entry.info.internal.builtin_functions
 const CLASS_FUNCTIONS: u64 = 504
+/// The type of a zval with a reference.
+const IS_REFERENCE_EX: u32 = 778u32
 /// zend_executor_globals.exception
 const GLOBALS_EXCEPTION: u64 = 960
+/// zend_executor_globals.current_execute_data
+const GLOBALS_CALL: u64 = 512
 
 /// PHP refuses the module if this is not the same text as its own.
 fn build_id(zts: bool) -> std.ffi.CStr {

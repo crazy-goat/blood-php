@@ -96,9 +96,8 @@ foreach ([['a'], ['a', 1], ['a', 1, 2, '3', 4], ['a', 1, 'x'], ['a', 1, 2, 3, []
 same('no arguments', Types\rest_optional(), rest_optional());
 same('named argument', Types\rest_optional(second: 9), rest_optional(second: 9));
 same('too few', attempt(fn() => Types\rest())[0], ['ArgumentCountError', 'Types\rest() expects at least 1 argument, 0 given']);
-// The text depends on the PHP version.
-$want = attempt(fn() => max(1, other: 1))[0];
-same('unknown named argument', attempt(fn() => Types\rest('a', other: 1))[0], [$want[0], str_replace('max()', 'Types\rest()', $want[1])]);
+same('unknown named argument', Types\rest('a', other: 1), rest('a', other: 1));
+same('no variadic parameter', attempt(fn() => Types\is_even(2, other: 1))[0], ['Error', 'Unknown named parameter $other']);
 $a = 1; $list = ['k' => 2, 'other' => 3];
 same('rest_refs', Types\rest_refs([1], $a, $list['k'], $list['new'], $missing), 4);
 same('rest_refs', [$a, $list, $missing], [[1], ['k' => [1], 'other' => 3, 'new' => [1]], [1]]);

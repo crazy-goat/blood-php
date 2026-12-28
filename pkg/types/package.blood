@@ -3,5 +3,5 @@ Package {
     name: "types"
     caps: []
     deps: [Dep { name: "php", allow_ffi: true }]
-    ffi: .Some { value: Ffi { symbols: ["get_module"] } }
+    ffi: .Some { value: Ffi { symbols: ["get_module", "php_ext_describe"] } }
 }

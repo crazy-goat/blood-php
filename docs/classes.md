@@ -1,13 +1,11 @@
 # Classes
 
 ```blood
-fn counter() -> php.Class {
-    let c = php.class("Demo\\Counter")
+fn counter(mut c: php.Class) {
     c.property("private int count = 0")
     c.property("int step = 1")
     c.method("__construct(int start = 0)", construct)
     c.method("add(): int", add)
-    c
 }
 
 fn construct(mut this: php.Object, mut args: php.Args) -> php.Value {
@@ -21,7 +19,7 @@ fn add(mut this: php.Object, mut _args: php.Args) -> php.Value {
 }
 ```
 
-Add the class in `describe` with `m.class(counter())`.
+Add the class in `describe` with `m.class("Demo\\Counter", counter)`.
 
 ## Properties
 
@@ -34,6 +32,8 @@ You describe a property as in PHP, without `$`: `"private ?string label = null"`
 The state of an object is in its PHP properties. Because of this, `clone`, `serialize` and `var_dump` work.
 
 `this` is a copy of the properties. The package writes the changed properties to PHP after the method. If the method gives an error, the object does not change.
+
+If a method [calls PHP](calls.md), the PHP code sees the old values, and `this` does not see new values from the PHP code.
 
 PHP can refuse a new value, for example if the property is a reference to a property with a different type. Then PHP throws `TypeError`, and the properties with a lower number can have their new values.
 

@@ -1,0 +1,113 @@
+namespace types
+
+/// The functions and the class for tests/calls.php.
+fn calls(mut m: php.Module) needs { php.Php } {
+    m.function("Types\\map(callable f, array list): array", map)
+    m.function("Types\\call_name(string name, mixed ...args): mixed", call_name)
+    m.function("Types\\call_with(callable f, mixed ...args): mixed", call_with)
+    m.function("Types\\call_refs(string name, mixed &...args): mixed", call_refs)
+    m.function("Types\\give(callable f): callable", same)
+    m.function("Types\\kinds(?callable f = null, callable|int ...more): string", describe)
+    m.function("Types\\text_or_callable(string|callable f): string", describe)
+    m.function("Types\\ints(int ...numbers): array", ints)
+    m.function("Types\\ignore(callable f): int", ignore)
+    m.function("Types\\trap_after(callable f): int", trap_after)
+    m.class("Types\\Caller", caller)
+}
+
+fn map(mut args: php.Args) -> php.Value needs { php.Php } {
+    let out = php.Array.new()
+    for e in args.array(1).items {
+        let .Some(v) = args.callable(0).call([copy(e.value)]) else { return .Thrown }
+        out.push(v)
+    }
+    .Array(out)
+}
+
+/// The arguments after the first one.
+fn rest(args: php.Args) -> Vec<php.Data> {
+    let out = Vec.new<php.Data>()
+    for i in 1..args.len() { out.push(copy(args.items[i])) }
+    out
+}
+
+fn result(move v: Option<php.Data>) -> php.Value {
+    match v {
+        .None => .Thrown,
+        .Some(d) => {
+            let args = php.args([d])
+            same(mut args)
+        }
+    }
+}
+
+fn call_name(mut args: php.Args) -> php.Value needs { php.Php } {
+    result(php.call(std.text.from_utf8_lossy(args.bytes(0)), rest(args)))
+}
+
+fn call_with(mut args: php.Args) -> php.Value needs { php.Php } { result(args.callable(0).call_named(rest(args), args.named)) }
+
+fn call_refs(mut args: php.Args) -> php.Value needs { php.Php } {
+    let values = rest(args)
+    let out = php.function(std.text.from_utf8_lossy(args.bytes(0))).call_refs(mut values)
+    for i in 0..values.len() { args.set(i + 1, copy(values[i])) }
+    result(out)
+}
+
+/// The positional and the named arguments.
+fn ints(mut args: php.Args) -> php.Value {
+    let out = args.named.clone()
+    for v in args.items { out.push(copy(v)) }
+    .Array(out)
+}
+
+/// Goes on after an exception. The caller must still get it.
+fn ignore(mut args: php.Args) -> php.Value needs { php.Php } {
+    let _ = args.callable(0).call([])
+    if args.callable(0).call([]) is .None { return .Int(0) }
+    .Int(1)
+}
+
+fn trap_after(mut args: php.Args) -> php.Value needs { php.Php } {
+    let _ = args.callable(0).call([])
+    assert false
+    .Null
+}
+
+fn caller(mut c: php.Class) needs { php.Php } {
+    c.property("int calls = 0")
+    c.method("__construct(callable f)", construct_caller)
+    c.method("run(callable f): mixed", run_method)
+    c.static_method("start(callable f): mixed", run_static)
+}
+
+fn construct_caller(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    if run_method(mut this, mut args) is .Thrown { .Thrown } else { .Null }
+}
+
+fn run_method(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    this.set(0, .Int(this.int(0) + 1))
+    result(args.callable(0).call([.Int(this.int(0))]))
+}
+
+fn run_static(mut args: php.Args) -> php.Value needs { php.Php } { result(args.callable(0).call([])) }
+
+/// Doubles each argument, in place of PHP.
+layer FakePhp: php.Php {
+    fn call(_target: php.Callable, mut args: Vec<php.Data>, _named: php.Array, _refs: bool) -> Option<php.Data> {
+        .Some(.Int(args[0].int() * 2))
+    }
+}
+
+test "a function that calls PHP runs without PHP" {
+    provide { FakePhp } {
+        let list = php.Array.new()
+        list.push(.Int(4))
+        let args = php.args([.Callable(php.function("anything")), .Array(list)])
+        let .Array(out) = map(mut args) else {
+            assert false
+            return
+        }
+        assert out.items[0].value.int() == 8
+    }
+}

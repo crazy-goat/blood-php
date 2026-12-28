@@ -21,7 +21,7 @@ You need these programs:
        name: "demo"
        caps: []
        deps: [Dep { name: "php", allow_ffi: true }]
-       ffi: .Some { value: Ffi { symbols: ["get_module"] } }
+       ffi: .Some { value: Ffi { symbols: ["get_module", "php_ext_describe"] } }
    }
    ```
 
@@ -32,13 +32,17 @@ You need these programs:
 
    @export("get_module")
    pub fn get_module() -> Option<std.ffi.MutPtr<u8>> {
-       provide { php.Runtime, std.Unsafe } { php.load(describe) }
+       provide { php.Runtime, std.Unsafe } { php.load() }
    }
 
-   fn describe() -> php.Module {
-       let m = php.module("blood_demo", "0.1.0")
+   @c_fn("php_ext_describe")
+   fn entry(call: u64, ret: u64) -> u64 {
+       provide { std.Unsafe } { provide { php.Host } { php.run(call, ret, describe) } }
+   }
+
+   fn describe(mut m: php.Module) {
+       m.extension("blood_demo", "0.1.0")
        m.function("demo_repeat(string text, int times = 2): string", repeat)
-       m
    }
 
    fn repeat(mut args: php.Args) -> php.Value {
@@ -67,9 +71,18 @@ You need these programs:
 
 ## What the code does
 
-- PHP calls `get_module` one time, when it loads the extension. `describe` returns the module with its functions.
+- `get_module` and `entry` are the same in each extension. Copy them.
+- `describe` adds the functions of the extension. It runs one time when PHP loads the extension, and one time for each call.
+- `m.extension` sets the name and the version of the extension.
 - `m.function` adds one PHP function. The first argument is its signature, as in PHP. The second argument is the Blood function that runs.
 - PHP checks the arguments before `repeat` runs. A wrong type throws `TypeError`.
+
+## Rules for `describe`
+
+`describe` runs for each call, but then the package runs only the function that PHP calls. Because of this:
+
+- Add the same functions in the same order each time.
+- Do not do slow work in `describe`. Each function, class and constant costs about 3 ns for each call.
 
 ## Use your own workspace
 
