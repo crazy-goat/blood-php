@@ -301,6 +301,25 @@ for line, cause in (
     }""",
         "class Bad: the parent Demo\\Dictionary already has a native value",
     ),
+    ('m.class("Self", counter)', '"Self": PHP reserves the name Self'),
+    ('m.interface("Demo\\\\String") { _c => }', '"Demo\\String": PHP reserves the name Demo\\String'),
+    ('m.add_enum("int") { c => c.add_case("A") }', '"int": PHP reserves the name int'),
+    ('m.exception("List", "Exception")', '"List": PHP reserves the name List'),
+    ('m.class("exception", counter)', "class exception: PHP already has a class with this name"),
+    ('m.interface("Demo\\\\COUNTER") { _c => }', "class Demo\\COUNTER: PHP already has a class with this name"),
+    ('m.function("__construct()", double)', '"__construct()": the result type is missing'),
+    ('m.constant("1a", .Null)', '"1a": the name is missing'),
+    ('m.constant("Demo\\\\\\\\A", .Null)', '"Demo\\\\A": the name Demo\\\\A is not correct'),
+    ('m.constant("A B", .Null)', '"A B": unexpected text: B'),
+    ('m.constant("Demo\\\\True", .Null)', '"Demo\\True": PHP reserves the name Demo\\True'),
+    (
+        """m.interface("Demo\\\\Old") { c => c.extends("Serializable") }
+    m.add_enum("Bad") { c =>
+        c.implements("Demo\\\\Old")
+        c.add_case("A")
+    }""",
+        "class Bad: an enum cannot implement Serializable",
+    ),
     ("m.on_request_start() { => }", '"on_request_start": the extension already has this function'),
     ('m.setting("memory_limit", .Int(1))', "a different extension already has one of the settings"),
 ):

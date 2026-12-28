@@ -292,6 +292,7 @@ pub fn Module.add_enum(mut m: Module, signature: str, describe: (mut Class) -> (
 priv fn Module.add_class(mut m: Module, name: str, kind: ClassKind, allowed: u32, move attributes: Vec<Attribute>, describe: (mut Class) -> ()) {
     match read_name(name, true, allowed) {
         .Ok(read) => {
+            if is_reserved_class(read.name) { m.fail(name, reserved(read.name)) }
             let c = new_class(read.name, read.access, no_task())
             c.kind = kind
             // The name of an enum comes here without its attributes.

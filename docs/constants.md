@@ -21,6 +21,6 @@ echo DEMO_LIMIT, " ", \Demo\VERSION, "\n";
 | `string` | `.Str(std.bytes.of_str("text"))` |
 | `null` | `.Null` |
 
-The value cannot be an array.
+The value cannot be an array. The name follows the rules of PHP code. So `true`, `Demo\true` and `list` are not possible, but `Demo\list` is.
 
 PHP makes the constants one time, when the process starts. If a different extension already has a constant with the same name, PHP shows a warning and keeps the first one.
