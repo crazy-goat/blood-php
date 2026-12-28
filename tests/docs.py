@@ -266,6 +266,7 @@ for line, cause in (
         "class Bad: the parent ArrayObject has its own data",
     ),
     ('m.resource<i64>("")', '"resource": the name of the resource type is missing'),
+    ('m.resource<i64>("a\\0b")', '"resource": the name of the resource type has a zero byte'),
     ('m.resource<i64>("demo note")', '"demo note": the extension already has this resource type'),
     ('m.class("Bad") { c => c.property("resource a") }', 'class Bad: "resource a": a property cannot have the type resource; write mixed'),
     ('m.interface("Bad") { c => c.native<i64>() }', 'class Bad: "native": only a class can have a native value'),

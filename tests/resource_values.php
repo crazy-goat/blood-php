@@ -44,7 +44,9 @@ check([count($warnings), str_starts_with($warnings[0] ?? '', 'The value of a res
 // The end of the request.
 $warning = 'Warning: The value of a resource did not end: Blood trap: assert';
 foreach (['$a = Types\text_open("!abc");' => 1, 'Types\text_keep(Types\text_open("!abc"));' => 1, '$a = Types\text_open("!abc"); exit(3);' => 1, '$a = Types\text_open("!abc"); nothing();' => 1,
-    '$a = [Types\text_open("!abc"), Types\text_open("!abc")]; $a[] = &$a;' => 2, 'Types\text_call(Types\text_open("!abc"), fn() => exit);' => 0, 'ini_set("memory_limit", "4M"); $a = Types\text_open("!abc"); str_repeat("a", 9000000);' => 1] as $code => $count) {
+    '$a = [Types\text_open("!abc"), Types\text_open("!abc")]; $a[] = &$a;' => 2, // `text_call` adds one byte. A fatal error that does not come back to `with_resource` loses the value.
+    'Types\text_call(Types\text_open("!ab"), fn() => exit);' => 1, 'Types\text_call(Types\text_open("!ab"), fn() => nothing());' => 1,
+    'Types\text_call(Types\text_open("!ab"), fn() => eval("class stdClass {}"));' => 0, 'ini_set("memory_limit", "4M"); $a = Types\text_open("!abc"); str_repeat("a", 9000000);' => 1] as $code => $count) {
     check(substr_count($out = run($code . ' echo "";'), $warning), $count, "$code: $out");
 }
 

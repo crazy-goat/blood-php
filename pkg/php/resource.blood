@@ -7,7 +7,8 @@ namespace php
 /// in errors. Each resource has a Blood value of the type `T`.
 pub fn Module.resource<T: std.Storable>(mut m: Module, name: str) { m.resource_with_end(name) { (mut _value: T) -> () => () } }
 
-/// The same, but `end` runs one time before the value goes away. It cannot call PHP.
+/// The same, but `end` runs one time before the value goes away. It cannot call PHP. It does not run if a trap or a fatal
+/// error stopped `with_resource`.
 pub fn Module.resource_with_end<T: std.Storable>(mut m: Module, name: str, end: (mut T) -> ()) {
     if m.task.running {
         if m.task.class != FREES_RESOURCE || !m.task.here() { return }
@@ -26,6 +27,7 @@ pub fn Module.resource_with_end<T: std.Storable>(mut m: Module, name: str, end: 
         return
     }
     if name == "" { m.fail("resource", "the name of the resource type is missing") }
+    if std.bytes.of_str(name).contains(0u8) { m.fail("resource", "the name of the resource type has a zero byte") }
     if m.resources.contains(name) { m.fail(name, "the extension already has this resource type") }
     m.resources.push(name.clone())
 }

@@ -61,7 +61,9 @@ A property cannot have this type, and it is not possible together with a class. 
 
 ## The end of a resource
 
-PHP frees the value one time: after the last use of the resource, after `close_resource`, or at the end of the request, also after `exit` and a fatal error.
+PHP frees the value one time: after the last use of the resource, after `close_resource`, or at the end of the request, also after `exit` and most fatal errors.
+
+There is one exception. If your code in `with_resource` calls PHP, and a fatal error such as a time limit stops the request there, the value is lost. Then the code of `m.resource_with_end` does not run, and PHP shows no warning about the value. In PHP-FPM, the memory of the value and its connections stay in use until the worker ends. To prevent this, take what you need out of the value first, and then call PHP. A trap in `with_resource` has the same effect.
 
 To run code before this, for example to close a connection, use `m.resource_with_end`:
 
@@ -69,7 +71,7 @@ To run code before this, for example to close a connection, use `m.resource_with
 m.resource_with_end("demo log") { (mut note: Note) -> () => note.lines.clear() }
 ```
 
-This code cannot call PHP. If it traps, PHP shows a warning, and the memory of the value stays in use until the process ends.
+This code cannot call PHP. It does not run for a lost value. If it traps, PHP shows a warning, and the memory of the value stays in use until the process ends.
 
 ## Limits
 
