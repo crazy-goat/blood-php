@@ -17,6 +17,10 @@ const TYPE_CLASS_TEXT: u32 = 8388608u32
 const GLOBALS_EXCEPTION: u64 = 960
 /// zend_object_handlers.has_property
 const HANDLERS_HAS_PROPERTY: u64 = 80
+/// zend_object_handlers.get_constructor
+const HANDLERS_CONSTRUCTOR: u64 = 128
+/// zend_compiler_globals.class_table
+const GLOBALS_CLASSES: u64 = 64
 /// zend_executor_globals.fake_scope
 const GLOBALS_SCOPE: u64 = 520
 /// zend_executor_globals.current_execute_data

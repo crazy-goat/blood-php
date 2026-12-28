@@ -57,8 +57,12 @@ pub service Php {
         let _ = no_php()
         false
     }
-    /// A ReflectionClass without its constructor call. Gives `.None` after an exception if `class` does not exist.
-    fn reflection(_class: str) -> Option<Ref> {
+    /// Makes an object. Gives `.None` after an exception.
+    fn create(_class: str, mut _args: Vec<Data>) -> Option<Ref> {
+        let _ = no_php()
+        .None
+    }
+    fn caught() -> Option<Ref> {
         let _ = no_php()
         .None
     }
@@ -106,56 +110,7 @@ priv fn no_php() -> u64 {
 /// Calls PHP inside an extension. `Host` contains it.
 pub layer Php.Live: Php needs { Runtime, Threads, Pointers, std.Unsafe } {
     fn call(target: Callable, mut args: Vec<Data>, named: Array, refs: bool, direct: bool) -> Option<Data> {
-        let frame = current_call()
-        // PHP does not run a function while an exception waits.
-        if has_exception() { return .None }
-        let count = args.len()
-        let params = Runtime.emalloc(std.ffi.CSize.from_u64((count + 1) * ZVAL_SIZE)).raw()
-        // With a second owner, PHP cannot change a value in place. So a changed argument has a new zval.
-        let before = Vec.new<Zval>()
-        for i in 0..count {
-            let value = new_zval(args[i])
-            if refs {
-                add_owner(value)
-                before.push(value)
-            }
-            put_zval(params + i * ZVAL_SIZE, if refs { new_reference(value) } else { value })
-        }
-        let function = target.zval()
-        let table = if named.len() == 0 { Zval { value: 0, type_: 0, extra: 0 } } else { new_array(named) }
-        let names: Option<std.ffi.Ptr<u8>> = if named.len() == 0 { .None } else { .Some(std.ffi.Ptr.from_raw<u8>(table.value)) }
-        let at = params + count * ZVAL_SIZE
-        put_zval(at, Zval { value: 0, type_: 0, extra: 0 })
-        let _ = Runtime.call_function(.None, mut function, std.ffi.MutPtr.from_raw<u8>(at), count.to_u32(), std.ffi.Ptr.from_raw<u8>(params), names)
-        let out: Option<Data> = .None
-        if !has_exception() {
-            // A function can return a reference.
-            let value = if get_u8(at, ZVAL_TYPE) == IS_REFERENCE { get_u64(at, 0) + REFERENCE_VAL } else { at }
-            out = if direct { .Some(ref_data(frame, value, true)) } else { read_data(frame, value, true, 0) }
-            if out is .None { throw_error("${target.text()}(): The result $TOO_DEEP") }
-        }
-        let result = get_zval(at)
-        for i in 0..count {
-            let param = get_zval(params + i * ZVAL_SIZE)
-            // An argument that did not change keeps its kind, for example `.Callable`.
-            if refs && out.is_some() && !same_zval(get_zval(param.value + REFERENCE_VAL), before[i]) {
-                if read_data(frame, param.value + REFERENCE_VAL, true, 0) is .Some(v) { args[i] = v } else {
-                    throw_error("${target.text()}(): The new value of argument #${i + 1} $TOO_DEEP")
-                    out = .None
-                }
-            }
-            Runtime.release(mut param)
-            if refs {
-                let value = before[i]
-                Runtime.release(mut value)
-            }
-        }
-        Runtime.efree(std.ffi.Ptr.from_raw<u8>(params))
-        Runtime.release(mut table)
-        Runtime.release(mut function)
-        Runtime.release(mut result)
-        // The end of a value can run a destructor, which can throw.
-        if has_exception() { .None } else { out }
+        run_call(target, mut args, named, refs, direct)
     }
 
     fn len(r: Ref) -> u64 {
@@ -229,14 +184,11 @@ pub layer Php.Live: Php needs { Runtime, Threads, Pointers, std.Unsafe } {
     fn has_property(object: Ref, name: str) -> Option<bool> {
         if has_exception() { return .None }
         assert object.is_object() // php: the value is not an object
-        let globals = executor_globals()
         let text = Zval { value: new_string(std.bytes.of_str(name).view_of()), type_: IS_STRING_EX, extra: 0 }
         let function = get_u64(get_u64(object.value, OBJECT_HANDLERS), HANDLERS_HAS_PROPERTY)
-        // The other functions for properties set the class in the same way.
-        let before = get_u64(globals, GLOBALS_SCOPE)
-        set_u64(globals, GLOBALS_SCOPE, visible_from())
+        let before = set_scope(visible_from())
         let found = Pointers.has_property(function, std.ffi.Ptr.from_raw<u8>(object.value), std.ffi.Ptr.from_raw<u8>(text.value), 0, .None)
-        set_u64(globals, GLOBALS_SCOPE, before)
+        let _ = set_scope(before)
         Runtime.release(mut text)
         if has_exception() { .None } else { .Some(found != 0) }
     }
@@ -270,19 +222,42 @@ pub layer Php.Live: Php needs { Runtime, Threads, Pointers, std.Unsafe } {
         target != 0 && is_a(get_u64(object.value, OBJECT_CLASS), target)
     }
 
-    fn reflection(class: str) -> Option<Ref> {
+    fn create(class: str, mut args: Vec<Data>) -> Option<Ref> {
         if has_exception() { return .None }
         let frame = current_call()
-        if find_class(std.bytes.of_str(class).view_of(), 0) == 0 {
+        let found = find_class(std.bytes.of_str(class).view_of(), 0)
+        if found == 0 {
             // The code that loads classes can throw.
             if !has_exception() { throw_error("Class \"$class\" not found") }
             return .None
         }
-        let out = Zval { value: 0, type_: 0, extra: 0 }
-        let _ = Runtime.init_object(mut out, std.ffi.Ptr.from_raw<u8>(find_class(std.bytes.of_str("ReflectionClass").view_of(), 0)))
+        let made = Zval { value: 0, type_: 0, extra: 0 }
+        let _ = Runtime.init_object(mut made, std.ffi.Ptr.from_raw<u8>(found))
         if has_exception() { return .None }
-        hold(frame, out)
-        .Some(Ref { value: out.value, type_: out.type_, own: false })
+        hold(frame, made)
+        let out = Ref { value: made.value, type_: made.type_, own: false }
+        let function = get_u64(get_u64(out.value, OBJECT_HANDLERS), HANDLERS_CONSTRUCTOR)
+        let before = set_scope(visible_from())
+        let constructor = Pointers.constructor(function, std.ffi.Ptr.from_raw<u8>(out.value))
+        let _ = set_scope(before)
+        let ready = !has_exception() && (constructor is .None || run_call(out.method("__construct"), mut args, Array.new(), false, true).is_some())
+        if !ready {
+            // As in PHP, an object without a complete constructor call gets no destructor call.
+            set_u32(out.value, 4, get_u32(out.value, 4) | NO_DESTRUCTOR)
+            return .None
+        }
+        .Some(out)
+    }
+
+    fn caught() -> Option<Ref> {
+        let frame = current_call()
+        let object = get_u64(executor_globals(), GLOBALS_EXCEPTION)
+        // `exit` also uses the field, with an object that is not Throwable.
+        if object == 0 || !is_a(get_u64(object, OBJECT_CLASS), get_u64(Runtime.throwable().raw(), 0)) { return .None }
+        let out = Ref { value: object, type_: IS_OBJECT_EX, own: false }
+        hold(frame, out.zval())
+        Runtime.clear_exception()
+        .Some(out)
     }
 
     fn new_ref() -> Ref { own_ref(Runtime.new_array(8).raw(), current_call()) }
@@ -316,6 +291,60 @@ pub layer Php.Live: Php needs { Runtime, Threads, Pointers, std.Unsafe } {
     }
 }
 
+/// The body of `Php.call`.
+priv fn run_call(target: Callable, mut args: Vec<Data>, named: Array, refs: bool, direct: bool) -> Option<Data> needs { Runtime, Threads, std.Unsafe } {
+    let frame = current_call()
+    // PHP does not run a function while an exception waits.
+    if has_exception() { return .None }
+    let count = args.len()
+    let params = Runtime.emalloc(std.ffi.CSize.from_u64((count + 1) * ZVAL_SIZE)).raw()
+    // With a second owner, PHP cannot change a value in place. So a changed argument has a new zval.
+    let before = Vec.new<Zval>()
+    for i in 0..count {
+        let value = new_zval(args[i])
+        if refs {
+            add_owner(value)
+            before.push(value)
+        }
+        put_zval(params + i * ZVAL_SIZE, if refs { new_reference(value) } else { value })
+    }
+    let function = target.zval()
+    let table = if named.len() == 0 { Zval { value: 0, type_: 0, extra: 0 } } else { new_array(named) }
+    let names: Option<std.ffi.Ptr<u8>> = if named.len() == 0 { .None } else { .Some(std.ffi.Ptr.from_raw<u8>(table.value)) }
+    let at = params + count * ZVAL_SIZE
+    put_zval(at, Zval { value: 0, type_: 0, extra: 0 })
+    let _ = Runtime.call_function(.None, mut function, std.ffi.MutPtr.from_raw<u8>(at), count.to_u32(), std.ffi.Ptr.from_raw<u8>(params), names)
+    let out: Option<Data> = .None
+    if !has_exception() {
+        // A function can return a reference.
+        let value = if get_u8(at, ZVAL_TYPE) == IS_REFERENCE { get_u64(at, 0) + REFERENCE_VAL } else { at }
+        out = if direct { .Some(ref_data(frame, value, true)) } else { read_data(frame, value, true, 0) }
+        if out is .None { throw_error("${target.text()}(): The result $TOO_DEEP") }
+    }
+    let result = get_zval(at)
+    for i in 0..count {
+        let param = get_zval(params + i * ZVAL_SIZE)
+        // An argument that did not change keeps its kind, for example `.Callable`.
+        if refs && out.is_some() && !same_zval(get_zval(param.value + REFERENCE_VAL), before[i]) {
+            if read_data(frame, param.value + REFERENCE_VAL, true, 0) is .Some(v) { args[i] = v } else {
+                throw_error("${target.text()}(): The new value of argument #${i + 1} $TOO_DEEP")
+                out = .None
+            }
+        }
+        Runtime.release(mut param)
+        if refs {
+            let value = before[i]
+            Runtime.release(mut value)
+        }
+    }
+    Runtime.efree(std.ffi.Ptr.from_raw<u8>(params))
+    Runtime.release(mut table)
+    Runtime.release(mut function)
+    Runtime.release(mut result)
+    // The end of a value can run a destructor, which can throw.
+    if has_exception() { .None } else { out }
+}
+
 /// The function of the extension that runs now.
 priv fn current_call() -> u64 needs { Threads, std.Unsafe } {
     let call = get_u64(executor_globals(), GLOBALS_CALL)
@@ -328,6 +357,14 @@ priv fn current_call() -> u64 needs { Threads, std.Unsafe } {
 priv fn visible_from() -> u64 needs { Runtime, Threads, std.Unsafe } {
     let class = get_u64(get_u64(current_call(), CALL_FUNC), FUNC_SCOPE)
     if class != 0 { class } else { get_u64(Runtime.standard_class().raw(), 0) }
+}
+
+/// Sets the class for the checks of PHP, or 0. Gives the class from before. The functions of PHP for
+/// properties do the same.
+priv fn set_scope(class: u64) -> u64 needs { Threads, std.Unsafe } {
+    let before = get_u64(executor_globals(), GLOBALS_SCOPE)
+    set_u64(executor_globals(), GLOBALS_SCOPE, class)
+    before
 }
 
 /// C must get an address also for an empty name.

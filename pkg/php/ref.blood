@@ -83,16 +83,17 @@ pub fn Ref.call(r: Ref, name: str, move args: Vec<Data>) -> Option<Data> needs {
 
 /// Makes an object, as `new` in PHP. Gives `.None` after an exception.
 pub fn new_object(class: str, move args: Vec<Data>) -> Option<Ref> needs { Php } {
-    let list = Array.new()
-    for i in 0..args.len() {
-        let value: Data = .Null
-        std.mem.swap(mut args[i], mut value)
-        list.push(value)
-    }
-    let .Some(reflection) = Php.reflection(class) else { return .None }
-    let .Some(_) = reflection.call("__construct", [.Str(std.bytes.of_str(class))]) else { return .None }
-    let .Some(.Ref(out)) = reflection.method("newInstanceArgs").call_direct([.Array(list)]) else { return .None }
-    .Some(out)
+    Php.create(class, mut args)
+}
+
+/// Takes the exception that a call to PHP left, as `catch` in PHP. After this, the function can continue.
+/// Gives `.None` if there is no exception, or after `exit`: then return `.Thrown`.
+pub fn caught() -> Option<Ref> needs { Php } { Php.caught() }
+
+/// Throws a new exception: `return php.throw_new("RuntimeException", "The file is empty")`.
+pub fn throw_new(class: str, message: str) -> Value needs { Php } {
+    let .Some(exception) = new_object(class, [.Str(std.bytes.of_str(message))]) else { return .Thrown }
+    .Throw(exception)
 }
 
 priv fn text_key(key: str) -> Key {

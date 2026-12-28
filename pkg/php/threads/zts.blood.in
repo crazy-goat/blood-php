@@ -6,11 +6,17 @@ extern service Threads {
     fn thread_globals() -> std.ffi.Ptr<u8> = "tsrm_get_ls_cache";
     @c_symbol("executor_globals_offset")
     fn executor_globals_offset() -> std.ffi.Ptr<u8>;
+    @c_symbol("compiler_globals_offset")
+    fn compiler_globals_offset() -> std.ffi.Ptr<u8>;
 }
 
 /// Address of the zend_executor_globals of this thread.
-fn executor_globals() -> u64 needs { Threads, std.Unsafe } {
-    let offset = std.ffi.Ptr.from_raw<u64>(Threads.executor_globals_offset().raw()).read()
+fn executor_globals() -> u64 needs { Threads, std.Unsafe } { globals_at(Threads.executor_globals_offset().raw()) }
+
+/// Address of the zend_compiler_globals of this thread.
+fn compiler_globals() -> u64 needs { Threads, std.Unsafe } { globals_at(Threads.compiler_globals_offset().raw()) }
+
+priv fn globals_at(offset: u64) -> u64 needs { Threads, std.Unsafe } {
     // Since PHP 8.6 the offset is negative.
-    Threads.thread_globals().raw().wrapping_add(offset)
+    Threads.thread_globals().raw().wrapping_add(std.ffi.Ptr.from_raw<u64>(offset).read())
 }

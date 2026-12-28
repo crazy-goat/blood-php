@@ -5,7 +5,12 @@ const ZTS: bool = false
 extern service Threads {
     @c_symbol("executor_globals")
     fn executor_globals() -> std.ffi.Ptr<u8>;
+    @c_symbol("compiler_globals")
+    fn compiler_globals() -> std.ffi.Ptr<u8>;
 }
 
 /// Address of the zend_executor_globals of this process.
 fn executor_globals() -> u64 needs { Threads, std.Unsafe } { Threads.executor_globals().raw() }
+
+/// Address of the zend_compiler_globals of this process.
+fn compiler_globals() -> u64 needs { Threads, std.Unsafe } { Threads.compiler_globals().raw() }

@@ -88,6 +88,9 @@ const ACC_PUBLIC: u32 = 1u32
 const ACC_PRIVATE: u32 = 4u32
 const ACC_STATIC: u32 = 16u32
 const ACC_FINAL: u32 = 32u32
+const ACC_INTERFACE: u32 = 1u32
+/// In the type of an object: PHP does not call its destructor.
+const NO_DESTRUCTOR: u32 = 256u32
 const ACC_NO_DYNAMIC_PROPERTIES: u32 = 8192u32
 const ACC_STRICT_TYPES: u32 = 0x80000000u32
 const MAY_BE_NULL: u32 = 2u32
@@ -137,9 +140,11 @@ const PROPERTY_ACCESS: u64 = 20
 const PROPERTY_CLASSES: u64 = 24
 
 /// A class: address and length of the name, and its function table.
-const CLASS_RECORD_SIZE: u64 = 24
+const CLASS_RECORD_SIZE: u64 = 32
 const CLASS_RECORD_LEN: u64 = 8
 const CLASS_RECORD_FUNCTIONS: u64 = 16
+/// Address of the name of the parent, or 0. Only an exception class has a parent.
+const CLASS_RECORD_PARENT: u64 = 24
 
 /// A constant: address and length of the name, then its value as a Default record.
 const CONSTANT_SIZE: u64 = 40
@@ -203,6 +208,12 @@ pub extern service Runtime {
     fn init_object(mut out: Zval, class: std.ffi.Ptr<u8>) -> i32 = "object_init_ex";
     fn read_property(scope_: std.ffi.Ptr<u8>, object: std.ffi.Ptr<u8>, @ptr name: [u8], len: std.ffi.CSize, silent: bool, space: std.ffi.MutPtr<u8>) -> std.ffi.Ptr<u8> = "zend_read_property";
     fn unset_property(scope_: std.ffi.Ptr<u8>, object: std.ffi.Ptr<u8>, @ptr name: [u8], len: std.ffi.CSize) = "zend_unset_property";
+    /// Takes the object.
+    fn throw_object(mut object: Zval) = "zend_throw_exception_object";
+    fn clear_exception() = "zend_clear_exception";
+    /// Address of a variable that holds the class Throwable.
+    @c_symbol("zend_ce_throwable")
+    fn throwable() -> std.ffi.Ptr<u8>;
     /// Address of a variable that holds the class stdClass.
     @c_symbol("zend_standard_class_def")
     fn standard_class() -> std.ffi.Ptr<u8>;
@@ -240,6 +251,8 @@ pub extern service Runtime {
 extern service Pointers {
     /// Makes a zend_string without a reference count, which all threads can use.
     @indirect fn intern(function: u64, text: std.ffi.Ptr<u8>, len: std.ffi.CSize, permanent: bool) -> std.ffi.Ptr<u8>;
+    /// The constructor of the object, or 0. It throws if the class does not allow `new` here.
+    @indirect fn constructor(function: u64, object: std.ffi.Ptr<u8>) -> Option<std.ffi.Ptr<u8>>;
     /// With `mode` 0, whether the property exists and is not null.
     @indirect fn has_property(function: u64, object: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mode: i32, cache: Option<std.ffi.Ptr<u8>>) -> i32;
 }
@@ -774,6 +787,12 @@ priv fn give_back(ex: u64, ret: u64, fits: bool, value: Value) needs { Runtime, 
             throw_error(message)
             return
         }
+        .Throw(object) => {
+            assert object.is_object() // php: the value is not an object
+            let zval = object.zval()
+            Runtime.throw_object(mut zval)
+            return
+        }
         _ => {}
     }
     if !fits {
@@ -902,6 +921,7 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
         let table = class_table(m.classes[i])
         set_u64(table - HEADER_SIZE, HEADER_CLASS, i)
         set_u64(at, CLASS_RECORD_FUNCTIONS, table)
+        if m.classes[i].parent != "" { set_u64(at, CLASS_RECORD_PARENT, permanent_text(m.classes[i].parent)) }
     }
     let constants = permanent((m.constants.len() + 1) * CONSTANT_SIZE)
     set_u64(table - HEADER_SIZE, HEADER_CONSTANTS, constants)
@@ -974,12 +994,14 @@ priv fn function_table(functions: Vec<Function>) -> u64 needs { Runtime, std.Uns
 @c_fn("php_ext_startup")
 fn startup_entry(_type: i32, number: i32) -> i32 {
     provide { Runtime, std.Unsafe } {
-        if Runtime.register(number) == 1 { return 0 }
-        report_trap(E_CORE_WARNING)
+        let status = Runtime.register(number)
+        if status == 1 { return 0 }
+        if status == 0 { report_trap(E_CORE_WARNING) }
         -1
     }
 }
 
+/// Gives 1, or 2 after a message about a problem. A trap gives 0.
 @c_fn("php_ext_register")
 fn register_entry(number: i32) -> i32 {
     provide { Runtime, std.Unsafe } {
@@ -987,8 +1009,10 @@ fn register_entry(number: i32) -> i32 {
         for i in 0..get_u64(header, HEADER_CONSTANT_COUNT) {
             register_constant(get_u64(header, HEADER_CONSTANTS) + i * CONSTANT_SIZE, number)
         }
-        provide { Pointers } {
-            for i in 0..get_u64(header, HEADER_COUNT) { register_class(get_u64(header, 0) + i * CLASS_RECORD_SIZE) }
+        provide { Pointers, Threads } {
+            for i in 0..get_u64(header, HEADER_COUNT) {
+                if !register_class(get_u64(header, 0) + i * CLASS_RECORD_SIZE) { return 2 }
+            }
         }
         1
     }
@@ -1028,11 +1052,34 @@ priv fn register_constant(record: u64, number: i32) needs { Runtime, std.Unsafe 
     }
 }
 
-priv fn register_class(record: u64) needs { Runtime, Pointers, std.Unsafe } {
+/// The class for an exception class to extend, or 0. At the start, only the table of all classes exists.
+priv fn exception_class(name: str) -> u64 needs { Runtime, Threads, std.Unsafe } {
+    let lower = Vec.new<u8>()
+    for b in std.bytes.of_str(name) { lower.push(if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }) }
+    let len = lower.len()
+    lower.push(0u8)
+    let .Some(at) = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(get_u64(compiler_globals(), GLOBALS_CLASSES)), lower.view_of(), std.ffi.CSize.from_u64(len)) else { return 0 }
+    let class = get_u64(at.raw(), 0)
+    if get_u32(class, CLASS_FLAGS) & (ACC_FINAL | ACC_INTERFACE) != 0 { return 0 }
+    if is_a(class, get_u64(Runtime.throwable().raw(), 0)) { class } else { 0 }
+}
+
+/// Gives false after a message about a problem.
+priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, std.Unsafe } {
+    let parent = get_u64(record, CLASS_RECORD_PARENT)
+    let base = if parent == 0 { 0 } else { exception_class(c_text(parent)) }
+    if parent != 0 && base == 0 {
+        report_start(E_CORE_ERROR, problem_text(c_text(get_u64(record, 0)), "PHP has no exception class ${c_text(parent)} that a class can extend"))
+        return false
+    }
     let table = get_u64(record, CLASS_RECORD_FUNCTIONS)
     let template = permanent(CLASS_SIZE)
     set_u64(template, CLASS_NAME, interned_string(get_u64(record, 0), get_u64(record, CLASS_RECORD_LEN)))
     set_u64(template, CLASS_FUNCTIONS, table)
+    if base != 0 {
+        let _ = Runtime.register_class(std.ffi.Ptr.from_raw<u8>(template), .Some(std.ffi.Ptr.from_raw<u8>(base)))
+        return true
+    }
     let class = Runtime.register_class(std.ffi.Ptr.from_raw<u8>(template), .None)
     set_u32(class.raw(), CLASS_FLAGS, get_u32(class.raw(), CLASS_FLAGS) | ACC_FINAL | ACC_NO_DYNAMIC_PROPERTIES)
     let header = table - HEADER_SIZE
@@ -1044,6 +1091,7 @@ priv fn register_class(record: u64) needs { Runtime, Pointers, std.Unsafe } {
         let access = get_u32(at, PROPERTY_ACCESS).to_i32()
         let _ = Runtime.declare_property(class, std.ffi.Ptr.from_raw<u8>(name), mut default, access, .None, move type_)
     }
+    true
 }
 
 /// The type of a property, with the class names in the text at `classes`.

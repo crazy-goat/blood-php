@@ -1,0 +1,103 @@
+namespace types
+
+/// The functions and the exception classes for tests/exceptions.php.
+fn exceptions(mut m: php.Module) needs { php.Php } {
+    m.exception("Types\\Failure", "RuntimeException")
+    m.exception("Types\\DeepFailure", "types\\failure")
+    m.exception("Types\\Broken", "Error")
+    m.function("Types\\throw_new(string class, string message): never", throw_message)
+    m.function("Types\\throw_full(string class, string message, int code, ?Throwable previous): never", throw_full)
+    m.function("Types\\throw_object(mixed v): never", throw_object)
+    m.function("Types\\try_call(callable f, string class): string", try_call)
+    m.function("Types\\try_twice(callable f): array", try_twice)
+    m.function("Types\\wrap(callable f): mixed", wrap)
+    m.function("Types\\throw_and_set(mixed &v): void", throw_and_set)
+    m.function("Types\\caught_nothing(): bool", caught_nothing)
+    m.function("Types\\catch_then_trap(callable f): void", catch_then_trap)
+    m.function("Types\\catch_all(callable f, int times): int", catch_all)
+    m.class("Types\\Thrower", thrower)
+}
+
+fn text_of(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+fn throw_message(mut args: php.Args) -> php.Value needs { php.Php } { php.throw_new(text_of(args.bytes(0)), text_of(args.bytes(1))) }
+
+fn throw_full(mut args: php.Args) -> php.Value needs { php.Php } {
+    let values: Vec<php.Data> = [copy(args.items[1]), copy(args.items[2]), copy(args.items[3])]
+    let .Some(e) = php.new_object(text_of(args.bytes(0)), values) else { return .Thrown }
+    .Throw(e)
+}
+
+fn throw_object(mut args: php.Args) -> php.Value { .Throw(args.ref(0)) }
+
+/// The class and the message of an exception of `class`. A different exception goes to the caller.
+fn try_call(mut args: php.Args) -> php.Value needs { php.Php } {
+    if args.callable(0).call([]) is .Some(_) { return .Str(std.bytes.of_str("no exception")) }
+    let .Some(e) = php.caught() else { return .Thrown }
+    if !e.is_a(text_of(args.bytes(1))) { return .Throw(e) }
+    let .Some(message) = e.call("getMessage", []) else { return .Thrown }
+    .Str(std.bytes.of_str("${e.class_name()}: ${text_of(message.bytes())}"))
+}
+
+/// Calls to PHP work again after a caught exception.
+fn try_twice(mut args: php.Args) -> php.Value needs { php.Php } {
+    let out = php.Array.new()
+    for i in 0..2 {
+        match args.callable(0).call([.Int(i.to_i64())]) {
+            .Some(v) => out.push(v),
+            .None => {
+                let .Some(e) = php.caught() else { return .Thrown }
+                out.push(.Ref(e))
+            }
+        }
+    }
+    .Array(out)
+}
+
+/// Throws Types\Failure with the exception of the callback as the previous one.
+fn wrap(mut args: php.Args) -> php.Value needs { php.Php } {
+    if args.callable(0).call([]) is .Some(v) { return result(.Some(v)) }
+    let .Some(e) = php.caught() else { return .Thrown }
+    let .Some(out) = php.new_object("Types\\Failure", [.Str(std.bytes.of_str("wrapped")), .Int(3), .Ref(e)]) else { return .Thrown }
+    .Throw(out)
+}
+
+fn throw_and_set(mut args: php.Args) -> php.Value needs { php.Php } {
+    args.set(0, .Int(5))
+    php.throw_new("LogicException", "not set")
+}
+
+fn caught_nothing(mut _args: php.Args) -> php.Value needs { php.Php } { .Bool(php.caught() is .None) }
+
+fn catch_then_trap(mut args: php.Args) -> php.Value needs { php.Php } {
+    let _ = args.callable(0).call([])
+    let _ = php.caught()
+    assert false
+    .Null
+}
+
+/// The number of caught exceptions.
+fn catch_all(mut args: php.Args) -> php.Value needs { php.Php } {
+    let count: i64 = 0
+    for _i in 0..args.int(1) {
+        if args.callable(0).call([]) is .Some(_) { continue }
+        if php.caught() is .None { return .Thrown }
+        count += 1
+    }
+    .Int(count)
+}
+
+fn thrower(mut c: php.Class) needs { php.Php } {
+    c.property("int count = 0")
+    c.method("__construct(bool fail = false)", thrower_start)
+    c.method("fail(): void", thrower_fail)
+}
+
+fn thrower_start(mut _this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    if args.bool(0) { php.throw_new("Types\\DeepFailure", "constructor") } else { .Null }
+}
+
+fn thrower_fail(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } {
+    this.set(0, .Int(9))
+    php.throw_new("types\\broken", "method")
+}

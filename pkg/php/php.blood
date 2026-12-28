@@ -142,6 +142,8 @@ pub enum Value {
     Error(str)
     Callable(Callable)
     Ref(Ref)
+    /// Throws the object, which must be an exception. Also use it to throw an exception from `caught` again.
+    Throw(Ref)
     /// The caller gets the exception that a call to PHP left. Use it after a call that gave `.None`.
     Thrown
 }
@@ -236,6 +238,20 @@ pub fn Module.class(mut m: Module, name: str, describe: (mut Class) -> ()) {
         let text = "class ${c.name}: $problem"
         if m.problem is .None { m.problem = .Some(text) }
     }
+    m.classes.push(c)
+}
+
+/// Adds an exception class. `parent` is an exception class of PHP, such as "RuntimeException", or one that
+/// `describe` added before.
+pub fn Module.exception(mut m: Module, name: str, parent: str) {
+    if m.task.running {
+        // It has a position between the classes, but no functions.
+        if m.task.class != 0 { let _ = m.task.here() }
+        return
+    }
+    if parent == "" { m.fail(name, "an exception class must have a parent") }
+    let c = new_class(name, no_task())
+    c.parent = parent.clone()
     m.classes.push(c)
 }
 

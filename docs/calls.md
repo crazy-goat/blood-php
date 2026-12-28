@@ -63,7 +63,7 @@ PHP converts the arguments as in a file without `strict_types`. A result that is
 
 ## Exceptions
 
-If the PHP code throws, the call gives `.None`. Then return `.Thrown`, and the caller gets the exception. Your function cannot catch the exception yet.
+If the PHP code throws, the call gives `.None`. Then return `.Thrown`, and the caller gets the exception. To catch it, see [Exceptions](exceptions.md).
 
 If your function does not stop, more calls to PHP also give `.None`. The caller still gets the exception, and not your result.
 
