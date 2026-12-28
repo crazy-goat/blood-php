@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the hello and types extensions and runs all tests at the same time.
+# Builds the example extensions and the types extension, and runs all tests at the same time.
 #   tests/run.sh             all tests
 #   tests/run.sh PHP_FPM     also the PHP-FPM tests, with this php-fpm program
 #   tests/run.sh --no-build  first argument: use the extensions that are already in the output folder
@@ -10,8 +10,7 @@ export OUT="${OUT:-out}"
 php=${PHP:-php}
 config=${PHP_CONFIG:-php-config}
 if [ "$1" = --no-build ]; then shift; else
-    sh pkg/php/build.sh hello
-    sh pkg/php/build.sh types
+    for p in hello money search types; do sh pkg/php/build.sh $p; done
     blood lint
     blood test | tail -1
 fi
@@ -67,7 +66,8 @@ compare types types &
 compare settings types &
 compare operators types &
 compare resources types &
-for t in hello levenshtein; do check $t hello & done
+for t in hello hello_world levenshtein; do check $t hello & done
+for t in money search; do check $t $t & done
 for t in types_errors arrays classes constants signatures parameters calls refs objects exceptions members inherit enums state native resource_values handlers attributes array_memory; do check $t types & done
 if [ -n "$fpm" ]; then for p in load load-opcache interrupted memory; do fpm $p & done; fi
 wait

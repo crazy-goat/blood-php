@@ -21,5 +21,6 @@ In a new clone, `blood lint` and `blood test` need the file `pkg/php/php_version
 - `native` checks Blood values in objects, also with fibers, `clone` and errors, and that the memory does not grow.
 - `state` checks the values of a request, and the code at the start and the end, in separate processes.
 - `signatures` and `parameters` compare Blood with the same functions in PHP: types, conversions, references and errors.
+- `money`, `search`, `hello` and `hello_world` test the [examples](examples.md).
 - `arrays`, `classes` and `levenshtein` compare Blood with plain PHP code, also with random data.
 - The PHP-FPM tests send many requests. They also stop calls in the middle, with a memory limit, a time limit, `exit` and a trap.

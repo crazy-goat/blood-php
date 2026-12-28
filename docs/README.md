@@ -5,6 +5,7 @@ Start with [Your first extension](first-extension.md).
 | Page | Content |
 | --- | --- |
 | [Your first extension](first-extension.md) | A small extension, step by step |
+| [Examples](examples.md) | Three extensions: functions, a class, a full-text index |
 | [Functions](functions.md) | Parameters, optional parameters, results |
 | [Arrays](arrays.md) | Read and make PHP arrays |
 | [Constants](constants.md) | Global constants |

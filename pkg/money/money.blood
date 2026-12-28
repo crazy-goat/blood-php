@@ -1,0 +1,101 @@
+namespace money
+
+@export("get_module")
+pub fn get_module() -> Option<std.ffi.MutPtr<u8>> {
+    provide { php.Runtime, std.Unsafe } { php.load() }
+}
+
+@c_fn("php_ext_describe")
+fn entry(call: u64, ret: u64) -> u64 {
+    provide { std.Unsafe } { provide { php.Host } { php.run(call, ret, describe) } }
+}
+
+const MONEY: str = "Example\\Money"
+
+fn describe(mut m: php.Module) needs { php.Php } {
+    m.extension("blood_money", "0.1.0")
+    m.exception("Example\\CurrencyMismatch", "DomainException")
+    m.class("final readonly Example\\Money", money)
+}
+
+/// An amount in the smallest unit of a currency, such as cents. An object does not change: each operation makes a new one.
+fn money(mut c: php.Class) needs { php.Php } {
+    c.implements("Stringable")
+    c.property("int amount")
+    c.property("string currency")
+    c.method("__construct(int amount, string currency)", start)
+    c.static_method("parse(string text): self", parse)
+    c.method("split(int parts): array", split)
+    c.method("__toString(): string") { this, _args => .Str(std.bytes.of_str(format(this.int(0), std.text.from_utf8_lossy(this.bytes(1))))) }
+    c.operators(operator)
+    c.compare { left, right =>
+        let .Some(a) = amount_of(left) else { return .Unordered }
+        let .Some(b) = amount_of(right) else { return .Unordered }
+        if a.currency != b.currency { return .Unordered }
+        if a.amount < b.amount { .Less } else if a.amount > b.amount { .Greater } else { .Equal }
+    }
+}
+
+struct Amount { amount: i64, currency: str }
+
+fn start(mut this: php.Object, mut args: php.Args) -> php.Value {
+    if !is_currency(args.bytes(1)) { return .BadArg { arg: 1u32, message: "must be three capital letters, such as EUR" } }
+    this.set(0, args.items[0].clone())
+    this.set(1, args.items[1].clone())
+    .Null
+}
+
+fn parse(mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(found) = read(std.text.from_utf8_lossy(args.bytes(0))) else { return .BadArg { arg: 0u32, message: "must be an amount such as \"12.50 EUR\"" } }
+    new_money(found.amount, found.currency)
+}
+
+/// Gives parts that are as equal as possible. Their sum is always the full amount.
+fn split(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    let parts = args.int(0)
+    if parts < 1 || parts > 10000 { return .BadArg { arg: 0u32, message: "must be between 1 and 10000" } }
+    let currency = std.text.from_utf8_lossy(this.bytes(1))
+    let out = php.Array.new()
+    for amount in shares(this.int(0), parts) {
+        let .Ref(made) = new_money(amount, currency) else { return .Thrown }
+        out.push(.Ref(made))
+    }
+    .Array(out)
+}
+
+/// `Money + Money`, `Money - Money`, `Money * int` and `int * Money`. For other operands, PHP throws a TypeError.
+fn operator(op: php.Operator, left: php.Data, right: php.Data) -> Option<php.Value> needs { php.Php } {
+    if op is .Multiply {
+        if right is .Int(n) { if amount_of(left) is .Some(a) { return .Some(result(times(a.amount, n), a.currency)) } }
+        if left is .Int(n) { if amount_of(right) is .Some(a) { return .Some(result(times(a.amount, n), a.currency)) } }
+        return .None
+    }
+    let .Some(a) = amount_of(left) else { return .None }
+    let .Some(b) = amount_of(right) else { return .None }
+    let total = match op {
+        .Add => plus(a.amount, b.amount),
+        .Subtract => minus(a.amount, b.amount),
+        _ => { return .None }
+    }
+    if a.currency != b.currency { return .Some(php.throw_new("Example\\CurrencyMismatch", "${a.currency} and ${b.currency} are different currencies")) }
+    .Some(result(total, a.currency))
+}
+
+/// The values of a Money object, or `.None` for all other values.
+fn amount_of(value: php.Data) -> Option<Amount> needs { php.Php } {
+    let .Ref(object) = value else { return .None }
+    if !object.is_a(MONEY) { return .None }
+    let .Some(.Int(amount)) = object.property("amount") else { return .None }
+    let .Some(.Str(currency)) = object.property("currency") else { return .None }
+    .Some(Amount { amount, currency: std.text.from_utf8_lossy(currency.view_of()) })
+}
+
+fn new_money(amount: i64, currency: str) -> php.Value needs { php.Php } {
+    let .Some(made) = php.new_object(MONEY, [.Int(amount), .Str(std.bytes.of_str(currency))]) else { return .Thrown }
+    .Ref(made)
+}
+
+fn result(amount: Option<i64>, currency: str) -> php.Value needs { php.Php } {
+    let .Some(n) = amount else { return php.throw_new("OverflowException", "The amount is too large") }
+    new_money(n, currency)
+}
