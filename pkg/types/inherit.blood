@@ -11,6 +11,13 @@ fn inherit(mut m: php.Module) needs { php.Php } {
     m.class("abstract Types\\Figure", figure)
     m.class("Types\\Box", box)
     m.class("final Types\\BigBox") { c => c.extends("Types\\Box") }
+    m.interface("Types\\First") { c => c.constant("X", .Int(1)) }
+    m.interface("Types\\Second") { c =>
+        c.constant("X", .Int(2))
+        c.constant("Y", .Int(2))
+    }
+    m.class("Types\\Base", base)
+    m.class("Types\\Next", next)
     m.class("Types\\Bag", item_bag)
     m.class("Types\\Range", range)
     m.class("Types\\Items", items)
@@ -104,6 +111,50 @@ fn box_rename(mut this: php.Object, mut args: php.Args) -> php.Value needs { php
     this.set(1, .Str(std.bytes.of_str("changed")))
     if this.object().set_property("name", copy(args.items[0])) { .Null } else { .Thrown }
 }
+
+/// The parent of Types\Next, which declares most of the constants and properties again.
+fn base(mut c: php.Class) needs { php.Php } {
+    c.constant("X", .Int(3))
+    c.constant("protected Y", .Int(3))
+    c.property("protected int x = 1")
+    c.property("public ?self link = null")
+    c.property("protected \\Countable|int|null either = 5")
+    c.property("protected readonly string once")
+    c.static_property("protected int total = 10")
+    c.method("base_x(): int", get_first)
+    c.method("base_set(int x): void", set_first)
+    c.static_method("base_total(): int", base_total)
+}
+
+fn next(mut c: php.Class) needs { php.Php } {
+    c.extends("Types\\Base")
+    c.implements("Types\\First")
+    c.implements("Types\\Second")
+    c.constant("X", .Int(4))
+    c.constant("Y", .Int(4))
+    c.property("public int x = 7")
+    c.property("public ?\\types\\BASE link = null")
+    c.property("protected int|null|\\countable either = null")
+    c.property("public readonly string once")
+    c.static_property("public int total = 20")
+    c.method("next_x(): int", get_first)
+    c.method("next_set(int x): void", set_first)
+    c.method("next_ready(): bool", is_first_set)
+    c.static_method("next_total(): int", next_total)
+}
+
+fn get_first(mut this: php.Object, mut _args: php.Args) -> php.Value { .Int(this.int(0)) }
+
+fn is_first_set(mut this: php.Object, mut _args: php.Args) -> php.Value { .Bool(this.is_set(0)) }
+
+fn set_first(mut this: php.Object, mut args: php.Args) -> php.Value {
+    this.set(0, .Int(args.int(0)))
+    .Null
+}
+
+fn base_total(mut _args: php.Args) -> php.Value needs { php.Php } { result(php.static_property("Types\\Base", "total")) }
+
+fn next_total(mut _args: php.Args) -> php.Value needs { php.Php } { result(php.static_property("Types\\Next", "total")) }
 
 fn item_bag(mut c: php.Class) needs { php.Php } {
     c.implements("IteratorAggregate")

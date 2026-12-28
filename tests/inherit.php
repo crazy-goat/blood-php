@@ -19,6 +19,21 @@ namespace Plain {
         public function rename(string $name): void { $this->id = 'changed'; $this->name = $name; }
     }
     final class BigBox extends Box {}
+    interface First { const X = 1; }
+    interface Second { const X = 2; const Y = 2; }
+    class Base {
+        const X = 3; protected const Y = 3; protected int $x = 1; public ?self $link = null; protected \Countable|int|null $either = 5; protected readonly string $once; protected static int $total = 10;
+        public function base_x(): int { return $this->x; }
+        public function base_set(int $x): void { $this->x = $x; }
+        public static function base_total(): int { return self::$total; }
+    }
+    class Next extends Base implements First, Second {
+        const X = 4; const Y = 4; public int $x = 7; public ?\plain\BASE $link = null; protected int|null|\countable $either = null; public readonly string $once; public static int $total = 20;
+        public function next_x(): int { return $this->x; }
+        public function next_set(int $x): void { $this->x = $x; }
+        public function next_ready(): bool { return isset($this->x); }
+        public static function next_total(): int { return self::$total; }
+    }
     class Bag implements \IteratorAggregate, \ArrayAccess, \Countable {
         private array $items = [];
         public function getIterator(): \Iterator { return new \ArrayIterator($this->items); }
@@ -59,12 +74,12 @@ namespace {
         class More extends \\$space\\Bag { function offsetGet(mixed \$offset): mixed { return 'more ' . parent::offsetGet(\$offset); } }
         class Trace2 extends \\$space\\Traced { private \$trace = 'second'; function both() { return \$this->trace . \$this->mine(); } }");
 
-    foreach (['HasArea', 'Named', 'Figure', 'Box', 'BigBox', 'Bag', 'Range', 'Items', 'Anything', 'Traced'] as $class) {
+    foreach (['HasArea', 'Named', 'Figure', 'Box', 'BigBox', 'First', 'Second', 'Base', 'Next', 'Bag', 'Range', 'Items', 'Anything', 'Traced'] as $class) {
         same("reflection of $class", function ($space) use ($class) {
             $r = new ReflectionClass("$space\\$class"); $names = $r->getInterfaceNames(); sort($names); $sort = function ($list) { usort($list, fn($a, $b) => [$a->class, $a->name] <=> [$b->class, $b->name]); return $list; };
             return [$r->isInterface(), $r->isFinal(), $r->isAbstract(), $r->isInstantiable(), $r->isIterable(), $r->getParentClass() ? $r->getParentClass()->name : null, $names,
                 array_map(fn($c) => [$c->class, $c->name, Reflection::getModifierNames($c->getModifiers()), $c->getValue()], $sort($r->getReflectionConstants())),
-                array_map(fn($p) => [$p->class, $p->name, Reflection::getModifierNames($p->getModifiers()), (string) $p->getType(), $p->hasDefaultValue()], $sort($r->getProperties())),
+                array_map(fn($p) => [$p->class, $p->name, Reflection::getModifierNames($p->getModifiers()), preg_replace('/\bself\b/', $p->class, (string) $p->getType()), $p->hasDefaultValue()], $sort($r->getProperties())),
                 array_map(fn($m) => [$m->class, $m->name, Reflection::getModifierNames($m->getModifiers()), (string) $m->getReturnType()], $sort($r->getMethods()))];
         });
     }
@@ -77,6 +92,9 @@ namespace {
         'interface as a type' => fn($s) => [("$s\\area_of")(new ("$s\\Box")), ("$s\\area_of")(new ("Child$s\\Own"))], 'wrong type' => fn($s) => ("$s\\area_of")(new ("$s\\Bag")),
         'PHP child' => function ($s) { $t = new ("Child$s\\Tiny"); return [$t, $t->tiny(), $t->area(), count($t), json_encode($t), ("Child$s\\Tiny")::UNIT]; },
         'PHP child of the abstract class' => fn($s) => [json_encode((new ("Child$s\\Circle"))->set_id(8)), ("Child$s\\Circle")::make(1)], 'PHP class with the interfaces' => fn($s) => [count(new ("Child$s\\Own")), ("Child$s\\Own")::UNIT, ("Child$s\\Own")::NAMED],
+        'declared again' => function ($s) { $n = new ("$s\\Next"); $r = [$n, $n->base_x(), $n->next_x(), $n->next_ready()]; $n->base_set(8); $r[] = [$n->x, $n->next_x()]; $n->next_set(9); $n->link = new ("$s\\Base"); return [$r, $n->base_x(), $n, (array) $n, clone $n, unserialize(serialize($n)) == $n]; },
+        'declared again, static' => function ($s) { $c = "$s\\Next"; $r = [$c::$total, $c::base_total(), $c::next_total()]; $c::$total = 21; return [$r, $c::base_total(), $c::next_total(), $c::X, $c::Y, constant("$s\\Base::X")]; },
+        'declared again, type' => function ($s) { $n = new ("$s\\Next"); $n->link = new stdClass; },
         'bag' => function ($s) { $b = new ("$s\\Bag"); $b[] = 'a'; $b['k'] = [1]; $b[7] = null; $b[] = 'z'; unset($b['k'], $b['none']); foreach ($b as $k => $v) $r[] = [$k, $v]; return [$b, count($b), $r, isset($b[0]), isset($b[7]), isset($b[9]), empty($b[0]), $b[0], $b[7] ?? 'd', $b['q'] ?? 'default', [...$b], iterator_to_array($b)]; },
         'bag without a key' => fn($s) => (new ("$s\\Bag"))['x'], 'bag, not direct' => function ($s) { $b = new ("$s\\Bag"); $b['a'] = [1]; return @$b['a'][] = 2; }, 'PHP child of the bag' => function ($s) { $b = new ("Child$s\\More"); $b['x'] = 'y'; return [$b['x'], count($b), [...$b]]; },
         'range' => function ($s) { $r = new ("$s\\Range")(3); foreach ($r as $k => $v) foreach (clone $r as $w) $out[] = [$k, $v, $w]; return [$out, iterator_to_array($r), array_sum([...$r]), iterator_count(new LimitIterator($r, 1, 1))]; },
@@ -89,6 +107,16 @@ namespace {
         'a child must have the methods' => fn($s) => array_map(fn($m) => $m->name, array_values(array_filter((new ReflectionClass("$s\\Figure"))->getMethods(), fn($m) => $m->isAbstract()))),
     ] as $what => $f) same($what, $f);
     if (!in_array('SPL', array_keys((new ReflectionExtension('blood_types'))->getDependencies())) && (new ReflectionExtension('blood_types'))->getDependencies() !== ['spl' => 'Required']) { echo 'FAIL dependencies'; exit(1); }
+
+    if (PHP_VERSION_ID >= 80400) {
+        // `this` has a copy of the properties, so it cannot run a hook. Its message must show this.
+        eval('class Hooked extends Types\Next { public int $x { get => 42; set => $value * 2; } } class Virtual extends Types\Next { public int $x { get => $this->next_total(); } }');
+        $h = new Hooked; $h->next_set(4);
+        $raw = (new ReflectionProperty('Hooked', 'x'))->getRawValue($h);
+        $text = '';
+        foreach (['next_x', 'next_ready'] as $method) try { $h->$method(); } catch (Error $e) { $text .= $e->getMessage(); }
+        if ($raw !== 8 || $h->x !== 42 || !preg_match('/assertion_failed in php:php.Object.get .*assertion_failed in php:php.Object.is_set /', $text) || (new Virtual)->x !== 21) { echo "FAIL hooks\n"; var_dump($raw, $h->x, $text); exit(1); }
+    }
 
     // An exception that nothing catches also uses the private properties of Exception.
     $php = escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d html_errors=0 -d ' . escapeshellarg('extension=' . getenv('TYPES_EXTENSION')) . ' -r ';

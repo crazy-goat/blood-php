@@ -39,6 +39,11 @@ const CLASS_NAME: u64 = 8
 const CLASS_PARENT: u64 = 16
 const PROPERTY_INFO_FLAGS: u64 = 4
 const PROPERTY_INFO_CLASS: u64 = 32
+const PROPERTY_INFO_TYPE: u64 = 40
+/// The mask in a zend_type.
+const TYPE_MASK: u64 = 8
+/// In the mask: the address is a zend_type_list.
+const TYPE_LIST_BIT: u32 = 4194304u32
 /// zend_class_constant.value.u2, which has the access flags.
 const CONSTANT_INFO_FLAGS: u64 = 12
 const CLASS_FLAGS: u64 = 28
@@ -106,6 +111,8 @@ const ACC_TRAIT: u32 = 2u32
 const ACC_ALLOW_DYNAMIC: u32 = 32768u32
 /// For a property: a parent has a private property with the same name.
 const ACC_CHANGED: u32 = 8u32
+/// For a property: it has no place in the object (PHP 8.4).
+const ACC_VIRTUAL: u32 = 512u32
 /// In the type of an object: PHP does not call its destructor.
 const NO_DESTRUCTOR: u32 = 256u32
 const ACC_NO_DYNAMIC_PROPERTIES: u32 = 8192u32
@@ -413,8 +420,16 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
 /// the same places in an object of a child class.
 priv fn read_object(ex: u64, object: u64, header: u64, direct: bool) -> Option<Object> needs { Runtime, std.Unsafe } {
     let properties = get_u64(header, 0)
-    let out = Object { items: Vec.new<Data>(), ready: Vec.new<bool>(), changed: Vec.new<bool>(), itself: Ref { value: object, type_: IS_OBJECT_EX, own: false } }
+    let out = Object { items: Vec.new<Data>(), ready: Vec.new<bool>(), hooked: Vec.new<bool>(), changed: Vec.new<bool>(), itself: Ref { value: object, type_: IS_OBJECT_EX, own: false } }
     for i in 0..get_u64(header, HEADER_COUNT) {
+        let hooked = has_hooks(object, properties + i * PROPERTY_SIZE)
+        out.hooked.push(hooked)
+        if hooked {
+            out.items.push(.Null)
+            out.ready.push(false)
+            out.changed.push(false)
+            continue
+        }
         let slot = object + get_u64(properties, i * PROPERTY_SIZE + PROPERTY_PLACE)
         let zval = if get_u8(slot, ZVAL_TYPE) == IS_REFERENCE { get_u64(slot, 0) + REFERENCE_VAL } else { slot }
         out.ready.push(get_u8(zval, ZVAL_TYPE) != 0u8)
@@ -432,6 +447,17 @@ priv fn read_object(ex: u64, object: u64, header: u64, direct: bool) -> Option<O
         out.items.push(value)
     }
     .Some(out)
+}
+
+/// Whether the class of the object, a child in PHP code, has hooks for the property of the record.
+priv fn has_hooks(object: u64, record: u64) -> bool needs { Runtime, std.Unsafe } {
+    let class = get_u64(object, OBJECT_CLASS)
+    // Before PHP 8.4, no class has hooks.
+    if CLASS_HOOKS == 0 || get_u32(class, CLASS_HOOKS) == 0 || get_u32(record, PROPERTY_ACCESS) & ACC_PRIVATE != 0 { return false }
+    let name = property_name(record)
+    let text = with_nul(name)
+    let .Some(info) = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(class + CLASS_PROPERTIES), text.view_of(), std.ffi.CSize.from_u64(name.len())) else { return false }
+    get_u64(get_u64(info.raw(), 0), PROPERTY_INFO_HOOKS) != 0
 }
 
 /// Writes the changed properties to PHP. Returns false after a PHP exception.
@@ -1200,6 +1226,8 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, 
     set_u64(template, CLASS_FUNCTIONS, table)
     let above: Option<std.ffi.Ptr<u8>> = if parent == 0 { .None } else { .Some(std.ffi.Ptr.from_raw<u8>(parent)) }
     let class = if interface { Runtime.register_interface(std.ffi.Ptr.from_raw<u8>(template)) } else { Runtime.register_class(std.ffi.Ptr.from_raw<u8>(template), above) }
+    // PHP needs the constants of the class first if a parent and an interface have the same one.
+    if !declare_constants(record, class) { return false }
     let interfaces = c_text(get_u64(record, CLASS_RECORD_INTERFACES))
     if interfaces != "" {
         for name in std.text.split(interfaces, "|") {
@@ -1218,7 +1246,7 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, 
         let dynamic = if parent != 0 { get_u32(parent, CLASS_FLAGS) & ACC_ALLOW_DYNAMIC } else { 0u32 }
         set_u32(class.raw(), CLASS_FLAGS, get_u32(class.raw(), CLASS_FLAGS) | flags | if dynamic == 0u32 { ACC_NO_DYNAMIC_PROPERTIES } else { 0u32 })
     }
-    declare_constants(record, class) && declare_properties(record, class)
+    declare_properties(record, class)
 }
 
 /// Gives false after a message about a problem.
@@ -1233,7 +1261,7 @@ priv fn declare_constants(record: u64, class: std.ffi.Ptr<u8>) -> bool needs { R
         // PHP code can declare a constant of a parent again, but PHP refuses this for an extension.
         if Runtime.find_string(all, key.view_of(), len) is .Some(found) {
             let old = get_u32(get_u64(found.raw(), 0), CONSTANT_INFO_FLAGS)
-            if old & ACC_FINAL != 0 { return refuse_class(record, "the constant $text of a parent or an interface is final") }
+            if old & ACC_FINAL != 0 { return refuse_class(record, "the constant $text of the parent is final") }
             if access & VISIBILITY > old & VISIBILITY { return refuse_class(record, "the constant $text has a stricter visibility than in the parent") }
             let _ = Runtime.remove(all, key.view_of(), len)
         }
@@ -1242,6 +1270,37 @@ priv fn declare_constants(record: u64, class: std.ffi.Ptr<u8>) -> bool needs { R
         let _ = Runtime.declare_constant(class, std.ffi.Ptr.from_raw<u8>(name), mut value, access.to_i32(), .None)
     }
     true
+}
+
+/// Why the property at the record `at` cannot replace the one of the parent with the zend_property_info `old`.
+priv fn property_problem(old: u64, at: u64, class: u64) -> Option<str> needs { Runtime, Pointers, std.Unsafe } {
+    let flags = get_u32(old, PROPERTY_INFO_FLAGS)
+    let access = get_u32(at, PROPERTY_ACCESS)
+    if flags & (ACC_FINAL | ACC_VIRTUAL) != 0 { return .Some("of the parent cannot change") }
+    if (flags ^ access) & ACC_STATIC != 0 { return .Some("is static only in the class or only in the parent") }
+    if (flags ^ access) & ACC_READONLY != 0 { return .Some("is readonly only in the class or only in the parent") }
+    if access & VISIBILITY > flags & VISIBILITY { return .Some("has a stricter visibility than in the parent") }
+    let new = property_type(get_u32(at, PROPERTY_MASK), get_u64(at, PROPERTY_CLASSES))
+    let old_names = type_names(get_u64(old, PROPERTY_INFO_TYPE), get_u32(old, PROPERTY_INFO_TYPE + TYPE_MASK), get_u64(old, PROPERTY_INFO_CLASS))
+    let new_names = type_names(new.class, new.mask, class)
+    let same = get_u32(old, PROPERTY_INFO_TYPE + TYPE_MASK) == new.mask && old_names.len() == new_names.len()
+    for name in new_names {
+        if !old_names.contains(name) { same = false }
+    }
+    if same { .None } else { .Some("has a different type than in the parent") }
+}
+
+/// The class names of a zend_type, in lowercase. `self` is `class`.
+priv fn type_names(address: u64, mask: u32, class: u64) -> Vec<str> needs { Runtime, std.Unsafe } {
+    let out = Vec.new<str>()
+    if address == 0 { return out }
+    let list = mask & TYPE_LIST_BIT != 0
+    for i in 0..if list { get_u32(address, 0).to_u64() } else { 1 } {
+        let text = if list { get_u64(address, TYPE_LIST + i * TYPE_SIZE) } else { address }
+        let name = std.text.ascii_lower_str(std.text.from_utf8_lossy(string_bytes(text).view_of()))
+        out.push(if name == "self" { std.text.ascii_lower_str(class_name(class)) } else { name })
+    }
+    out
 }
 
 /// Gives false after a message about a problem.
@@ -1255,10 +1314,15 @@ priv fn declare_properties(record: u64, class: std.ffi.Ptr<u8>) -> bool needs { 
         let len = std.ffi.CSize.from_u64(text.len())
         let changed = false
         if Runtime.find_string(all, key.view_of(), len) is .Some(found) {
-            if get_u32(get_u64(found.raw(), 0), PROPERTY_INFO_FLAGS) & ACC_PRIVATE == 0 { return refuse_class(record, "the parent already has the property $text") }
-            // Without this, the new property gets the place of the private one.
-            let _ = Runtime.remove(all, key.view_of(), len)
-            changed = true
+            let old = get_u64(found.raw(), 0)
+            let flags = get_u32(old, PROPERTY_INFO_FLAGS)
+            changed = flags & (ACC_PRIVATE | ACC_CHANGED) != 0
+            if flags & ACC_PRIVATE != 0 {
+                // Without this, the new property gets the place of the private one.
+                let _ = Runtime.remove(all, key.view_of(), len)
+            } else if property_problem(old, at, class.raw()) is .Some(problem) {
+                return refuse_class(record, "the property $text $problem")
+            }
         }
         let name = interned_string(get_u64(at, 0), get_u64(at, PROPERTY_LEN))
         let default = default_zval(get_u64(header, HEADER_DEFAULTS) + i * DEFAULT_SIZE)

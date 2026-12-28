@@ -130,7 +130,7 @@ broken_starts[
         c.extends("Exception")
         c.property("string message")
     }"""
-] = "class Bad: the parent already has the property message"
+] = "class Bad: the property message has a different type than in the parent"
 broken_starts[
     """m.class("Bad") { c =>
         c.property("int a")
@@ -155,7 +155,7 @@ broken_starts[
         c.extends("Base")
         c.constant("A", .Null)
     }"""
-] = "class Bad: the constant A of a parent or an interface is final"
+] = "class Bad: the constant A of the parent is final"
 broken_starts[
     """m.class("Base") { c => c.constant("A", .Null) }
     m.class("Bad") { c =>
@@ -170,6 +170,26 @@ broken_starts[
     }
     m.exception("Bad", "Base")"""
 ] = "class Bad: the abstract method f of a parent or an interface is missing"
+for old, new, cause in (
+    ("int a", "protected int a", "has a stricter visibility than in the parent"),
+    ("int a", "?int a", "has a different type than in the parent"),
+    ("?self a", "?self a", "has a different type than in the parent"),
+    ("int a", "readonly int a", "is readonly only in the class or only in the parent"),
+):
+    broken_starts[
+        f"""m.class("Base") {{ c => c.property("{old}") }}
+    m.class("Bad") {{ c =>
+        c.extends("Base")
+        c.property("{new}")
+    }}"""
+    ] = f"class Bad: the property a {cause}"
+broken_starts[
+    """m.class("Base") { c => c.property("int a") }
+    m.class("Bad") { c =>
+        c.extends("Base")
+        c.static_property("int a")
+    }"""
+] = "class Bad: the property a is static only in the class or only in the parent"
 test = r"""
 echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
