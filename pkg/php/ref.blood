@@ -1,7 +1,7 @@
 namespace php
 
-/// A string, an array, an object or a resource that stays in PHP memory. Direct functions get it in place
-/// of a copy. It is valid until your function ends.
+/// A value that stays in PHP memory: an object, a resource, or in a direct function also a string or an
+/// array. It is valid until your function ends.
 @derive(Copy)
 pub struct Ref {
     /// The value and the type of the zval.
@@ -14,6 +14,8 @@ pub struct Ref {
 pub fn Ref.is_string(r: Ref) -> bool { r.type_ % 256 == IS_STRING.to_u32() }
 
 pub fn Ref.is_array(r: Ref) -> bool { r.type_ % 256 == IS_ARRAY.to_u32() }
+
+pub fn Ref.is_object(r: Ref) -> bool { r.type_ % 256 == IS_OBJECT.to_u32() }
 
 /// The number of bytes in a string, or of elements in an array.
 pub fn Ref.len(r: Ref) -> u64 needs { Php } { Php.len(r) }
@@ -32,7 +34,8 @@ pub fn Ref.get_int(r: Ref, key: i64) -> Option<Data> needs { Php } { Php.find(r,
 /// The next element in the order of the array. `position` starts at 0. Gives `.None` at the end.
 pub fn Ref.next(r: Ref, mut position: u64) -> Option<Entry> needs { Php } { Php.next(r, mut position) }
 
-/// A copy as `.Str` or `.Array`. Gives `.None` after an exception, if an array contains an object.
+/// A copy as `.Str` or `.Array`. An object or a resource stays the same. Gives `.None` after an exception,
+/// if an array has too many levels.
 pub fn Ref.to_data(r: Ref) -> Option<Data> needs { Php } { Php.to_data(r) }
 
 /// A new array in PHP memory. Use it for a large result.
@@ -46,6 +49,51 @@ pub fn Ref.set_int(r: Ref, key: i64, move value: Data) -> Ref needs { Php } { Ph
 
 /// The array with `value` at the next int key. As in PHP, this fails after the largest key.
 pub fn Ref.push(r: Ref, move value: Data) -> Ref needs { Php } { Php.set(r, .None, value) }
+
+/// The name of the class of the object.
+pub fn Ref.class_name(r: Ref) -> str needs { Php } { Php.class_name(r) }
+
+/// Whether this is an object of `class`, or of a class that extends or implements it. As `instanceof` in PHP.
+pub fn Ref.is_a(r: Ref, class: str) -> bool needs { Php } { Php.is_a(r, class) }
+
+/// The property of the object, as `$$object->name` in PHP. Gives `.None` after an exception.
+/// A function can read public properties, and a method also the private properties of its class.
+pub fn Ref.property(r: Ref, name: str) -> Option<Data> needs { Php } { Php.property(r, name, false) }
+
+/// The same, but a string or an array stays in PHP, as a `Ref`.
+pub fn Ref.property_direct(r: Ref, name: str) -> Option<Data> needs { Php } { Php.property(r, name, true) }
+
+/// Whether the property exists and is not null, as `isset` in PHP. Gives `.None` after an exception.
+pub fn Ref.has_property(r: Ref, name: str) -> Option<bool> needs { Php } { Php.has_property(r, name) }
+
+/// Changes the property at once. Gives false after an exception.
+pub fn Ref.set_property(r: Ref, name: str, move value: Data) -> bool needs { Php } { Php.set_property(r, name, value) }
+
+/// Removes the property, as `unset` in PHP. Gives false after an exception.
+pub fn Ref.unset_property(r: Ref, name: str) -> bool needs { Php } { Php.unset_property(r, name) }
+
+/// The method `name` of the object, for `call`, `call_named`, `call_refs` and `call_direct`.
+pub fn Ref.method(r: Ref, name: str) -> Callable {
+    assert r.is_object() // php: the value is not an object
+    Callable { name: name.clone(), value: r.value, type_: r.type_ }
+}
+
+/// Calls the method `name` of the object. Gives `.None` after an exception.
+pub fn Ref.call(r: Ref, name: str, move args: Vec<Data>) -> Option<Data> needs { Php } { r.method(name).call(args) }
+
+/// Makes an object, as `new` in PHP. Gives `.None` after an exception.
+pub fn new_object(class: str, move args: Vec<Data>) -> Option<Ref> needs { Php } {
+    let list = Array.new()
+    for i in 0..args.len() {
+        let value: Data = .Null
+        std.mem.swap(mut args[i], mut value)
+        list.push(value)
+    }
+    let .Some(reflection) = Php.reflection(class) else { return .None }
+    let .Some(_) = reflection.call("__construct", [.Str(std.bytes.of_str(class))]) else { return .None }
+    let .Some(.Ref(out)) = reflection.method("newInstanceArgs").call_direct([.Array(list)]) else { return .None }
+    .Some(out)
+}
 
 priv fn text_key(key: str) -> Key {
     let bytes = std.bytes.of_str(key)

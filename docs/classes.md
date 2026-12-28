@@ -23,9 +23,9 @@ Add the class in `describe` with `m.class("Demo\\Counter", counter)`.
 
 ## Properties
 
-You describe a property as in PHP, without `$`: `"private ?string label = null"`. A property without `private` is public. A property can have a [union type](functions.md#union-types). If PHP code puts an object into a `mixed` property, the methods of the class throw `Error`, because objects are not possible yet. Properties have numbers from 0, in the order in which you add them.
+You describe a property as in PHP, without `$`: `"private ?string label = null"`. A property without `private` is public. A property can have a [union type](functions.md#union-types). It can also have a class, for example `"private ?self next = null"`. See [Objects](objects.md). Properties have numbers from 0, in the order in which you add them.
 
-- Read a property with `this.int(0)`, `this.float(0)`, `this.bool(0)`, `this.bytes(0)` or `this.array(0)`.
+- Read a property with `this.int(0)`, `this.float(0)`, `this.bool(0)`, `this.bytes(0)` or `this.array(0)`. For an object, use `this.ref(0)`.
 - Change a property with `this.set(0, value)`.
 - A property without a default value has no value at first. Use `this.is_set(0)` before you read it.
 
@@ -33,7 +33,9 @@ The state of an object is in its PHP properties. Because of this, `clone`, `seri
 
 `this` is a copy of the properties. The package writes the changed properties to PHP after the method. If the method gives an error, the object does not change.
 
-If a method [calls PHP](calls.md), the PHP code sees the old values, and `this` does not see new values from the PHP code.
+`this.object()` is the object itself, as a `php.Ref`. Use it to give `$this` back: `.Ref(this.object())`.
+
+If a method [calls PHP](calls.md), the PHP code sees the old values, and `this` does not see new values from the PHP code. To see and change the current values, use `this.object().property("count")` and `this.object().set_property("count", value)`. If you also use `this.set` for the same property, the value of `this.set` is the last one.
 
 PHP can refuse a new value, for example if the property is a reference to a property with a different type. Then PHP throws `TypeError`, and the properties with a lower number can have their new values.
 

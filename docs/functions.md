@@ -19,7 +19,7 @@ repeat(string text, int times = 2): string
 If a signature is wrong, PHP does not start. It shows the signature and the problem:
 
 ```text
-Fatal error: The extension did not start: "demo_repeat(strin text): string": the package does not know the type strin here
+Fatal error: The extension did not start: "demo_repeat(strin text): string": the package does not know the type strin here; for a class, write \strin
 ```
 
 ## Types
@@ -32,13 +32,14 @@ Fatal error: The extension did not start: "demo_repeat(strin text): string": the
 | `string` | `args.bytes(0)` | `.Str(bytes)` | `'text'`, `"line\n"` |
 | `array` | `args.array(0)` | `.Array(array)` | `[]` |
 | `callable` | `args.callable(0)` | `.Callable(callable)` | |
+| `object`, a class | `args.ref(0)` | `.Ref(object)` | |
 | `null` | | `.Null` | `null` |
 | `void` | | `.Null` | |
 | `never` | | an error | |
 
 Arguments have numbers from 0. Write a number as a decimal number. Constants of your module and expressions cannot be default values.
 
-`true` and `false` are also types. Only a result can be `void` or `never`. For `callable`, see [Calls to PHP](calls.md).
+`true` and `false` are also types. Only a result can be `void` or `never`. For `callable`, see [Calls to PHP](calls.md). For classes, `iterable`, `self` and `static`, see [Objects](objects.md).
 
 PHP converts arguments with its usual rules. For example, `"12"` becomes `12` for an `int` parameter. With `declare(strict_types=1)`, PHP throws `TypeError`.
 
@@ -58,7 +59,7 @@ fn kind(mut args: php.Args) -> php.Value {
 }
 ```
 
-Objects and resources are not possible yet. A `mixed` parameter throws `TypeError` for them. Only a [direct function](large-values.md) accepts them.
+An [object](objects.md) or a resource is a `.Ref`. Intersection types, such as `A&B`, are not possible yet.
 
 ## Strings are bytes
 

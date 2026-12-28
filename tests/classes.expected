@@ -29,9 +29,8 @@ object(BloodBag)#27 (5) {
 }
 type: Error: BloodBag::break_type(): The extension set property $open to a value of a wrong type
 trap: Error: BloodBag::break_trap(): Blood trap: assertion_failed in php:php.Data.int at FILE:LINE
-object in array: Error: BloodBag::put(): Property $items must contain only null, bool, int, float, string and array values
 extra argument: ArgumentCountError: BloodBag::put() expects exactly 1 argument, 0 given
-object(BloodBag)#18 (4) {
+object(BloodBag)#20 (4) {
   ["items"]=>
   array(0) {
   }

@@ -18,7 +18,7 @@ The steps go from the easiest to the most difficult. Each step is one change. A 
 | 6 | Union types, `mixed`, by-reference and variadic parameters | done |
 | 7 | Calls from Blood to PHP functions and callables, unknown named arguments | done |
 | 8 | PHP values without a copy: large strings and arrays | done |
-| 9 | Objects as arguments and results: properties, methods, `new` | |
+| 9 | Objects as arguments and results: properties, methods, `new` | done |
 | 10 | Exceptions: throw any class, catch, exception classes of the module | |
 | 11 | Classes: constants, static properties, readonly, protected, abstract | |
 | 12 | Interfaces, inheritance, `Countable`, `ArrayAccess`, `IteratorAggregate` | |

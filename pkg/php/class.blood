@@ -66,13 +66,18 @@ pub struct Object {
     /// False for a property that has no value yet.
     ready: Vec<bool>
     changed: Vec<bool>
+    itself: Ref
 }
 
 /// An object for tests, with `items` as its properties.
 pub fn object(move items: Vec<Data>) -> Object {
     let n = items.len()
-    Object { items, ready: Vec.filled<bool>(n, true), changed: Vec.filled<bool>(n, false) }
+    Object { items, ready: Vec.filled<bool>(n, true), changed: Vec.filled<bool>(n, false), itself: Ref { value: 0, type_: 0, own: false } }
 }
+
+/// The object in PHP memory. It has the current properties, and not the copies. Use it to give `$this`
+/// back, or to see changes that PHP code made during the method.
+pub fn Object.object(o: Object) -> Ref { o.itself }
 
 /// Whether property `i` has a value. A property without a default value has none before the first `set`.
 pub fn Object.is_set(o: Object, i: u64) -> bool { o.ready[i] }

@@ -38,7 +38,7 @@ For classes, use `c.direct_method` and `c.direct_static_method`. In a direct met
 
 An element that is a string or an array is also a `php.Ref`. To use it in a function that needs copies, call `to_data`.
 
-An object or a resource is also a `php.Ref`. You can only give it back, put it into an array, or pass it to PHP.
+An [object](objects.md) or a resource is also a `php.Ref`.
 
 ## Make and change an array
 
@@ -64,7 +64,7 @@ You can give a `php.Ref` back with `.Ref(r)`, also with `args.set` and `this.set
 
 ## Calls to PHP
 
-You can pass `.Ref(r)` to a PHP function without a copy. `f.call` copies a result that is a string or an array. `f.call_direct` gives a `php.Ref` for it, and it also accepts an object as the result.
+You can pass `.Ref(r)` to a PHP function without a copy. `f.call` copies a result that is a string or an array. `f.call_direct` gives a `php.Ref` for it.
 
 `f.call_refs` copies the values that PHP changed.
 

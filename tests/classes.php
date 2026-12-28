@@ -64,7 +64,7 @@ namespace {
     $b = new BloodBag; var_dump($b->put('a'), $b->put('b'), $b->put('c'), $b->put('d'), $b->has_owner()); $b->owner = 'me'; $b->limit = null; var_dump($b->put('d'), $b->has_owner(), $b);
     // The place of a trap changes with the code.
     $message = fn(Throwable $e) => preg_replace('/ at \S+\.blood:\d+/', ' at FILE:LINE', $e->getMessage());
-    $fails = ['type' => fn() => $b->break_type(), 'trap' => fn() => $b->break_trap(), 'object in array' => function () use ($b) { $b->items = [new stdClass]; $b->put('x'); }, 'extra argument' => fn() => $b->put(), 'constructor' => fn() => new BloodBag(1), 'dynamic property' => function () use ($b) { $b->other = 1; }];
+    $fails = ['type' => fn() => $b->break_type(), 'trap' => fn() => $b->break_trap(), 'extra argument' => fn() => $b->put(), 'constructor' => fn() => new BloodBag(1), 'dynamic property' => function () use ($b) { $b->other = 1; }];
     foreach ($fails as $what => $f) try { var_dump($f()); } catch (Throwable $e) { echo $what, ': ', get_class($e), ': ', $message($e), "\n"; }
     var_dump($b->open, $b->weight, $b->owner);
     unset($b->limit); $b->items = []; try { $b->put('x'); } catch (Error $e) { echo 'unset: ', $message($e), "\n"; }

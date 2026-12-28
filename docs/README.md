@@ -9,6 +9,7 @@ Start with [Your first extension](first-extension.md).
 | [Arrays](arrays.md) | Read and make PHP arrays |
 | [Constants](constants.md) | Global constants |
 | [Classes](classes.md) | Properties, constructor, methods, static methods |
+| [Objects](objects.md) | Properties, methods, new objects, class types |
 | [Large strings and arrays](large-values.md) | Use values in PHP memory without a copy |
 | [Calls to PHP](calls.md) | Callbacks, PHP functions, exceptions |
 | [Errors](errors.md) | Exceptions and traps |

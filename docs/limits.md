@@ -1,7 +1,7 @@
 # Limits
 
 - A class cannot have a parent or an interface.
-- Blood cannot read or make an object. A [direct function](large-values.md) can pass an object without a change.
+- Intersection types, such as `A&B`, are not possible.
 - A function cannot return a reference. A parameter with the type `callable` cannot be by reference.
 - Windows and macOS on Intel are not supported.
 - The CI tests only Linux. Run `tests/run.sh` on macOS before a release.

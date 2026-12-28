@@ -1,8 +1,8 @@
 namespace php
 
 /// A PHP value: an argument, or an element of an array.
-/// `Callable` comes only from a parameter with the type `callable`. `Ref` comes only from a direct
-/// function, in place of `Str` and `Array`.
+/// `Callable` comes only from a parameter with the type `callable`. `Ref` is an object or a resource. In a
+/// direct function, it is also a string or an array.
 pub enum Data { Null, Int(i64), Float(f64), Bool(bool), Str(Vec<u8>), Array(Array), Callable(Callable), Ref(Ref) }
 
 /// The arguments of one call, numbered from 0. The library checks their types before it calls your
@@ -149,8 +149,8 @@ pub enum Value {
 @derive(Copy, Eq)
 pub enum Kind { Plain, Method, Static }
 
-/// `result` is a set of MAY_BE bits, or 0 for no declared type. A direct function gets no copies.
-pub struct Function { name: str, params: Vec<Param>, result: u32, kind: Kind, direct: bool }
+/// `result.bits` is 0 for no declared type. A direct function gets no copies.
+pub struct Function { name: str, params: Vec<Param>, result: Types, kind: Kind, direct: bool }
 
 pub struct Constant { name: str, value: Data }
 
