@@ -39,9 +39,9 @@ m.on_request_start() { => php.set_state("started", .Bool(true)) }
 | `m.on_start` | One time, when the process starts | [Settings](settings.md) |
 | `m.on_request_start` | Before the code of the page | Settings, values, calls to PHP |
 | `m.on_request_end` | After the page, the shutdown functions and the destructors, also after `exit` and a fatal error | Settings, values, calls to PHP |
-| `m.on_end` | One time, when the process ends | Settings |
+| `m.on_end` | When a process ends | Settings |
 
-- PHP-FPM starts one time and then makes its workers. So `on_start` runs one time for all workers.
-- In `on_request_end`, the page is complete. PHP does not send more text to the browser.
+- PHP-FPM starts one time and then makes its workers. So `on_start` runs one time for all workers. But `on_end` runs in the main process and in each worker that ends normally, for example after `pm.max_requests`. Do not remove things in `on_end` that the workers share, such as a file from `on_start`.
+- Text that `on_request_start` or `on_request_end` prints goes to the browser, before or after the page. This breaks JSON and downloads, so write messages to a log.
 - If the code traps or an exception stays, PHP shows a warning and continues.
 - A signal such as `SIGKILL` stops the process without `on_request_end` and `on_end`.

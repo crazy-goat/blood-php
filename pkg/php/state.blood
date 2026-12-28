@@ -5,13 +5,13 @@ namespace php
 /// Runs `run` when the process starts, before the first request. It can read settings, but it cannot call PHP.
 pub fn Module.on_start(mut m: Module, run: () -> ()) { m.add_hook(HOOK_START, "on_start", run) }
 
-/// Runs `run` when the process ends. It can read settings, but it cannot call PHP.
+/// Runs `run` when the process ends. In PHP-FPM, this is also each worker, not only the main process. It can read settings, but it cannot call PHP.
 pub fn Module.on_end(mut m: Module, run: () -> ()) { m.add_hook(HOOK_END, "on_end", run) }
 
 /// Runs `run` at the start of each request, before the code of the page.
 pub fn Module.on_request_start(mut m: Module, run: () -> ()) { m.add_hook(HOOK_REQUEST_START, "on_request_start", run) }
 
-/// Runs `run` at the end of each request, also after `exit` and a fatal error. The page cannot show more text then.
+/// Runs `run` at the end of each request, also after `exit` and a fatal error. Text from it comes after the page.
 pub fn Module.on_request_end(mut m: Module, run: () -> ()) { m.add_hook(HOOK_REQUEST_END, "on_request_end", run) }
 
 /// The value that `set_state` kept in this request, or `.None`.

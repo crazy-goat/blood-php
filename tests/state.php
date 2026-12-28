@@ -43,6 +43,7 @@ $run = function (string $hooks, string $code, string $more = ''): string {
 };
 check($run('', 'echo Types\state("started");'), "nothing\nstatus 0", 'no hooks');
 check($run('error_log', 'echo json_encode([Types\state("started"), Types\state("requests")]), "\n";'), "request start 1\n[true,1]\nrequest end 2\nstatus 0", 'hooks that call PHP');
+check($run('printf', 'echo "page\n";'), "request start 1page\nrequest end 2\nstatus 0", 'text from the hooks');
 foreach (['exit(3);' => 3, 'throw new Exception("lost");' => 255, 'ini_set("memory_limit", "3M"); str_repeat("x", 9 << 20);' => 255, 'eval("class A {} class A {}");' => 255, 'set_error_handler(fn() => exit(4)); echo $none;' => 4] as $code => $status) {
     $out = $run('error_log', "Types\\set_state('kept', new ArrayObject([1])); $code");
     check([str_starts_with($out, 'request start 1'), str_ends_with($out, "request end 2\nstatus $status")], [true, true], "$code gives $out");
