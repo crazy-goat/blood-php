@@ -42,6 +42,26 @@ fpm() {
     then echo "ok    fpm $1"; else fail "fpm $1" "fpm-$1.txt"; fi
 }
 
+# The JIT compiler depends on the types of results. Skips PHP without the JIT compiler.
+jit() {
+    found=
+    for load in "" "-d zend_extension=opcache"; do
+        flags="$load -d opcache.enable=1 -d opcache.enable_cli=1 -d opcache.jit_buffer_size=64M -d opcache.jit=$1"
+        # shellcheck disable=SC2086
+        [ "$("$php" -n $flags -r 'echo (opcache_get_status()["jit"]["on"] ?? false) ? "yes" : "no";' 2>/dev/null)" = yes ] && { found=1; break; }
+    done
+    [ -n "$found" ] || { echo "skip  jit $1: this PHP has no JIT compiler"; return; }
+    types="$(cd "$OUT" && pwd)/types.so"; oracle="$(cd "$OUT" && pwd)/test/oracle.so"; to="$OUT/test/jit-$1"
+    # shellcheck disable=SC2086
+    if EXTENSION="$types" "$php" -n $flags -d extension="$types" tests/handlers.php > "$to.txt" 2>&1 &&
+        "$php" -n $flags -d extension="$types" tests/operators.php > "$to-operators.txt" 2>&1 &&
+        "$php" -n $flags -d extension="$oracle" tests/operators.php > "$to-operators.oracle" 2>&1 &&
+        cmp "$to-operators.txt" "$to-operators.oracle"
+    then echo "ok    jit $1"; else fail "jit $1" "jit-$1*.txt"; fi
+}
+
+jit tracing &
+jit function &
 compare arguments hello &
 compare types types &
 compare settings types &

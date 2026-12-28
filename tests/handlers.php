@@ -19,7 +19,23 @@ $f = function () { try { return new Odd('error') . 'a'; } finally { $GLOBALS['do
 // Wrong types.
 $wrong = 'Error: Types\Odd::{cast}(): The extension returned a value of a wrong type';
 foreach (['int' => 'name', 'float' => 'int', 'bool' => 'int', 'string' => 'int'] as $to => $mode) check(error(fn() => $all[$to](new Odd($mode))), $wrong, "wrong type for $to");
-check([new Odd('array') + 1, new Odd('null') + 1, new Odd('name') . '', (string) new Odd('name'), (int) new Odd('int')], [[], null, 'odd', 'odd', 5], 'results');
+check([new Odd('int') + 1, new Odd('name') . '', (string) new Odd('name'), (int) new Odd('int')], [5, 'odd', 'odd', 5], 'results');
+// The JIT compiler of PHP expects these types, so the library checks them.
+$bad = 'Error: Types\Odd::{operator}(): The extension returned a value of a wrong type';
+$give = fn($v) => new Odd(fn() => $v);
+$ops = ['+' => fn($a, $b) => $a + $b, '-' => fn($a, $b) => $b - $a, '*' => fn($a, $b) => $a * $b, '/' => fn($a, $b) => $a / $b, '**' => fn($a, $b) => $a ** $b, '%' => fn($a, $b) => $a % $b, '<<' => fn($a, $b) => $a << $b, '>>' => fn($a, $b) => $a >> $b, '|' => fn($a, $b) => $a | $b, '&' => fn($a, $b) => $a & $b, '^' => fn($a, $b) => $a ^ $b, '.' => fn($a, $b) => $a . $b, '~' => fn($a, $b) => ~$a, 'xor' => fn($a, $b) => $a xor $b, '+=' => function ($a, $b) { $a += $b; return $a; }, '++' => function ($a, $b) { $a++; return $a; }, '--' => function ($a, $b) { return --$a; }];
+$types = ['int' => 3, 'float' => 2.5, 'false' => false, 'true' => true, 'null' => null, 'string' => 'text', 'array' => [1]];
+$allowed = ['.' => 'string', '~' => 'int', 'xor' => 'false true', '++' => '', '--' => ''] + array_fill_keys(['%', '<<', '>>', '|', '&', '^'], 'int false') + array_fill_keys(['+', '-', '*', '/', '**', '+='], 'int float false');
+foreach ($ops as $op => $run) foreach ($types as $type => $value) foreach ([7, 1.5, 'x', [2]] as $other) {
+    $good = in_array($type, explode(' ', $allowed[$op])) && !($type === 'int' && $other === 1.5 && str_contains('+-**/+=', $op));
+    $got = null; $error = error(function () use (&$got, $run, $give, $value, $other) { $got = $run($give($value), $other); });
+    check([$error, $got], $good ? ['no error', $value] : [$bad, null], "$op gives $type with " . json_encode($other));
+}
+check(error(function () use ($give) { $a = $give(3); $a += 1; }), $bad, '+= 1 is the same as ++');
+foreach ($ops as $op => $run) if ($op !== '.' && $op !== 'xor') {
+    check(get_class($run(new Odd(fn() => new ArrayObject), 7)), 'ArrayObject', "$op gives a new object");
+    $kept = new ArrayObject; check(error(fn() => $run($give($kept), 7)), 'Error: Types\Odd::{operator}(): The result must be a new object', "$op gives an old object"); check($kept->count(), 0, 'the old object');
+}
 // No result: as without the code.
 set_error_handler(function ($k, $m) { $GLOBALS['warning'] = $m; return true; });
 check(error(fn() => new Odd('none') + 1), 'TypeError: Unsupported operand types: Types\Odd + int', 'no operator');
@@ -28,14 +44,14 @@ check([(int) new Odd('none'), $warning, (bool) new Odd('none')], [1, 'Object of 
 restore_error_handler();
 
 // The code gets the operands and can call PHP with them.
-$got = null; $o = new Odd(function (...$v) use (&$got) { $got = $v; gc_collect_cycles(); return 'result'; });
-check([$o + [1, 'k' => [2]], $got], ['result', [$o, [1, 'k' => [2]]]], 'right operand'); check([1.5 - $o, $got], ['result', [1.5, $o]], 'left operand'); check([~$o, $got], ['result', [$o, null]], 'one operand');
+$got = null; $o = new Odd(function (...$v) use (&$got) { $got = $v; gc_collect_cycles(); return 6; });
+check([$o + [1, 'k' => [2]], $got], [6, [$o, [1, 'k' => [2]]]], 'right operand'); check(['1.5' - $o, $got], [6, ['1.5', $o]], 'left operand'); check([~$o, $got], [6, [$o, null]], 'one operand');
 $o = new Odd(fn() => (string) (new Amount(1) + 2)); check($o . 'x', '#3', 'operator in an operator');
 $o = new Odd(fn($l) => count(debug_backtrace())); check($o + 1 > 1, true, 'backtrace');
 $trace = null; $o = new Odd(function () use (&$trace) { $trace = array_map(fn($f) => ($f['class'] ?? '') . '|' . $f['function'], debug_backtrace()); return 1; }); $o + 1;
 check(in_array('Types\Odd|{operator}', $trace), true, 'name in the backtrace');
-$fiber = new Fiber(function () { return new Odd(fn() => Fiber::suspend('in')) + 1; }); check([$fiber->start(), $fiber->resume('back'), $fiber->getReturn()], ['in', null, 'back'], 'fiber');
-$loop = new Odd(function () { $GLOBALS['loop'] = null; return 'gone'; }); check([$loop + 1, $loop], ['gone', null], 'the operand goes away');
+$fiber = new Fiber(function () { return new Odd(fn() => Fiber::suspend('in')) + 1; }); check([$fiber->start(), $fiber->resume(8), $fiber->getReturn()], ['in', null, 8], 'fiber');
+$loop = new Odd(function () { $GLOBALS['loop'] = null; return 9; }); check([$loop + 1, $loop], [9, null], 'the operand goes away');
 check(array_filter((new ReflectionClass(Odd::class))->getMethods(), fn($m) => $m->name[0] === '{'), [], 'no methods in reflection');
 check(is_callable([Odd::class, '{operator}']), false, 'not callable');
 
@@ -58,8 +74,10 @@ check(new Amount(1) + new Odd('int'), 5, 'the right class');
 $long = str_repeat('x', 1000);
 $cases = [
     'operator' => function () { $a = new Amount(1); $a += 2; $a .= 5; },
-    'operands' => function () use ($long) { (new Odd('name')) . [$long . rand()][0]; (new Odd('name')) + [$long . rand()]; },
+    'operands' => function () use ($long) { (new Odd('name')) . [$long . rand()][0]; (new Odd('int')) + [$long . rand()]; },
     'error' => function () { try { new Odd('error') + 1; } catch (Error) {} },
+    'wrong type' => function () use ($long) { try { new Odd(fn() => $long . rand()) + 1; } catch (Error) {} },
+    'old object' => function () use ($long) { $o = new ArrayObject([$long . rand()]); try { new Odd(fn() => $o) + 1; } catch (Error) {} },
     'compare' => function () { new Amount(1) == new Amount(2); new Amount(1) < 'abc'; },
     'cast' => function () { (string) new Amount(5); (int) new Amount(5); try { (string) new Odd('error'); } catch (Error) {} },
     'value' => function () { $t = new Total(1); $t += 1; },

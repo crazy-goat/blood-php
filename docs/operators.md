@@ -73,7 +73,18 @@ The values in your code are as in a [function](functions.md). An object is a `ph
 | `.BoolXor` | `xor` |
 
 - PHP uses the same code for `+=` and similar operators. `$a++` adds 1, `$a--` subtracts 1, and `-$a` multiplies by -1.
-- Give a new object as the result. Do not change the object on the left side, because other variables can have the same object.
+- PHP limits the type of the result. The JIT compiler of PHP depends on it, so the library checks it. After a wrong type, PHP gets an `Error`.
+
+  | Operator | Result |
+  | --- | --- |
+  | `.Add`, `.Subtract`, `.Multiply`, `.Divide`, `.Power` | an object, a float, an int or false. If the other side is a float, the result cannot be an int. |
+  | `.Modulo`, `.ShiftLeft`, `.ShiftRight`, `.BitAnd`, `.BitOr`, `.BitXor` | an object, an int or false |
+  | `.BitNot` | an object or an int |
+  | `.Concat` | a string |
+  | `.BoolXor` | a bool |
+
+- For `$a++` and `$a--`, the result must be an object. `$a += 1` and `$a -= 1` have the same rule, because they are the same for your code.
+- An object from an operator must be a new object, which nothing else has. You cannot give the object from the left side or an enum case. Also, do not change the object on the left side, because other variables can have the same object.
 - With `.None`, PHP continues without your code. Usually, PHP throws a `TypeError`. PHP can also convert the object with your casts, for example for `.`.
 - If both sides have the same class and your code gives `.None`, PHP can run your code two times.
 
