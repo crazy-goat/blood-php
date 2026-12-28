@@ -12,6 +12,7 @@ Start with [Your first extension](first-extension.md).
 | [Objects](objects.md) | Properties, methods, new objects, class types |
 | [Inheritance and interfaces](inheritance.md) | Parent classes, `Countable`, `ArrayAccess`, iterators, your own interfaces |
 | [Enums](enums.md) | Cases, values, methods, cases as arguments and results |
+| [Settings and phpinfo](settings.md) | `php.ini`, checks, lines in `phpinfo()` |
 | [Exceptions](exceptions.md) | Throw, catch, exception classes |
 | [Large strings and arrays](large-values.md) | Use values in PHP memory without a copy |
 | [Calls to PHP](calls.md) | Callbacks, PHP functions, exceptions |

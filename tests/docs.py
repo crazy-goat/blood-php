@@ -34,6 +34,7 @@ objects = blocks("docs/objects.md", "blood")
 exceptions = blocks("docs/exceptions.md", "blood")
 inherit = blocks("docs/inheritance.md", "blood")
 enums = blocks("docs/enums.md", "blood")
+settings = blocks("docs/settings.md", "blood")
 head, tail = extension[:last], extension[last:]
 added = (
     '    m.function("demo_double(int n): int", double)\n'
@@ -41,6 +42,7 @@ added = (
     '    m.function("demo_kind(int|string|null v): string", kind)\n'
     + textwrap.indent(large[1] + large[3] + objects[1] + objects[3] + objects[5] + exceptions[1] + exceptions[3], "    ")
     + textwrap.indent('m.class("Demo\\\\WordList", word_list)\n' + inherit[2] + inherit[5] + inherit[6], "    ")
+    + textwrap.indent(settings[0] + settings[2] + settings[3], "    ")
     + textwrap.indent(enums[1] + enums[3], "    ")
     + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
@@ -72,6 +74,7 @@ parts = [
     inherit[4],
     enums[0],
     enums[2],
+    settings[1],
     *blocks("docs/arrays.md", "blood"),
     *blocks("docs/classes.md", "blood"),
 ]
@@ -234,6 +237,16 @@ for kind, first, second, cause in (
         {second}
     }}"""
     ] = f"class Bad: {cause}"
+for line, cause in (
+    ('m.setting("", .Int(1))', '"": the name of the setting is missing'),
+    ('m.setting("user bad", .Int(1))', '"user bad": the name of a setting has only letters, digits and the characters _ . -'),
+    ('m.setting("demo.limit", .Int(1))', '"demo.limit": the extension already has this setting'),
+    ('m.setting("bad", .Null)', '"bad": a setting is an int, a float, a bool or a string'),
+    ('m.setting("bad", .Float(std.f64.NAN))', '"bad": a setting cannot be NAN or INF'),
+    ('m.checked_setting("bad", .Int(0)) { value => value.int() > 0 }', '"bad": the check refuses the default value'),
+    ('m.setting("memory_limit", .Int(1))', "a different extension already has one of the settings"),
+):
+    broken_starts[line] = cause
 test = r"""
 echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
@@ -258,6 +271,9 @@ test += (
     "echo Demo\\Suit::from('H')->label(), demo_other_suit(Demo\\Suit::Hearts)->name, count(Demo\\Direction::cases()), Demo\\Suit::COUNT;"
 )
 want += "the suit HeartsSpades22"
+test += "echo demo_greet('Ada'), ini_get('demo.limit'); ini_set('demo.limit', '2');"
+test += "try { demo_greet('Ada'); } catch (ValueError $e) { echo $e->getMessage(); }"
+want += "Hello Ada100demo_greet(): Argument #1 ($name) is too long"
 os.makedirs("pkg/demo")
 try:
     with open("pkg/demo/package.blood", "w", encoding="utf-8") as f:

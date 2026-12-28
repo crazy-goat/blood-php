@@ -23,7 +23,7 @@ fpm=$1; shift
 ${CC:-cc} "$@" -w -O1 -DCOMPILE_DL_ORACLE $("$config" --includes) tests/oracle/oracle.c -o "$OUT/test/oracle.so"
 
 fail() { echo "FAIL  $1: see $OUT/test/$2"; touch "$OUT/test/failed"; }
-run() { TYPES_EXTENSION="$(cd "$OUT" && pwd)/types.so" "$php" -n -d extension="$(cd "$OUT" && pwd)/$1.so" "tests/$2.php"; }
+run() { EXTENSION="$(cd "$OUT" && pwd)/$1.so" TYPES_EXTENSION="$(cd "$OUT" && pwd)/types.so" "$php" -n -d extension="$(cd "$OUT" && pwd)/$1.so" "tests/$2.php"; }
 
 # The exit status must be 0. With an .expected file, the output must be the same.
 check() {
@@ -44,6 +44,7 @@ fpm() {
 
 compare arguments hello &
 compare types types &
+compare settings types &
 for t in hello levenshtein; do check $t hello & done
 for t in types_errors arrays classes constants signatures parameters calls refs objects exceptions members inherit enums array_memory; do check $t types & done
 if [ -n "$fpm" ]; then for p in load load-opcache interrupted memory; do fpm $p & done; fi

@@ -1,0 +1,41 @@
+namespace types
+
+/// The settings for tests/settings.php. tests/oracle/oracle.c has the same ones in C.
+fn settings(mut m: php.Module) needs { php.Php } {
+    m.setting("blood_types.int", .Int(100))
+    m.setting("blood_types.float", .Float(0.5))
+    m.setting("blood_types.bool", .Bool(true))
+    m.setting("blood_types.off", .Bool(false))
+    m.setting("blood_types.text", text("a <b> text"))
+    m.setting("blood_types.empty", text(""))
+    m.setting("perdir blood_types.folder", .Int(-1))
+    m.setting("system blood_types.system", text("fixed"))
+    m.checked_setting("blood_types.positive", .Int(5)) { value => value.int() > 0 }
+    m.checked_setting("blood_types.short", text("abc")) { value =>
+        assert value.bytes() != std.bytes.of_str("trap")
+        value.bytes().len() <= 3
+    }
+    m.info("Library", "Blood & PHP 100%")
+    m.function("Types\\settings(): array", all_settings)
+    m.function("Types\\setting_int(string name): int", one_setting)
+    m.function("Types\\has_setting(string name): bool", has_setting)
+}
+
+fn all_settings(mut _args: php.Args) -> php.Value needs { php.Php } {
+    let out = php.Array.new()
+    out.push(.Int(php.setting_int("blood_types.int")))
+    out.push(.Float(php.setting_float("blood_types.float")))
+    out.push(.Bool(php.setting_bool("blood_types.bool")))
+    out.push(.Bool(php.setting_bool("blood_types.off")))
+    out.push(.Str(php.setting_bytes("blood_types.text")))
+    out.push(.Str(php.setting_bytes("blood_types.empty")))
+    out.push(.Int(php.setting_int("blood_types.folder")))
+    out.push(.Str(php.setting_bytes("blood_types.system")))
+    out.push(.Int(php.setting_int("blood_types.positive")))
+    out.push(.Str(php.setting_bytes("blood_types.short")))
+    .Array(out)
+}
+
+fn one_setting(mut args: php.Args) -> php.Value needs { php.Php } { .Int(php.setting_int(text_of(args.bytes(0)))) }
+
+fn has_setting(mut args: php.Args) -> php.Value needs { php.Php } { .Bool(php.has_setting(text_of(args.bytes(0)))) }

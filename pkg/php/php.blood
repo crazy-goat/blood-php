@@ -166,6 +166,9 @@ pub struct Module {
     constants: Vec<Constant>
     /// The extensions that PHP must start before this one.
     before: Vec<str>
+    settings: Vec<Setting>
+    /// Lines for phpinfo().
+    rows: Vec<Row>
     problem: Option<str>
     task: Task
 }
@@ -181,9 +184,13 @@ fn no_task() -> Task {
 fn new_module(move task: Task) -> Module {
     Module {
         name: "", version: "", functions: Vec.new<Function>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(), before: Vec.new<str>(),
+        settings: Vec.new<Setting>(), rows: Vec.new<Row>(),
         problem: .None, task,
     }
 }
+
+/// Whether PHP calls a method.
+fn Task.in_class(t: Task) -> bool { t.class != 0 && t.class != CHECKS_SETTING }
 
 /// Whether PHP calls the next function or class.
 fn Task.here(mut t: Task) -> bool {
@@ -236,7 +243,7 @@ fn problem_text(signature: str, problem: str) -> str { "\"$signature\": $problem
 /// `describe` adds its constants, properties and methods.
 pub fn Module.class(mut m: Module, name: str, describe: (mut Class) -> ()) {
     if m.task.running {
-        if m.task.class == 0 || !m.task.here() { return }
+        if !m.task.in_class() || !m.task.here() { return }
         let c = new_class(name, 0u32, std.mem.replace(mut m.task, no_task()))
         c.task.left = c.task.function
         describe(mut c)
@@ -250,7 +257,7 @@ pub fn Module.class(mut m: Module, name: str, describe: (mut Class) -> ()) {
 pub fn Module.interface(mut m: Module, name: str, describe: (mut Class) -> ()) {
     if m.task.running {
         // It has a position between the classes, but no functions.
-        if m.task.class != 0 { let _ = m.task.here() }
+        if m.task.in_class() { let _ = m.task.here() }
         return
     }
     m.add_class(name, .Interface, 0u32, describe)
@@ -293,7 +300,7 @@ priv fn Module.add_class(mut m: Module, name: str, kind: ClassKind, allowed: u32
 pub fn Module.exception(mut m: Module, name: str, parent: str) {
     if parent == "" { m.fail(name, "an exception class must have a parent") }
     if m.task.running {
-        if m.task.class != 0 { let _ = m.task.here() }
+        if m.task.in_class() { let _ = m.task.here() }
         return
     }
     m.add_class(name, .Exception, ACC_FINAL | ACC_ABSTRACT) { c => c.extends(parent) }

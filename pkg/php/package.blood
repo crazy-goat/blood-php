@@ -3,5 +3,5 @@
 Package {
     name: "php"
     caps: []
-    ffi: .Some { value: Ffi { symbols: ["@indirect", "php_ext_*", "calloc", "memcpy", "_emalloc", "_efree", "_call_user_function_impl", "zend_*", "_zend_new_array", "add_assoc_zval_ex", "zval_ptr_dtor", "instanceof_function_slow", "object_init_ex", "module_registry", "executor_globals", "executor_globals_offset", "compiler_globals", "compiler_globals_offset", "tsrm_get_ls_cache", "blood_last_trap_code", "blood_last_trap_msg"] } }
+    ffi: .Some { value: Ffi { symbols: ["@indirect", "php_ext_*", "calloc", "memcpy", "_emalloc", "_efree", "_call_user_function_impl", "zend_*", "_zend_new_array", "add_assoc_zval_ex", "zval_ptr_dtor", "instanceof_function_slow", "free", "display_ini_entries", "php_info_print_table_*", "object_init_ex", "module_registry", "executor_globals", "executor_globals_offset", "compiler_globals", "compiler_globals_offset", "tsrm_get_ls_cache", "blood_last_trap_code", "blood_last_trap_msg"] } }
 }
