@@ -2,17 +2,10 @@
 
 ## [Unreleased]
 
-### Changed
-
-- The start stops with a message for a class or a constant with a name that PHP reserves, for a constant with a wrong name, for a class that already exists, and for an enum that gets `Serializable` from an interface.
-- The start stops with a message for a type that has the same class two times through `self`, such as `self|Demo\User` in the class `Demo\User`, as in PHP.
-- A class is not `final` by default, as in PHP. Write `m.class("final Name", ...)` for a final class.
-
 ### Added
 
 - Constants with a type, `"final int LIMIT"`, and constants with an array as the value, also global ones.
 - `private(set)`, `protected(set)` and `final` for properties (PHP 8.4), and abstract static methods.
-- Reflection shows `iterable` for a property with this type, and not `Traversable|array`.
 - `php.PHP_VERSION`, for a feature that only a new PHP has.
 - Intersection types, such as `A&B` and `(A&B)|null`, and the types `parent` and `object|iterable`.
 - Examples: the function `blood_hello` in `pkg/hello`, `pkg/money`, a class with operators, and `pkg/search`, a full-text index.
@@ -33,15 +26,13 @@
 - `this.object()` gives the object of a method.
 - Direct functions and methods: large strings and arrays stay in PHP memory, as a `php.Ref`.
 - Calls to PHP: `php.call`, the type `callable`, named arguments and arguments by reference.
-- `describe` now gets the module as a parameter, and an extension has a second entry function. `m.class` gets the name and a function that describes the class.
 - Variadic parameters accept unknown named arguments: `args.named`.
 - Union types, `mixed`, `null`, `true`, `false` and `never`.
-- Parameters by reference, with `args.set`, and variadic parameters. The functions of an extension now have the parameter `mut args: php.Args`.
+- Parameters by reference, with `args.set`, and variadic parameters.
 - PHP signatures describe functions, methods and properties: `m.function("repeat(string text, int times = 2): string", repeat)`.
 - The `php` package: functions with `int`, `float`, `bool`, `string` and `array`, optional parameters, `null`, and simple classes. Array keys and destructors work as in PHP.
 - PHP 8.2, 8.3, 8.4, 8.5 and 8.6, NTS and ZTS, on Linux (x86-64, arm64) and macOS (Apple silicon).
-- Documentation in `docs/`.
-- A trap at the start of an extension stops PHP with a message that shows the cause.
+- Documentation in `docs/`, with [rules for new versions](docs/stability.md).
+- A mistake in the description of an extension, such as a wrong type, a reserved name or a class that already exists, stops the start of PHP with a message that shows the cause.
 - Global constants: `m.constant`.
-- A trap in Blood gives an `Error` with the PHP function, the cause and the place in the source.
-- The other errors that the package throws for an extension also start with the PHP function.
+- A trap in Blood gives an `Error` with the PHP function, the cause and the place in the source. PHP continues.
