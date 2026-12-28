@@ -28,6 +28,12 @@ const GLOBALS_EXCEPTION: u64 = 864
 const HANDLERS_HAS_PROPERTY: u64 = 72
 /// zend_object_handlers.get_constructor
 const HANDLERS_CONSTRUCTOR: u64 = 120
+const HANDLERS_SIZE: u64 = 200
+/// zend_class_entry.create_object and default_object_handlers, or 0 before PHP 8.3
+const CLASS_CREATE: u64 = 376
+const CLASS_HANDLERS: u64 = 0
+const CLASS_PROPERTY_COUNT: u64 = 32
+const ACC_USE_GUARDS: u32 = 2048u32
 /// zend_compiler_globals.class_table
 const GLOBALS_CLASSES: u64 = 64
 /// zend_executor_globals.fake_scope

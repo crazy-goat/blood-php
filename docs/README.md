@@ -9,6 +9,7 @@ Start with [Your first extension](first-extension.md).
 | [Arrays](arrays.md) | Read and make PHP arrays |
 | [Constants](constants.md) | Global constants |
 | [Classes](classes.md) | Properties, constructor, methods, static methods |
+| [Blood values in objects](native-data.md) | Keep a Blood struct in an object, `clone`, `serialize` |
 | [Objects](objects.md) | Properties, methods, new objects, class types |
 | [Inheritance and interfaces](inheritance.md) | Parent classes, `Countable`, `ArrayAccess`, iterators, your own interfaces |
 | [Enums](enums.md) | Cases, values, methods, cases as arguments and results |

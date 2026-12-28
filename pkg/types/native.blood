@@ -1,0 +1,140 @@
+namespace types
+
+/// For tests/native.php: the Blood values of the classes.
+struct Words { list: Vec<str>, space: Vec<u8> }
+
+@derive(Copy)
+struct Other { number: i64 }
+
+fn native(mut m: php.Module) needs { php.Php } {
+    m.class("Types\\Document", document)
+    m.class("Types\\Report") { c =>
+        c.extends("Types\\Document")
+        c.property("string title = 'none'")
+        c.method("title(): string") { this, _args => .Str(this.bytes(0).to_vec()) }
+        c.method("words_here(): int") { this, _args => .Int(this.with_native { (mut w: Words) -> i64 => w.list.len().to_i64() }) }
+    }
+    m.class("Types\\Kid") { c =>
+        c.extends("Types\\Document")
+        c.method("__construct(string text)") { this, args =>
+            if this.call_parent("__construct", [.Str(args.bytes(0).to_vec())]) is .None { return .Thrown }
+            // The constructor of the parent has set the value.
+            this.with_native { (mut w: Words) -> () => w.list.push("kid") }
+            .Null
+        }
+    }
+    m.class("Types\\Buffer", buffer)
+    m.class("Types\\Number") { c =>
+        c.native<Other>()
+        c.method("__construct(int n)") { this, args =>
+            this.set_native(Other { number: args.int(0) })
+            .Null
+        }
+        c.method("get(): int") { this, _args => .Int(this.with_native { (mut o: Other) -> i64 => o.number }) }
+        c.method("wrong(): int") { this, _args => .Int(this.with_native { (mut w: Words) -> i64 => w.list.len().to_i64() }) }
+    }
+    m.class("Types\\NoNative") { c =>
+        c.method("set(): void") { this, _args =>
+            this.set_native(Other { number: 1 })
+            .Null
+        }
+    }
+    m.function("Types\\count_words(object o): ?int") { args =>
+        let .Some(n) = args.ref(0).with_native { (mut w: Words) -> i64 => w.list.len().to_i64() } else { return .Thrown }
+        .Int(n)
+    }
+    m.function("Types\\fill_document(object o, string text): bool") { args => .Bool(args.ref(0).set_native(words(args.bytes(1)))) }
+}
+
+fn words(bytes: [u8]) -> Words { Words { list: std.text.split(text_of(bytes), " "), space: Vec.filled<u8>(100000, 1u8) } }
+
+fn document(mut c: php.Class) needs { php.Php } {
+    c.native<Words>()
+    c.property("int id = 7")
+    c.method("__construct(string text, string mode = '')") { this, args =>
+        let mode = text_of(args.bytes(1))
+        if mode == "nothing" { return .Null }
+        // The inner call sets a value after this call started.
+        if mode == "again" { let _ = this.object().call("__construct", [text("inner")]) }
+        this.set_native(words(args.bytes(0)))
+        if mode == "error" { return .Error("refused") }
+        assert mode != "trap"
+        if mode != "" && mode != "again" {
+            let _ = php.call(mode, [.Ref(this.object())])
+            return .Thrown
+        }
+        .Null
+    }
+    c.method("push(string word): int") { this, args =>
+        let word = text_of(args.bytes(0))
+        .Int(this.with_native { (mut w: Words) -> i64 =>
+            w.list.push(word.clone())
+            w.list.len().to_i64()
+        })
+    }
+    c.method("text(): string") { this, _args => .Str(std.bytes.of_str(this.with_native { (mut w: Words) -> str => std.text.join(w.list, " ") })) }
+    c.method("each(callable run): ?int", each_word)
+    c.method("trap(): void") { this, _args =>
+        this.with_native { (mut w: Words) -> () => { assert w.list.len() > 1000 } }
+        .Null
+    }
+    c.method("add(self other): ?int", add_words)
+    c.method("id(): int") { this, _args => .Int(this.int(0)) }
+    c.static_method("make(string text): static") { args =>
+        let .Some(made) = php.new_object("Types\\Document", [.Str(args.bytes(0).to_vec())]) else { return .Thrown }
+        .Ref(made)
+    }
+}
+
+/// Calls PHP while it uses the value.
+fn each_word(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    let ready = this.with_native { (mut w: Words) -> bool =>
+        for word in w.list {
+            if args.callable(0).call([text(word)]) is .None { return false }
+        }
+        true
+    }
+    if ready { .Int(this.int(0)) } else { .Thrown }
+}
+
+fn add_words(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    let more = args.ref(0)
+    let added = this.with_native { (mut w: Words) -> bool =>
+        more.with_native { (mut from: Words) -> () =>
+            for word in from.list { w.list.push(word.clone()) }
+        }.is_some()
+    }
+    if added { .Int(1) } else { .Thrown }
+}
+
+fn buffer(mut c: php.Class) needs { php.Php } {
+    c.native_with_clone { (w: Words) -> Words =>
+        assert w.list[0] != "trap"
+        if w.list[0] == "php" { let _ = php.call("strlen", [text("a")]) }
+        Words { list: w.list.clone(), space: w.space.clone() }
+    }
+    c.property("mixed extra = null")
+    c.method("__construct(string text)") { this, args =>
+        this.set_native(words(args.bytes(0)))
+        .Null
+    }
+    c.method("push(string word): void") { this, args =>
+        let word = text_of(args.bytes(0))
+        this.with_native { (mut w: Words) -> () => w.list.push(word.clone()) }
+        .Null
+    }
+    c.method("text(): string") { this, _args => .Str(std.bytes.of_str(this.with_native { (mut w: Words) -> str => std.text.join(w.list, " ") })) }
+    c.method("during(callable run): mixed") { this, args =>
+        result(this.with_native { (mut _w: Words) -> Option<php.Data> => args.callable(0).call([]) })
+    }
+    c.method("__serialize(): array") { this, _args =>
+        let out = php.Array.new()
+        out.set("text", text(this.with_native { (mut w: Words) -> str => std.text.join(w.list, " ") }))
+        .Array(out)
+    }
+    c.method("__unserialize(array data): void") { this, args =>
+        let .Some(value) = args.array(0).get("text") else { return .Error("no text") }
+        this.set_native(words(value.bytes()))
+        .Null
+    }
+}

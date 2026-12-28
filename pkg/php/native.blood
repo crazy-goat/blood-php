@@ -1,0 +1,286 @@
+namespace php
+
+// Blood values in PHP objects. The value is in a box of Blood, and the address of the box is in the memory
+// before the zend_object. PHP frees both together.
+
+/// Each object of the class has a Blood value of the type `T`, for example `c.native<Document>()`. The constructor
+/// sets it with `set_native`. PHP cannot clone such an object.
+pub fn Class.native<T: std.Storable>(mut c: Class) {
+    if c.task.running {
+        c.free_native<T>()
+        return
+    }
+    c.add_native(NATIVE)
+}
+
+/// The same, but PHP can clone the object. `copy_value` makes the value of the new object. It cannot call PHP.
+/// If it traps, the old object loses its value.
+pub fn Class.native_with_clone<T: std.Storable>(mut c: Class, copy_value: (T) -> T) {
+    if c.task.running {
+        c.free_native<T>()
+        if c.task.function == COPIES_NATIVE {
+            let raw = c.task.object.native
+            c.task.object.native = 0
+            match std.hot.try_box_claim<T>(raw) {
+                .Claimed { value } => {
+                    let made = copy_value(value)
+                    std.hot.box_put(raw, value)
+                    c.task.object.native = std.hot.box_new(made)
+                }
+                _ => {}
+            }
+        }
+        return
+    }
+    c.add_native(NATIVE | NATIVE_CLONE)
+}
+
+priv fn Class.add_native(mut c: Class, native: u64) {
+    if c.kind == .Interface || c.kind == .Enum { c.fail("native", "only a class can have a native value") }
+    if c.native != 0 { c.fail("native", "the class already has a native value") }
+    c.native = native
+}
+
+priv fn Class.free_native<T: std.Storable>(mut c: Class) {
+    if c.task.function != FREES_NATIVE { return }
+    match std.hot.try_box_claim<T>(c.task.object.native) {
+        .Claimed { value } => {
+            let _ = value
+            std.hot.box_put(c.task.object.native, value)
+            let _ = std.hot.try_box_drop<T>(c.task.object.native)
+        }
+        // After a trap or a fatal error during `with_native`, the box is empty.
+        .Busy => {}
+        .Invalid => { assert native_has_the_type_of_the_class() }
+    }
+}
+
+/// The names of these functions are in the message of a trap.
+priv fn native_has_the_type_of_the_class() -> bool { false }
+
+/// Sets the Blood value of the object, usually in the constructor. It does not wait for the end of the method,
+/// and it stays if the method gives an error. The old value goes away.
+pub fn Object.set_native<T: std.Storable>(mut o: Object, move value: T) needs { Php } {
+    if o.native == 0 { o.native = Php.native(o.itself) }
+    if o.native == 0 {
+        o.native = std.hot.box_new(value)
+        assert Php.keep_native(o.itself, o.native) // php: the class has no native value; use c.native
+        return
+    }
+    match std.hot.try_box_claim<T>(o.native) {
+        .Claimed { value: old } => {
+            let _ = old
+            std.hot.box_put(o.native, value)
+        }
+        .Busy => { assert false } // php: with_native uses the value
+        .Invalid => { assert native_has_the_type_of_the_class() }
+    }
+}
+
+/// Runs `use_value` with the Blood value of the object, without a copy. During this time, nothing else can use
+/// the value: a second `with_native` for the same object traps. If `use_value` traps, the object loses the value.
+pub fn Object.with_native<T: std.Storable, R>(o: Object, use_value: (mut T) -> R) -> R needs { Php } {
+    // A nested call, such as the constructor of the parent, can set the value after this call started.
+    let raw = if o.native != 0 { o.native } else { Php.native(o.itself) }
+    assert raw != 0 // php: the object has no native value
+    match std.hot.try_box_claim<T>(raw) {
+        .Claimed { value } => {
+            let out = use_value(mut value)
+            std.hot.box_put(raw, value)
+            return out
+        }
+        .Busy => { assert false } // php: a different call uses the value, or it was lost after a trap
+        .Invalid => { assert native_has_the_type_of_the_class() }
+    }
+    // The code does not get here. The function needs a result.
+    use_value(mut std.hot.box_take<T>(raw))
+}
+
+/// Sets the Blood value of an object of this extension, as `Object.set_native`. Gives false after an exception.
+pub fn Ref.set_native<T: std.Storable>(r: Ref, move value: T) -> bool needs { Php } {
+    let raw = Php.native(r)
+    if raw == 0 {
+        let made = std.hot.box_new(value)
+        if Php.keep_native(r, made) { return true }
+        let _ = std.hot.try_box_drop<T>(made)
+        Php.throw_error("The class of the object has no native value")
+        return false
+    }
+    match std.hot.try_box_claim<T>(raw) {
+        .Claimed { value: old } => {
+            let _ = old
+            std.hot.box_put(raw, value)
+            return true
+        }
+        .Busy => Php.throw_error(NATIVE_BUSY),
+        .Invalid => Php.throw_error(NATIVE_TYPE),
+    }
+    false
+}
+
+/// Runs `use_value` with the Blood value of an object of this extension, such as an argument. Gives `.None` after
+/// an exception: the object has no value, or one of a different type, or a different call uses the value.
+pub fn Ref.with_native<T: std.Storable, R>(r: Ref, use_value: (mut T) -> R) -> Option<R> needs { Php } {
+    let raw = Php.native(r)
+    if raw == 0 {
+        Php.throw_error("The object has no native value")
+        return .None
+    }
+    match std.hot.try_box_claim<T>(raw) {
+        .Claimed { value } => {
+            let out = use_value(mut value)
+            std.hot.box_put(raw, value)
+            return .Some(out)
+        }
+        .Busy => Php.throw_error(NATIVE_BUSY),
+        .Invalid => Php.throw_error(NATIVE_TYPE),
+    }
+    .None
+}
+
+const NATIVE_BUSY: str = "A different call uses the native value of the object"
+const NATIVE_TYPE: str = "The native value of the object has a different type"
+
+/// Bits in Class.native and in CLASS_RECORD_NATIVE.
+const NATIVE: u64 = 1
+const NATIVE_CLONE: u64 = 2
+const NATIVE_SERIALIZE: u64 = 4
+
+/// In place of the position of a method in a Task: PHP frees or clones the object.
+const FREES_NATIVE: u64 = 18446744073709551614
+const COPIES_NATIVE: u64 = 18446744073709551613
+
+/// `describe` gets one of these in place of a call, and the address of the object.
+const CALL_FREE: u64 = 3
+const CALL_COPY: u64 = 4
+
+/// The memory before the zend_object: the address of the box or 0, and during a clone the box of the old object.
+const NATIVE_SIZE: u64 = 16
+const NATIVE_SOURCE: u64 = 8
+
+fn is_native_call(call: u64) -> bool { call == CALL_FREE || call == CALL_COPY }
+
+/// Address of the box address of the object, or 0 if the class has no native value from this extension.
+fn native_slot(object: u64) -> u64 needs { Runtime, std.Unsafe } {
+    if get_u64(get_u64(object, OBJECT_CLASS), CLASS_CREATE) == Runtime.create_object().raw() { object - NATIVE_SIZE } else { 0 }
+}
+
+/// The class of the extension that `class` has its native value from.
+priv fn native_class(class: u64) -> u64 needs { Runtime, std.Unsafe } {
+    let out = class
+    loop {
+        let parent = get_u64(out, CLASS_PARENT)
+        if parent == 0 { return out }
+        if get_u64(parent, CLASS_CREATE) != Runtime.create_object().raw() { return out }
+        out = parent
+    }
+    out
+}
+
+/// The header of the function table of the class that has the native value.
+priv fn native_header(object: u64) -> u64 needs { Runtime, std.Unsafe } {
+    get_u64(native_class(get_u64(object, OBJECT_CLASS)), CLASS_FUNCTIONS) - HEADER_SIZE
+}
+
+/// Whether a method can run although the object has no value. For `run`.
+fn needs_no_native(name: str) -> bool { is_name(name, "__construct") || is_name(name, "__unserialize") }
+
+fn run_native(call: u64, at: u64, describe: (mut Module) -> ()) needs { Runtime, std.Unsafe } {
+    let slot = at - NATIVE_SIZE
+    let this = object([])
+    this.native = get_u64(slot, if call == CALL_FREE { 0 } else { NATIVE_SOURCE })
+    let position = get_u64(native_header(at), HEADER_CLASS)
+    let function = if call == CALL_FREE { FREES_NATIVE } else { COPIES_NATIVE }
+    let m = new_module(Task { running: true, class: position + 1, function, left: position, args: args([]), object: this, result: .None })
+    describe(mut m)
+    if call == CALL_COPY { set_u64(slot, 0, m.task.object.native) }
+}
+
+/// Prepares the class for its native value. Children take this from the class. False after a message about a problem.
+fn register_native(record: u64, class: u64) -> bool needs { Runtime, std.Unsafe } {
+    let native = get_u64(record, CLASS_RECORD_NATIVE)
+    if native == 0 { return true }
+    if get_u64(class, CLASS_CREATE) != 0 { return refuse_class(record, "the parent ${c_text(get_u64(record, CLASS_RECORD_PARENT))} already has its own data, so the class cannot have a native value") }
+    let handlers = permanent(HANDLERS_SIZE)
+    for i in 0..HANDLERS_SIZE / 8 { set_u64(handlers, i * 8, get_u64(Runtime.object_handlers().raw(), i * 8)) }
+    set_u64(handlers, 0, NATIVE_SIZE)
+    set_u64(handlers, HANDLERS_FREE, Runtime.free_object().raw())
+    set_u64(handlers, HANDLERS_CLONE, if native & NATIVE_CLONE != 0 { Runtime.clone_object().raw() } else { 0 })
+    set_u64(get_u64(record, CLASS_RECORD_FUNCTIONS) - HEADER_SIZE, HEADER_HANDLERS, handlers)
+    set_u64(class, CLASS_CREATE, Runtime.create_object().raw())
+    if CLASS_HANDLERS != 0 { set_u64(class, CLASS_HANDLERS, handlers) }
+    if native & NATIVE_SERIALIZE == 0 { set_u32(class, CLASS_FLAGS, get_u32(class, CLASS_FLAGS) | ACC_NOT_SERIALIZABLE) }
+    true
+}
+
+priv fn new_native_object(class: u64) -> u64 needs { Runtime, std.Unsafe } {
+    // A zend_object has space for one property, which PHP uses for the guards of __get and similar methods.
+    let slots = get_u32(class, CLASS_PROPERTY_COUNT).to_u64() + if get_u32(class, CLASS_FLAGS) & ACC_USE_GUARDS != 0u32 { 1 } else { 0 }
+    let block = Runtime.emalloc(std.ffi.CSize.from_u64(NATIVE_SIZE + OBJECT_PROPERTIES + slots * ZVAL_SIZE)).raw()
+    set_u64(block, 0, 0)
+    set_u64(block, NATIVE_SOURCE, 0)
+    let object = block + NATIVE_SIZE
+    Runtime.start_object(std.ffi.Ptr.from_raw<u8>(object), std.ffi.Ptr.from_raw<u8>(class))
+    Runtime.start_properties(std.ffi.Ptr.from_raw<u8>(object), std.ffi.Ptr.from_raw<u8>(class))
+    set_u64(object, OBJECT_HANDLERS, get_u64(native_header(object), HEADER_HANDLERS))
+    object
+}
+
+/// Runs the description for the object. Without a current call, code in it cannot call PHP: the running
+/// function is not one of this extension. Gives false after a trap.
+priv fn describe_native(call: u64, object: u64) -> bool needs { Runtime, Threads, std.Unsafe } {
+    let globals = executor_globals()
+    let before = get_u64(globals, GLOBALS_CALL)
+    set_u64(globals, GLOBALS_CALL, 0)
+    let done = Runtime.describe(call, object) != 0
+    set_u64(globals, GLOBALS_CALL, before)
+    done
+}
+
+/// PHP calls this for each new object of the class or of a child class.
+@c_fn("php_ext_create_object")
+fn create_object_entry(class: std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8> {
+    provide { Runtime, std.Unsafe } { std.ffi.Ptr.from_raw<u8>(new_native_object(class.raw())) }
+}
+
+/// PHP calls this at the end of the object. Then it frees the memory.
+@c_fn("php_ext_free_object")
+fn free_object_entry(object: std.ffi.Ptr<u8>) {
+    provide { Runtime, Threads, std.Unsafe } {
+        let slot = object.raw() - NATIVE_SIZE
+        if get_u64(slot, 0) != 0 {
+            let done = describe_native(CALL_FREE, object.raw())
+            set_u64(slot, 0, 0)
+            if !done {
+                let format = c_format("${class_name(get_u64(object.raw(), OBJECT_CLASS))}: The native value did not end: Blood ${c_text(Runtime.trap_message().raw())}")
+                Runtime.report(E_WARNING, format.view_of())
+            }
+        }
+        Runtime.end_object(object)
+    }
+}
+
+/// PHP calls this for `clone`. It must get an object, also with an exception.
+@c_fn("php_ext_clone_object")
+fn clone_object_entry(old: std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8> {
+    provide { Runtime, Threads, std.Unsafe } {
+        let class = get_u64(old.raw(), OBJECT_CLASS)
+        let made = new_native_object(class)
+        let slot = made - NATIVE_SIZE
+        let source = get_u64(old.raw() - NATIVE_SIZE, 0)
+        if source != 0 {
+            set_u64(slot, NATIVE_SOURCE, source)
+            let done = describe_native(CALL_COPY, made)
+            set_u64(slot, NATIVE_SOURCE, 0)
+            if get_u64(slot, 0) == 0 {
+                let cause = if done { NATIVE_BUSY } else { "Blood ${c_text(Runtime.trap_message().raw())}" }
+                throw_error("Cannot clone ${class_name(class)}: $cause")
+                set_u32(made, 4, get_u32(made, 4) | NO_DESTRUCTOR)
+                return std.ffi.Ptr.from_raw<u8>(made)
+            }
+        }
+        // This also calls __clone.
+        Runtime.clone_members(std.ffi.Ptr.from_raw<u8>(made), old)
+        std.ffi.Ptr.from_raw<u8>(made)
+    }
+}

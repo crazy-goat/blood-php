@@ -36,6 +36,7 @@ inherit = blocks("docs/inheritance.md", "blood")
 enums = blocks("docs/enums.md", "blood")
 settings = blocks("docs/settings.md", "blood")
 state = blocks("docs/state.md", "blood")
+native = blocks("docs/native-data.md", "blood")
 head, tail = extension[:last], extension[last:]
 added = (
     '    m.function("demo_double(int n): int", double)\n'
@@ -45,6 +46,7 @@ added = (
     + textwrap.indent('m.class("Demo\\\\WordList", word_list)\n' + inherit[2] + inherit[5] + inherit[6], "    ")
     + textwrap.indent(settings[0] + settings[2] + settings[3], "    ")
     + textwrap.indent(state[1] + state[2], "    ")
+    + textwrap.indent(native[1] + native[3] + 'm.class("Demo\\\\Copies") { c =>\n' + native[4] + "}\n", "    ")
     + textwrap.indent(enums[1] + enums[3], "    ")
     + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
@@ -78,6 +80,8 @@ parts = [
     enums[2],
     settings[1],
     state[0],
+    native[0],
+    native[2],
     *blocks("docs/arrays.md", "blood"),
     *blocks("docs/classes.md", "blood"),
 ]
@@ -247,6 +251,29 @@ for line, cause in (
     ('m.setting("bad", .Null)', '"bad": a setting is an int, a float, a bool or a string'),
     ('m.setting("bad", .Float(std.f64.NAN))', '"bad": a setting cannot be NAN or INF'),
     ('m.checked_setting("bad", .Int(0)) { value => value.int() > 0 }', '"bad": the check refuses the default value'),
+    ('m.interface("Bad") { c => c.native<i64>() }', 'class Bad: "native": only a class can have a native value'),
+    ('m.add_enum("Bad") { c => c.native<i64>() }', 'class Bad: "native": only a class can have a native value'),
+    (
+        """m.class("Bad") { c =>
+        c.native<i64>()
+        c.native<i64>()
+    }""",
+        'class Bad: "native": the class already has a native value',
+    ),
+    (
+        """m.class("Bad") { c =>
+        c.extends("Exception")
+        c.native<i64>()
+    }""",
+        "class Bad: the parent Exception already has its own data, so the class cannot have a native value",
+    ),
+    (
+        """m.class("Bad") { c =>
+        c.extends("Demo\\\\Dictionary")
+        c.native<i64>()
+    }""",
+        "class Bad: the parent Demo\\Dictionary already has its own data, so the class cannot have a native value",
+    ),
     ("m.on_request_start() { => }", '"on_request_start": the extension already has this function'),
     ('m.setting("memory_limit", .Int(1))', "a different extension already has one of the settings"),
 ):
@@ -280,6 +307,9 @@ test += "try { demo_greet('Ada'); } catch (ValueError $e) { echo $e->getMessage(
 want += "Hello Ada100demo_greet(): Argument #1 ($name) is too long"
 test += "echo demo_next_number(), demo_next_number();"
 want += "12"
+test += "$d = new Demo\\Dictionary('a b'); $d->add('c'); echo $d->size(), demo_dictionary_total($d, new Demo\\Dictionary('x'));"
+test += "clone new Demo\\Copies; try { clone $d; } catch (Error $e) { echo $e->getMessage(); }"
+want += "34Trying to clone an uncloneable object of class Demo\\Dictionary"
 os.makedirs("pkg/demo")
 try:
     with open("pkg/demo/package.blood", "w", encoding="utf-8") as f:
