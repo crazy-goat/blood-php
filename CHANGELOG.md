@@ -8,7 +8,7 @@
 
 ### Added
 
-- Examples: `pkg/money`, a class with operators, and `pkg/search`, a full-text index.
+- Examples: the function `blood_hello` in `pkg/hello`, `pkg/money`, a class with operators, and `pkg/search`, a full-text index.
 - Resources with a Blood value: `m.resource`, `php.new_resource`, `with_resource` and `close_resource`. A signature can have the type `resource`.
 - Attributes in signatures: `"demo_login(#[SensitiveParameter] string password): bool"`, also on classes, properties and constants. A class can be an attribute.
 - Operators, comparison and casts for objects: `c.operators`, `c.compare` and `c.casts`.

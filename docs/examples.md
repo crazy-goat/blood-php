@@ -40,7 +40,7 @@ $price + Money::parse('1.00 USD');       // Example\CurrencyMismatch
 ```
 
 - PHP code cannot define operators. An extension can. See [Operators](operators.md).
-- The amount and the currency are PHP properties. So `clone`, `serialize`, `json_encode` and `var_dump` work without more code.
+- The amount and the currency are PHP properties. So `clone`, `serialize`, `json_encode` and `var_dump` work without more code. As for other PHP classes, `unserialize` does not call the constructor and its checks.
 - A result that does not fit in an int throws `OverflowException`.
 
 ## search

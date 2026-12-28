@@ -24,10 +24,7 @@ fn search_index(mut c: php.Class) needs { php.Php } {
         .Null
     }
     c.method("add(string id, string text): void", add)
-    c.method("remove(string id): bool") { this, args =>
-        let id = std.text.from_utf8_lossy(args.bytes(0))
-        .Bool(this.with_native { (mut index: Index) -> bool => index.remove(id) })
-    }
+    c.method("remove(string id): bool", remove)
     c.method("search(string query, int limit = 10): array", search)
     c.method("count(): int") { this, _args => .Int(this.with_native { (mut index: Index) -> i64 => index.lengths.len().to_i64() }) }
 }
@@ -42,8 +39,16 @@ fn add(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } 
     .Null
 }
 
+/// False if the index does not have the id.
+fn remove(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    if !std.bytes.is_valid_utf8(args.bytes(0)) { return .BadArg { arg: 0u32, message: "must be valid UTF-8" } }
+    let id = std.text.from_utf8_lossy(args.bytes(0))
+    .Bool(this.with_native { (mut index: Index) -> bool => index.remove(id) })
+}
+
 /// The best results first: `[['id' => 'a', 'score' => 1.5], ...]`.
 fn search(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    if !std.bytes.is_valid_utf8(args.bytes(0)) { return .BadArg { arg: 0u32, message: "must be valid UTF-8" } }
     let limit = args.int(1)
     if limit < 1 { return .BadArg { arg: 1u32, message: "must be greater than 0" } }
     let words = words_of(std.text.from_utf8_lossy(args.bytes(0)))

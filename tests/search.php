@@ -15,6 +15,10 @@ check([array_keys($rows[0]), $rows[0]['id'], abs($rows[0]['score'] - $want) < 1e
 $index->add('fast', 'Now a cat.'); check([count($index), ids($index, 'goat'), ids($index, 'cat')], [3, 'farm', 'fast'], 'replace');
 $copy = clone $index; check([$index->remove('farm'), $index->remove('farm'), ids($index, 'goat'), count($index), ids($copy, 'goat'), count($copy)], [true, false, '', 2, 'farm', 3], 'remove and clone');
 check(error(fn() => $index->add('x', "\xff")), 'ValueError: Example\SearchIndex::add(): Argument #2 ($text) must be valid UTF-8', 'text');
+$other = new SearchIndex; $other->add("\u{FFFD}", 'goat');
+check(error(fn() => $other->remove("\xff")), 'ValueError: Example\SearchIndex::remove(): Argument #1 ($id) must be valid UTF-8', 'remove a wrong id');
+check(error(fn() => $other->search("\xff")), 'ValueError: Example\SearchIndex::search(): Argument #1 ($query) must be valid UTF-8', 'query');
+check(count($other), 1, 'the other text stays');
 check(error(fn() => $index->search('a', 0)), 'ValueError: Example\SearchIndex::search(): Argument #2 ($limit) must be greater than 0', 'limit 0');
 check(str_starts_with(error(fn() => serialize($index)), "Exception: Serialization of 'Example\\SearchIndex' is not allowed"), true, 'serialize');
 
@@ -29,6 +33,7 @@ foreach (['w1', 'w7 w9', 'w60 w1 w2'] as $query) {
 }
 $round = function () { $i = new SearchIndex; for ($n = 0; $n < 100; $n++) $i->add("$n", str_repeat("word$n text ", 50)); $j = clone $i; $j->search('text'); };
 for ($i = 0; $i < 20; $i++) $round();
+// One index has about 80 KB, so 100 lost copies are about 8000 KB.
 $before = rss(); for ($i = 0; $i < 100; $i++) $round();
-check(rss() - $before < 12000, true, 'memory: ' . (rss() - $before) . ' KB');
+check(rss() - $before < 2000, true, 'memory: ' . (rss() - $before) . ' KB');
 echo "search OK\n";

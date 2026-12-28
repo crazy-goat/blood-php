@@ -18,9 +18,12 @@ fn describe(mut m: php.Module) {
     m.function("blood_levenshtein(string a, string b): int", levenshtein)
 }
 
+/// A PHP string can have any bytes, so this function joins bytes and not text.
 fn hello(mut args: php.Args) -> php.Value {
-    let name = std.text.from_utf8_lossy(args.bytes(0))
-    .Str(std.bytes.of_str("Hello, $name!"))
+    let out = std.bytes.of_str("Hello, ")
+    for b in args.bytes(0) { out.push(b) }
+    out.push(33u8)
+    .Str(out)
 }
 
 /// Counts the bytes that are equal to `byte`.
