@@ -222,6 +222,32 @@ priv fn operand_record(at: u64, bit: u64) -> u64 needs { Runtime, std.Unsafe } {
     record_with(get_u64(get_u64(at, 0), OBJECT_CLASS), bit)
 }
 
+/// Keeps the operands while the code of the class runs, because that code can call PHP, and PHP can change the
+/// variables. Gives the address of two zvals. `right` can be 0.
+priv fn keep_operands(left: u64, right: u64) -> u64 needs { Runtime, std.Unsafe } {
+    let out = Runtime.emalloc(std.ffi.CSize.from_u64(2 * ZVAL_SIZE)).raw()
+    set_u64(out, ZVAL_SIZE, 0)
+    set_u64(out, ZVAL_SIZE + ZVAL_TYPE, 0)
+    for i in 0..2 {
+        let from = if i == 0 { left } else { right }
+        if from == 0 { continue }
+        let value = std.ffi.Ptr.from_raw<Zval>(from).read()
+        add_owner(value)
+        set_u64(out + i * ZVAL_SIZE, 0, value.value)
+        set_u32(out + i * ZVAL_SIZE, ZVAL_TYPE, value.type_)
+    }
+    out
+}
+
+priv fn drop_operands(held: u64) needs { Runtime, std.Unsafe } {
+    let left = std.ffi.Ptr.from_raw<Zval>(held).read()
+    let right = std.ffi.Ptr.from_raw<Zval>(held + ZVAL_SIZE).read()
+    Runtime.efree(std.ffi.Ptr.from_raw<u8>(held))
+    // This can run a destructor.
+    Runtime.release(mut left)
+    Runtime.release(mut right)
+}
+
 /// Asks the class of the left operand, and then the class of the right one.
 priv fn call_operands(bit: u64, function: u64, code: i64, left: u64, right: u64, mask: u32) -> Zval needs { Runtime, Threads, std.Unsafe } {
     let first = operand_record(left, bit)
@@ -240,7 +266,9 @@ fn operator_entry(code: u8, result: std.ffi.MutPtr<u8>, left: std.ffi.Ptr<u8>, r
     provide { Runtime, Threads, std.Unsafe } {
         let other = if right is .Some(r) { r.raw() } else { 0 }
         let mask = operator_mask(code.to_i64(), left.raw(), other, result.raw() == left.raw())
-        let made = call_operands(HAS_OPERATORS, RUNS_OPERATOR, code.to_i64(), left.raw(), other, mask)
+        let held = keep_operands(left.raw(), other)
+        let made = call_operands(HAS_OPERATORS, RUNS_OPERATOR, code.to_i64(), held, if other == 0 { 0 } else { held + ZVAL_SIZE }, mask)
+        drop_operands(held)
         if has_exception() {
             // `$a += $b` keeps the old value.
             if result.raw() != left.raw() { set_u32(result.raw(), ZVAL_TYPE, 0u32) }
@@ -259,10 +287,14 @@ fn operator_entry(code: u8, result: std.ffi.MutPtr<u8>, left: std.ffi.Ptr<u8>, r
 @c_fn("php_ext_compare")
 fn compare_entry(left: std.ffi.Ptr<u8>, right: std.ffi.Ptr<u8>) -> i32 {
     provide { Runtime, Threads, std.Unsafe } {
-        let made = call_operands(HAS_COMPARE, RUNS_COMPARE, 0, left.raw(), right.raw(), MAY_BE_LONG)
-        if has_exception() { return 1 }
-        if made.type_ == 0u32 { return Runtime.compare_objects(left, right) }
-        made.value.cast_signed().to_i32()
+        let held = keep_operands(left.raw(), right.raw())
+        let made = call_operands(HAS_COMPARE, RUNS_COMPARE, 0, held, held + ZVAL_SIZE, MAY_BE_LONG)
+        let out: i32 = 1
+        if !has_exception() {
+            out = if made.type_ == 0u32 { Runtime.compare_objects(std.ffi.Ptr.from_raw<u8>(held), std.ffi.Ptr.from_raw<u8>(held + ZVAL_SIZE)) } else { made.value.cast_signed().to_i32() }
+        }
+        drop_operands(held)
+        out
     }
 }
 
@@ -275,8 +307,19 @@ fn cast_entry(object: std.ffi.Ptr<u8>, result: std.ffi.MutPtr<u8>, code: i32) ->
         let this = Runtime.emalloc(std.ffi.CSize.from_u64(ZVAL_SIZE)).raw()
         set_u64(this, 0, object.raw())
         set_u64(this, ZVAL_TYPE, IS_OBJECT_EX.to_u64())
-        let made = call_handler(record, RUNS_CAST, code.to_i64(), this, 0, cast_mask(code.to_i64()))
+        let before = get_u32(object.raw(), 0)
+        let held = keep_operands(this, 0)
         Runtime.efree(std.ffi.Ptr.from_raw<u8>(this))
+        let made = call_handler(record, RUNS_CAST, code.to_i64(), held, 0, cast_mask(code.to_i64()))
+        let status: i32 = 0
+        if made.type_ == 0u32 && !has_exception() {
+            // If this fails, PHP takes the class name for its message from the variable.
+            status = Runtime.cast_object(object, result, code)
+            if status != 0 && get_u32(object.raw(), 0) <= before && !has_exception() {
+                throw_error("The object of the class ${class_name(get_u64(object.raw(), OBJECT_CLASS))} went away during its conversion")
+            }
+        }
+        drop_operands(held)
         if has_exception() {
             set_u64(result.raw(), 0, 0)
             // For the other types, PHP would show a warning after -1.
@@ -284,7 +327,7 @@ fn cast_entry(object: std.ffi.Ptr<u8>, result: std.ffi.MutPtr<u8>, code: i32) ->
             set_u32(result.raw(), ZVAL_TYPE, if code.to_i64() == CAST_BOOL { IS_FALSE.to_u32() } else if code == IS_DOUBLE.to_i32() { IS_DOUBLE.to_u32() } else { IS_LONG.to_u32() })
             return 0
         }
-        if made.type_ == 0u32 { return Runtime.cast_object(object, result, code) }
+        if made.type_ == 0u32 { return status }
         set_u64(result.raw(), 0, made.value)
         set_u32(result.raw(), ZVAL_TYPE, made.type_)
         0

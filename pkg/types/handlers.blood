@@ -128,6 +128,7 @@ fn odd_result(left: php.Data, right: php.Data) -> Option<php.Value> needs { php.
     if what is .Ref(_) {
         // A closure from the test.
         let .Some(out) = php.call("call_user_func", [copy(what), copy(left), copy(right)]) else { return .Some(.Thrown) }
+        if out is .Str(text) { if text_of(text.view_of()) == "no result" { return .None } }
         return .Some(result(.Some(out)))
     }
     let mode = text_of(what.bytes())

@@ -108,6 +108,7 @@ The values in your code are as in a [function](functions.md). An object is a `ph
 - With `.None`, PHP continues without your code. Then `.String` calls `__toString`, `.Bool` is true, and a number is 1 with a warning.
 - Without `__toString`, the object is not a `Stringable`. For a parameter with the type `string`, PHP uses your cast too.
 - `(array)` always gives the properties.
+- Do not change the variable with the object in this code, for example in a PHP function that you call. If your code then gives `.None`, PHP usually gets an `Error`. But if a different variable has the object, PHP can crash, also with an extension in C.
 
 ## Errors and child classes
 

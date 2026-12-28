@@ -53,6 +53,17 @@ $trace = null; $o = new Odd(function () use (&$trace) { $trace = array_map(fn($f
 check(in_array('Types\Odd|{operator}', $trace), true, 'name in the backtrace');
 $fiber = new Fiber(function () { return new Odd(fn() => Fiber::suspend('in')) + 1; }); check([$fiber->start(), $fiber->resume(8), $fiber->getReturn()], ['in', null, 8], 'fiber');
 $loop = new Odd(function () { $GLOBALS['loop'] = null; return 9; }); check([$loop + 1, $loop], [9, null], 'the operand goes away');
+// The operand goes away, and the code gives no result. Then PHP continues with the operand from before.
+$gone = ['==' => fn() => $GLOBALS['g'] == 1, '<' => fn() => $GLOBALS['g'] < 1, '1 <' => fn() => 1 < $GLOBALS['g'], '== object' => fn() => $GLOBALS['g'] == new Amount(1), 'sort' => function () { $l = [&$GLOBALS['g'], 1]; sort($l); }, 'int' => fn() => (int) $GLOBALS['g'], 'float' => fn() => (float) $GLOBALS['g'], 'bool' => fn() => (bool) $GLOBALS['g'], 'string' => fn() => (string) $GLOBALS['g'], '+' => fn() => $GLOBALS['g'] + 1, '1 +' => fn() => 1 + $GLOBALS['g'], '+=' => function () { $GLOBALS['g'] += 1; }, '~' => fn() => ~$GLOBALS['g'], 'both' => fn() => $GLOBALS['g'] + new Amount(1), '.' => fn() => $GLOBALS['g'] . 'a'];
+set_error_handler(fn() => true);
+foreach ($gone as $name => $run) foreach ([null, 7, 'text', [1]] as $new) foreach ([false, true] as $keep) {
+    // PHP itself uses the variable after a cast without a result. An extension in C has the same limit.
+    $cast = in_array($name, ['int', 'float', 'string']); if ($cast && $keep) continue;
+    $other = null; $g = new Odd(function () use ($new, $keep) { if ($keep) $GLOBALS['other'] = $GLOBALS['g']; $GLOBALS['g'] = $new; gc_collect_cycles(); return 'no result'; });
+    $message = error($run);
+    if ($cast) check($message, 'Error: The object of the class Types\Odd went away during its conversion', "$name with an operand that goes away");
+}
+restore_error_handler();
 check(array_filter((new ReflectionClass(Odd::class))->getMethods(), fn($m) => $m->name[0] === '{'), [], 'no methods in reflection');
 check(is_callable([Odd::class, '{operator}']), false, 'not callable');
 
