@@ -87,6 +87,7 @@ The values in your code are as in a [function](functions.md). An object is a `ph
 - An object from an operator must be a new object, which nothing else has. You cannot give the object from the left side or an enum case. Also, do not change the object on the left side, because other variables can have the same object.
 - With `.None`, PHP continues without your code. Usually, PHP throws a `TypeError`. PHP can also convert the object with your casts, for example for `.`.
 - Do not change the variable on the left side in this code. If your code changes it and then gives `.None` for `$a++`, `$a--` or `$a += 1`, PHP gets an `Error`.
+- PHP usually converts the object in `"a $b"` with a cast to `string`. But with `opcache.jit=function`, PHP can use `.Concat`. Give the same text in both.
 - If both sides have the same class and your code gives `.None`, PHP can run your code two times.
 
 ## Comparison

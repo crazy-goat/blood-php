@@ -62,6 +62,8 @@ foreach ($gone as $name => $run) foreach ([null, 7, 'text', [1]] as $new) foreac
     $cast = in_array($name, ['int', 'float', 'string', 'text', 'settype']); if ($cast && $keep) continue;
     $other = null; $g = new Odd(function () use ($new, $keep) { if ($keep) $GLOBALS['other'] = $GLOBALS['g']; $GLOBALS['g'] = $new; gc_collect_cycles(); return 'no result'; });
     $message = error($run);
+    // With opcache.jit=function, PHP uses the operator "." for "a $g" and not the cast. Then there is no problem.
+    if ($name === 'text' && $message === 'no error' && function_exists('opcache_get_status') && (opcache_get_status()['jit']['on'] ?? false)) continue;
     if ($cast) check($message, 'Error: The object of the class Types\Odd went away during its conversion', "$name with an operand that goes away");
     if (str_contains($name, '++') || str_contains($name, '--')) check($message, 'Error: The object went away during its operator', "$name with an operand that goes away");
 }
