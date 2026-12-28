@@ -65,6 +65,7 @@ parts = [
 ]
 # A mistake in the description must stop PHP with a message. The first two messages are in the documentation.
 broken_starts = {
+    'm.exception("Bad", "")': '"Bad": an exception class must have a parent',
     'm.exception("Demo\\\\Bad", "No\\\\Parent")': '"Demo\\Bad": PHP has no exception class No\\Parent that a class can extend',
     'm.exception("Bad", "Throwable")': '"Bad": PHP has no exception class Throwable that a class can extend',
     'm.exception("Bad", "stdClass")': '"Bad": PHP has no exception class stdClass that a class can extend',

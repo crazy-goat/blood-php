@@ -249,6 +249,7 @@ pub fn Module.exception(mut m: Module, name: str, parent: str) {
         if m.task.class != 0 { let _ = m.task.here() }
         return
     }
+    if parent == "" { m.fail(name, "an exception class must have a parent") }
     let c = new_class(name, no_task())
     c.parent = parent.clone()
     m.classes.push(c)

@@ -107,6 +107,9 @@ same('create', [Types\create('DateTime', '2020-01-02')->format('Y'), Types\creat
 same('create with an object', Types\create('ArrayObject', [$o])[0], $o);
 foreach (['Test\None' => 'Class "Test\None" not found', 'Countable' => 'Cannot instantiate interface Countable', 'Closure' => 'Instantiation of class Closure is not allowed'] as $c => $want) same("create $c", attempt(fn() => Types\create($c))[0], "Error: $want");
 same('load a class', $loaded, ['Test\None', ...array_slice($loaded, 1)]);
+class Secret { private function __construct() {} }
+class Guarded { protected function __construct() {} }
+foreach (['Secret' => 'private', 'Guarded' => 'protected'] as $c => $access) same("$access constructor", str_starts_with(attempt(fn() => Types\create("Test\\$c"))[0], "Error: Call to $access Test\\$c::__construct() from "), true);
 same('constructor with an exception', attempt(fn() => Types\create('DateTimeZone', 'no/zone'))[0], attempt(fn() => new \DateTimeZone('no/zone'))[0]);
 same('wrong constructor argument', str_contains(attempt(fn() => Types\create('Test\Child', 'x'))[0], 'must be of type int, string given'), true);
 spl_autoload_register(function ($c) { if ($c === 'Test\Late') { eval('namespace Test; class Late { public $v = 1; }'); } if ($c === 'Test\Fail') throw new Exception('load'); });

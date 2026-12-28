@@ -251,9 +251,9 @@ pub extern service Runtime {
 extern service Pointers {
     /// Makes a zend_string without a reference count, which all threads can use.
     @indirect fn intern(function: u64, text: std.ffi.Ptr<u8>, len: std.ffi.CSize, permanent: bool) -> std.ffi.Ptr<u8>;
-    /// With `mode` 0, whether the property exists and is not null.
     /// The constructor of the object, or 0. It throws if the class does not allow `new` here.
     @indirect fn constructor(function: u64, object: std.ffi.Ptr<u8>) -> Option<std.ffi.Ptr<u8>>;
+    /// With `mode` 0, whether the property exists and is not null.
     @indirect fn has_property(function: u64, object: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mode: i32, cache: Option<std.ffi.Ptr<u8>>) -> i32;
 }
 
