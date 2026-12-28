@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install Blood and ruff
@@ -43,7 +43,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install Blood
@@ -56,26 +56,28 @@ jobs:
       - if: failure()
         run: tail -n 50 out/*/log.txt
 
-  macos:
-    runs-on: macos-15
+  # The matrix has no PHP-FPM and no documentation tests. This job uses the PHP of the runner image.
+  fpm-docs:
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install Blood and PHP
         run: |
-          brew install php
+          sudo apt-get update -q
+          sudo apt-get install -qy php-cli php-dev php-fpm
           curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - run: tests/run.sh "$(brew --prefix php)/sbin/php-fpm"
+      - run: tests/run.sh "$(ls /usr/sbin/php-fpm*)"
       - run: python3 tests/docs.py
       - if: failure()
         run: tail -n 50 out/test/*.txt
 
   ci-ok:
     if: always()
-    needs: [lint, linux, macos]
+    needs: [lint, linux, fpm-docs]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
