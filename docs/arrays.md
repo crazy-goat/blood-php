@@ -28,4 +28,4 @@ There are two differences from PHP:
 
 `get` and `get_int` look at each element. For a large array, use a [direct function](large-values.md).
 
-An array can hold `null`, `bool`, `int`, `float`, `string` and other arrays. An array with an object throws `TypeError`. An array can have 256 levels.
+An array can hold all values. An [object](objects.md) or a resource in an array is a `.Ref`. An array can have 256 levels.

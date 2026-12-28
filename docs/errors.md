@@ -45,4 +45,4 @@ The package compares the values from your code with the types that you declared.
 | --- | --- |
 | The function returns a value of a different type | `types_wrong_result(): The extension returned a value of a wrong type` |
 | The method sets a property to a value of a different type | `BloodBag::break_type(): The extension set property $open to a value of a wrong type` |
-| A property contains a value that the package cannot read, for example an object | `BloodBag::put(): Property $items must contain only null, bool, int, float, string and array values` |
+| A property contains an array with too many levels | `BloodBag::put(): Property $items must not contain more than 256 levels of arrays` |

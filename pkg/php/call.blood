@@ -1,10 +1,11 @@
 namespace php
 
 /// A PHP function that Blood can call. It comes from a parameter with the type `callable`, or from
-/// `function`. It is valid until your function ends.
+/// `function`, or from `Ref.method`. It is valid until your function ends.
 pub struct Callable {
-    /// The name, or an empty text if `value` and `type_` are the zval from PHP.
-    name: str
+    /// The name of a function or method. `value` and `type_` are the object of a method. Without a name,
+    /// they are the callable from PHP.
+    name: Option<str>
     value: u64
     type_: u32
 }
@@ -32,6 +33,35 @@ pub service Php {
         let _ = no_php()
         .None
     }
+    fn property(_object: Ref, _name: str, _direct: bool) -> Option<Data> {
+        let _ = no_php()
+        .None
+    }
+    fn has_property(_object: Ref, _name: str) -> Option<bool> {
+        let _ = no_php()
+        .None
+    }
+    fn set_property(_object: Ref, _name: str, move _value: Data) -> bool {
+        let _ = no_php()
+        false
+    }
+    fn unset_property(_object: Ref, _name: str) -> bool {
+        let _ = no_php()
+        false
+    }
+    fn class_name(_object: Ref) -> str {
+        let _ = no_php()
+        ""
+    }
+    fn is_a(_object: Ref, _class: str) -> bool {
+        let _ = no_php()
+        false
+    }
+    /// A ReflectionClass without its constructor call. Gives `.None` after an exception if `class` does not exist.
+    fn reflection(_class: str) -> Option<Ref> {
+        let _ = no_php()
+        .None
+    }
     fn new_ref() -> Ref {
         let _ = no_php()
         Ref { value: 0, type_: 0, own: false }
@@ -43,7 +73,7 @@ pub service Php {
 }
 
 /// The function or static method with this name, for example "strlen" or "Name\\Class::method".
-pub fn function(name: str) -> Callable { Callable { name: name.clone(), value: 0, type_: 0 } }
+pub fn function(name: str) -> Callable { Callable { name: .Some(name.clone()), value: 0, type_: 0 } }
 
 /// Calls the PHP function `name`. Gives `.None` if PHP threw an exception. Then return `.Thrown`.
 pub fn call(name: str, move args: Vec<Data>) -> Option<Data> needs { Php } { function(name).call(args) }
@@ -74,7 +104,7 @@ priv fn no_php() -> u64 {
 }
 
 /// Calls PHP inside an extension. `Host` contains it.
-pub layer Php.Live: Php needs { Runtime, Threads, std.Unsafe } {
+pub layer Php.Live: Php needs { Runtime, Threads, Pointers, std.Unsafe } {
     fn call(target: Callable, mut args: Vec<Data>, named: Array, refs: bool, direct: bool) -> Option<Data> {
         let frame = current_call()
         // PHP does not run a function while an exception waits.
@@ -101,22 +131,17 @@ pub layer Php.Live: Php needs { Runtime, Threads, std.Unsafe } {
         if !has_exception() {
             // A function can return a reference.
             let value = if get_u8(at, ZVAL_TYPE) == IS_REFERENCE { get_u64(at, 0) + REFERENCE_VAL } else { at }
-            if direct { out = .Some(ref_data(frame, value, true)) } else { match read_data(value, 0) {
-                .Ok(v) => { out = .Some(v) }
-                .Err(problem) => throw_error("${target.text()}(): The result ${problem.text()}"),
-            } }
+            out = if direct { .Some(ref_data(frame, value, true)) } else { read_data(frame, value, true, 0) }
+            if out is .None { throw_error("${target.text()}(): The result $TOO_DEEP") }
         }
         let result = get_zval(at)
         for i in 0..count {
             let param = get_zval(params + i * ZVAL_SIZE)
-            // An argument that did not change can contain a callable, which `read_data` cannot read.
+            // An argument that did not change keeps its kind, for example `.Callable`.
             if refs && out.is_some() && !same_zval(get_zval(param.value + REFERENCE_VAL), before[i]) {
-                match read_data(param.value + REFERENCE_VAL, 0) {
-                    .Ok(v) => { args[i] = v }
-                    .Err(problem) => {
-                        throw_error("${target.text()}(): The new value of argument #${i + 1} ${problem.text()}")
-                        out = .None
-                    }
+                if read_data(frame, param.value + REFERENCE_VAL, true, 0) is .Some(v) { args[i] = v } else {
+                    throw_error("${target.text()}(): The new value of argument #${i + 1} $TOO_DEEP")
+                    out = .None
                 }
             }
             Runtime.release(mut param)
@@ -183,17 +208,81 @@ pub layer Php.Live: Php needs { Runtime, Threads, std.Unsafe } {
 
     fn to_data(r: Ref) -> Option<Data> {
         if r.is_string() { return .Some(.Str(string_bytes(r.value))) }
-        if !r.is_array() {
-            throw_error("The value ${ArrayProblem.Value.text()}")
+        if !r.is_array() { return .Some(.Ref(r)) }
+        let .Some(a) = read_array(current_call(), r.value, true, 1) else {
+            throw_error("The array $TOO_DEEP")
             return .None
         }
-        match read_array(r.value, 1) {
-            .Ok(a) => .Some(.Array(a)),
-            .Err(problem) => {
-                throw_error("The array ${problem.text()}")
-                .None
-            }
+        .Some(.Array(a))
+    }
+
+    fn property(object: Ref, name: str, direct: bool) -> Option<Data> {
+        if has_exception() { return .None }
+        let frame = current_call()
+        let .Some(value) = object_property(object, name) else { return .None }
+        let out: Option<Data> = if direct { .Some(ref_data(frame, value.at, true)) } else { read_data(frame, value.at, true, 0) }
+        if out is .None { throw_error("${class_name(get_u64(object.value, OBJECT_CLASS))}::$$$name $TOO_DEEP") }
+        value.free()
+        if has_exception() { .None } else { out }
+    }
+
+    fn has_property(object: Ref, name: str) -> Option<bool> {
+        if has_exception() { return .None }
+        assert object.is_object() // php: the value is not an object
+        let globals = executor_globals()
+        let text = Zval { value: new_string(std.bytes.of_str(name).view_of()), type_: IS_STRING_EX, extra: 0 }
+        let function = get_u64(get_u64(object.value, OBJECT_HANDLERS), HANDLERS_HAS_PROPERTY)
+        // The other functions for properties set the class in the same way.
+        let before = get_u64(globals, GLOBALS_SCOPE)
+        set_u64(globals, GLOBALS_SCOPE, visible_from())
+        let found = Pointers.has_property(function, std.ffi.Ptr.from_raw<u8>(object.value), std.ffi.Ptr.from_raw<u8>(text.value), 0, .None)
+        set_u64(globals, GLOBALS_SCOPE, before)
+        Runtime.release(mut text)
+        if has_exception() { .None } else { .Some(found != 0) }
+    }
+
+    fn set_property(object: Ref, name: str, move value: Data) -> bool {
+        if has_exception() { return false }
+        assert object.is_object() // php: the value is not an object
+        let zval = new_zval(value)
+        let text = with_nul(name)
+        Runtime.change_property(std.ffi.Ptr.from_raw<u8>(visible_from()), std.ffi.Ptr.from_raw<u8>(object.value), text.view_of(), std.ffi.CSize.from_u64(name.len()), mut zval)
+        Runtime.release(mut zval)
+        !has_exception()
+    }
+
+    fn unset_property(object: Ref, name: str) -> bool {
+        if has_exception() { return false }
+        assert object.is_object() // php: the value is not an object
+        let text = with_nul(name)
+        Runtime.unset_property(std.ffi.Ptr.from_raw<u8>(visible_from()), std.ffi.Ptr.from_raw<u8>(object.value), text.view_of(), std.ffi.CSize.from_u64(name.len()))
+        !has_exception()
+    }
+
+    fn class_name(object: Ref) -> str {
+        assert object.is_object() // php: the value is not an object
+        class_name(get_u64(object.value, OBJECT_CLASS))
+    }
+
+    fn is_a(object: Ref, class: str) -> bool {
+        if !object.is_object() { return false }
+        let target = find_class(std.bytes.of_str(class).view_of(), NO_AUTOLOAD)
+        target != 0 && is_a(get_u64(object.value, OBJECT_CLASS), target)
+    }
+
+    fn reflection(class: str) -> Option<Ref> {
+        if has_exception() { return .None }
+        let frame = current_call()
+        if find_class(std.bytes.of_str(class).view_of(), 0) == 0 {
+            // The code that loads classes can throw.
+            if !has_exception() { throw_error("Class \"$class\" not found") }
+            return .None
         }
+        let out = Zval { value: 0, type_: 0, extra: 0 }
+        let _ = Runtime.init_object(mut out, std.ffi.Ptr.from_raw<u8>(find_class(std.bytes.of_str("ReflectionClass").view_of(), 0)))
+        if has_exception() { return .None }
+        hold(frame, out)
+        .Some(Ref { value: out.value, type_: out.type_, own: false })
     }
 
     fn new_ref() -> Ref { own_ref(Runtime.new_array(8).raw(), current_call()) }
@@ -234,19 +323,61 @@ priv fn current_call() -> u64 needs { Threads, std.Unsafe } {
     call
 }
 
+/// The class that a property must be visible for: the class of the running method. A function sees only
+/// public properties, as code in the unrelated class stdClass.
+priv fn visible_from() -> u64 needs { Runtime, Threads, std.Unsafe } {
+    let class = get_u64(get_u64(current_call(), CALL_FUNC), FUNC_SCOPE)
+    if class != 0 { class } else { get_u64(Runtime.standard_class().raw(), 0) }
+}
+
+/// C must get an address also for an empty name.
+priv fn with_nul(name: str) -> Vec<u8> {
+    let out = std.bytes.of_str(name)
+    out.push(0u8)
+    out
+}
+
+/// A property at `at`. `space` is for a value that `__get` made.
+@derive(Copy)
+priv struct PropertyValue { at: u64, space: u64 }
+
+priv fn object_property(object: Ref, name: str) -> Option<PropertyValue> needs { Runtime, Threads, std.Unsafe } {
+    assert object.is_object() // php: the value is not an object
+    let space = Runtime.emalloc(std.ffi.CSize.from_u64(ZVAL_SIZE))
+    put_zval(space.raw(), Zval { value: 0, type_: 0, extra: 0 })
+    let text = with_nul(name)
+    let at = Runtime.read_property(std.ffi.Ptr.from_raw<u8>(visible_from()), std.ffi.Ptr.from_raw<u8>(object.value), text.view_of(), std.ffi.CSize.from_u64(name.len()), false, space).raw()
+    let out = PropertyValue { at, space: space.raw() }
+    if !has_exception() { return .Some(out) }
+    out.free()
+    .None
+}
+
+priv fn PropertyValue.free(v: PropertyValue) needs { Runtime, std.Unsafe } {
+    let made = get_zval(v.space)
+    Runtime.release(mut made)
+    Runtime.efree(std.ffi.Ptr.from_raw<u8>(v.space))
+}
+
 /// The name for a message.
-priv fn Callable.text(c: Callable) -> str { if c.name == "" { "callback" } else { c.name.clone() } }
+priv fn Callable.text(c: Callable) -> str { if c.name is .Some(name) { name.clone() } else { "callback" } }
 
 /// The types that a callable from PHP agrees with.
 fn Callable.mask(c: Callable) -> u32 {
-    if c.name != "" { return MAY_BE_CALLABLE | MAY_BE_STRING }
+    if c.name is .Some(_) { return MAY_BE_CALLABLE | if c.type_ == 0 { MAY_BE_STRING } else { MAY_BE_ARRAY } }
     MAY_BE_CALLABLE | (1u32 << (c.type_ % 256))
 }
 
 /// A zval that owns the callable.
 fn Callable.zval(c: Callable) -> Zval needs { Runtime, std.Unsafe } {
-    if c.name != "" {
-        let name = std.bytes.of_str(c.name)
+    if c.name is .Some(text) {
+        let name = std.bytes.of_str(text)
+        if c.type_ != 0 {
+            let pair = Array.new()
+            pair.push(.Ref(Ref { value: c.value, type_: c.type_, own: false }))
+            pair.push(.Str(name))
+            return new_array(pair)
+        }
         return Zval { value: new_string(name.view_of()), type_: IS_STRING_EX, extra: 0 }
     }
     let out = Zval { value: c.value, type_: c.type_, extra: 0 }

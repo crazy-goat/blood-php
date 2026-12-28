@@ -54,10 +54,10 @@ $deep = []; for ($i = 1; $i < 256; $i++) $deep = [$deep]; same(types_array($deep
 same('', '', 'count');
 
 $loop = [1]; $loop['self'] = &$loop;
-foreach ([fn() => types_array(5), fn() => types_array(null), fn() => types_array('a'), fn() => types_array(new ArrayObject), fn() => types_maybe_array(1), fn() => types_array(), fn() => types_array([new stdClass]),
-    fn() => types_array([[STDIN]]), fn() => types_array([$deep]), fn() => types_array($loop), fn() => types_summary([1, 'x']), fn() => types_summary([PHP_INT_MAX, 1])] as $f) echo error($f), "\n";
+foreach ([fn() => types_array(5), fn() => types_array(null), fn() => types_array('a'), fn() => types_array(new ArrayObject), fn() => types_maybe_array(1), fn() => types_array(),
+    fn() => types_array([$deep]), fn() => types_array($loop), fn() => types_summary([1, 'x']), fn() => types_summary([PHP_INT_MAX, 1])] as $f) echo error($f), "\n";
 echo new ReflectionFunction('types_array_or_empty'), new ReflectionFunction('types_maybe_array');
-$run = function () use ($deep) { for ($i = 0; $i < 20000; $i++) { types_array(["k$i" => ["a$i", [$i]], 5 => "v$i"]); types_keys(); error(fn() => types_array(["s$i", new stdClass])); } };
+$run = function () use ($deep) { for ($i = 0; $i < 20000; $i++) { types_array(["k$i" => ["a$i", [$i]], 5 => "v$i"]); types_keys(); types_array(["s$i", new stdClass]); } };
 $run(); gc_collect_cycles(); $rss = rss(); $m = memory_get_usage(); $run(); gc_collect_cycles();
 $m = memory_get_usage() - $m; $rss = rss() - $rss;
 if ($m > 0 || $rss > 1024) { echo "FAIL memory growth: $m bytes, RSS $rss KB\n"; exit(1); }

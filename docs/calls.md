@@ -59,7 +59,7 @@ m.function("demo_upper(string text): string", upper)
 | `f.call_named(arguments, named)` | `named` is a `php.Array`. Its keys are the names of the parameters. |
 | `f.call_refs(mut arguments)` | For functions that change their arguments, such as `sort` and `preg_match`. `arguments` gets the new values. |
 
-PHP converts the arguments as in a file without `strict_types`. A result that is an object or a resource gives an `Error`, but not with [`f.call_direct`](large-values.md#calls-to-php).
+PHP converts the arguments as in a file without `strict_types`. A result that is an [object](objects.md) or a resource is a `.Ref`.
 
 ## Exceptions
 

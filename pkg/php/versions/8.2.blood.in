@@ -11,8 +11,14 @@ const CLASS_SIZE: u64 = 504
 const CLASS_FUNCTIONS: u64 = 480
 /// The type of a zval with a reference.
 const IS_REFERENCE_EX: u32 = 266u32
+/// The flag of a type with the text of class names.
+const TYPE_CLASS_TEXT: u32 = 16777216u32
 /// zend_executor_globals.exception
 const GLOBALS_EXCEPTION: u64 = 864
+/// zend_object_handlers.has_property
+const HANDLERS_HAS_PROPERTY: u64 = 72
+/// zend_executor_globals.fake_scope
+const GLOBALS_SCOPE: u64 = 496
 /// zend_executor_globals.current_execute_data
 const GLOBALS_CALL: u64 = 488
 

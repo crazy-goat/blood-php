@@ -4,6 +4,9 @@
 
 ### Added
 
+- Objects and resources: arguments, results, elements and properties. Blood can read and change properties, call methods, check classes and make objects with `php.new_object`.
+- The types `object`, `iterable`, `self`, `static` and class names in signatures.
+- `this.object()` gives the object of a method.
 - Direct functions and methods: large strings and arrays stay in PHP memory, as a `php.Ref`.
 - Calls to PHP: `php.call`, the type `callable`, named arguments and arguments by reference.
 - `describe` now gets the module as a parameter, and an extension has a second entry function. `m.class` gets the name and a function that describes the class.

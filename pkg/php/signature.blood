@@ -2,23 +2,26 @@ namespace php
 
 // Reads signatures in the syntax of PHP. A `$` before a name is optional, because Blood needs `$$` for it.
 
-/// A parameter or a property. `types` is a set of MAY_BE bits.
-pub struct Param { name: str, types: u32, default: Option<Data>, by_ref: bool, variadic: bool }
+/// A parameter or a property. `types` is a set of MAY_BE bits. `classes` has the class names, with "|"
+/// between them.
+pub struct Param { name: str, types: u32, classes: str, default: Option<Data>, by_ref: bool, variadic: bool }
 
-struct Signature { name: str, params: Vec<Param>, result: u32 }
+struct Signature { name: str, params: Vec<Param>, result: Types }
+
+struct Types { bits: u32, classes: str }
 
 struct PropertySignature { param: Param, private: bool }
 
 /// The place in a signature. After the first problem, `at` is the end of the text.
-struct Reader { text: Vec<u8>, at: u64, problem: Option<str> }
+struct Reader { text: Vec<u8>, at: u64, problem: Option<str>, in_class: bool }
 
 /// Reads for example "repeat(string text, int times = 2): string". Only the name of a plain function can
 /// have a namespace.
 fn read_signature(text: str, namespaces: bool) -> Result<Signature, str> {
-    let r = reader(text)
+    let r = reader(text, !namespaces)
     let name = r.word()
     if name == "" { r.fail("the name is missing") } else { r.check_name(name, namespaces) }
-    let out = Signature { name, params: Vec.new<Param>(), result: 0 }
+    let out = Signature { name, params: Vec.new<Param>(), result: Types { bits: 0, classes: "" } }
     r.expect(40u8, "\"(\" is missing after the name")
     while r.problem is .None && !r.take(41u8) {
         let p = r.param()
@@ -51,7 +54,7 @@ fn read_signature(text: str, namespaces: bool) -> Result<Signature, str> {
 
 /// Reads for example "private int count = 0".
 fn read_property(text: str) -> Result<PropertySignature, str> {
-    let r = reader(text)
+    let r = reader(text, true)
     let start = r.at
     let first = r.word()
     let private = is_name(first, "private")
@@ -63,7 +66,7 @@ fn read_property(text: str) -> Result<PropertySignature, str> {
     .Ok(PropertySignature { param, private })
 }
 
-priv fn reader(text: str) -> Reader { Reader { text: std.bytes.of_str(text), at: 0, problem: .None } }
+priv fn reader(text: str, in_class: bool) -> Reader { Reader { text: std.bytes.of_str(text), at: 0, problem: .None, in_class } }
 
 /// Keeps the first problem and goes to the end of the text.
 priv fn Reader.fail(mut r: Reader, message: str) {
@@ -152,7 +155,8 @@ priv fn is_name(text: str, lower: str) -> bool {
 
 /// A type, "&" for a reference, "..." for a variadic parameter, a name and an optional default value.
 priv fn Reader.param(mut r: Reader) -> Param {
-    let types = r.type_set(false)
+    let set = r.type_set(false)
+    let types = set.bits
     let by_ref = r.take(38u8)
     let variadic = r.take(46u8)
     if variadic && (r.next() != 46u8 || r.next() != 46u8) { r.fail("a variadic parameter has three dots") }
@@ -160,7 +164,7 @@ priv fn Reader.param(mut r: Reader) -> Param {
     let name = r.word()
     if name == "" { r.fail("a name is missing after a type") } else { r.check_name(name, false) }
     if by_ref && types & MAY_BE_CALLABLE != 0 { r.fail("the type callable cannot be by reference") }
-    let out = Param { name, types, default: .None, by_ref, variadic }
+    let out = Param { name, types, classes: set.classes, default: .None, by_ref, variadic }
     if r.take(61u8) {
         if variadic { r.fail("the variadic parameter ${out.name} cannot have a default value") }
         let value = r.value()
@@ -172,34 +176,68 @@ priv fn Reader.param(mut r: Reader) -> Param {
     out
 }
 
-/// A type as MAY_BE bits. It can be a union. Only a result can be `void` or `never`.
-priv fn Reader.type_set(mut r: Reader, result: bool) -> u32 {
+/// A type. It can be a union. Only a result can be `void`, `never` or `static`.
+priv fn Reader.type_set(mut r: Reader, result: bool) -> Types {
     let nullable = r.take(63u8)
-    let types: u32 = 0
+    let out = Types { bits: 0, classes: "" }
     loop {
         let name = r.word()
-        let bits = type_bits(name, result)
+        let bits = type_bits(name)
         let alone = bits == MAY_BE_ANY || bits == MAY_BE_VOID || bits == MAY_BE_NEVER
-        if bits == 0 {
-            r.fail(if name == "" { "a type is missing" } else { "the package does not know the type $name here" })
-        } else if types & bits != 0 {
-            r.fail("the type $name is redundant")
-        } else if bits != MAY_BE_BOOL && (types | bits) & MAY_BE_BOOL == MAY_BE_BOOL && bits & MAY_BE_BOOL != 0 && !alone {
+        if name == "" { r.fail("a type is missing") }
+        else if bits == 0 { r.class_type(name, mut out) }
+        else if out.bits & bits != 0 { r.fail("the type $name is redundant") }
+        else if bits != MAY_BE_BOOL && (out.bits | bits) & MAY_BE_BOOL == MAY_BE_BOOL && bits & MAY_BE_BOOL != 0 && !alone {
             r.fail("write bool in place of true|false")
         }
-        types = types | bits
+        else if bits == MAY_BE_OBJECT && (out.classes != "" || out.bits & MAY_BE_STATIC != 0) { r.fail("the type $name is redundant with a class") }
+        else if bits == MAY_BE_STATIC && out.bits & MAY_BE_OBJECT != 0 { r.fail("the type $name is redundant with object") }
+        else if !result && bits & (MAY_BE_VOID | MAY_BE_NEVER | MAY_BE_STATIC) != 0 { r.fail("only a result can have the type $name") }
+        else if bits == MAY_BE_STATIC && !r.in_class { r.fail("the type static is possible only in a class") }
+        // As in PHP, `iterable` is a short form of Traversable|array.
+        if is_name(name, "iterable") { r.class_type("Traversable", mut out) }
+        out.bits = out.bits | bits
         let more = r.take(124u8)
-        if alone && (more || nullable || types != bits) { r.fail("the type $name cannot be in a union or have a question mark") }
+        if alone && (more || nullable || out.bits != bits || out.classes != "") {
+            r.fail("the type $name cannot be in a union or have a question mark")
+        }
         if nullable && more { r.fail("write |null in place of the question mark in a union") }
         if !more { break }
     }
-    if !nullable { return types }
-    if types & MAY_BE_NULL != 0 { r.fail("the type null cannot have a question mark") }
-    types | MAY_BE_NULL
+    if !nullable { return out }
+    if out.bits & MAY_BE_NULL != 0 { r.fail("the type null cannot have a question mark") }
+    out.bits = out.bits | MAY_BE_NULL
+    out
+}
+
+/// Adds the class `text` to `out`. A name with a small first letter needs a backslash, so that a wrong
+/// name such as `strin` is not a class.
+priv fn Reader.class_type(mut r: Reader, text: str, mut out: Types) {
+    let bytes = std.bytes.of_str(text)
+    let full = bytes[0] == 92u8
+    let plain = Vec.new<u8>()
+    for i in (if full { 1u64 } else { 0u64 })..bytes.len() { plain.push(bytes[i]) }
+    let name = std.text.from_utf8_lossy(plain.view_of())
+    let spaced = plain.contains(92u8)
+    if full && (type_bits(name) != 0 || is_name(name, "self") || is_name(name, "parent")) { r.fail("write $name without a backslash") }
+    if is_name(text, "parent") { r.fail("a class has no parent") }
+    if is_name(text, "self") {
+        if !r.in_class { r.fail("the type self is possible only in a class") }
+    } else if !full && !spaced && bytes[0] >= 97u8 && bytes[0] <= 122u8 {
+        r.fail("the package does not know the type $name here; for a class, write \\$name")
+    }
+    r.check_name(name, true)
+    if out.bits & MAY_BE_OBJECT != 0 { r.fail("the type $name is redundant with object") }
+    for other in std.text.split(out.classes, "|") {
+        let old = std.bytes.of_str(other)
+        if old.len() == plain.len() && std.bytes.eq_ignore_ascii_case(old.view_of(), 0, old.len(), name) { r.fail("the type $name is redundant") }
+    }
+    if out.classes != "" { out.classes.push("|") }
+    out.classes.push(name)
 }
 
 /// The MAY_BE bits of one type, or 0.
-priv fn type_bits(name: str, result: bool) -> u32 {
+priv fn type_bits(name: str) -> u32 {
     if is_name(name, "int") { MAY_BE_LONG }
     else if is_name(name, "float") { MAY_BE_DOUBLE }
     else if is_name(name, "bool") { MAY_BE_BOOL }
@@ -210,8 +248,11 @@ priv fn type_bits(name: str, result: bool) -> u32 {
     else if is_name(name, "true") { MAY_BE_TRUE }
     else if is_name(name, "callable") { MAY_BE_CALLABLE }
     else if is_name(name, "mixed") { MAY_BE_ANY }
-    else if result && is_name(name, "void") { MAY_BE_VOID }
-    else if result && is_name(name, "never") { MAY_BE_NEVER }
+    else if is_name(name, "object") { MAY_BE_OBJECT }
+    else if is_name(name, "iterable") { MAY_BE_ARRAY }
+    else if is_name(name, "static") { MAY_BE_STATIC }
+    else if is_name(name, "void") { MAY_BE_VOID }
+    else if is_name(name, "never") { MAY_BE_NEVER }
     else { 0u32 }
 }
 
@@ -385,7 +426,7 @@ test "a signature has a name, parameters and a result" {
     assert s.params[0].default is .None
     assert s.params[1].types == MAY_BE_LONG | MAY_BE_NULL
     assert s.params[1].default is .Some(.Int(-2))
-    assert s.result == MAY_BE_STRING | MAY_BE_NULL
+    assert s.result.bits == MAY_BE_STRING | MAY_BE_NULL
 }
 
 test "a wrong signature gives a problem" {
@@ -394,8 +435,8 @@ test "a wrong signature gives a problem" {
     assert problem_of("") == "the name is missing"
     assert problem_of("f: int") == "\"(\" is missing after the name"
     assert problem_of("f()") == "the result type is missing; write \": void\" for no result"
-    assert problem_of("f(strin a): int") == "the package does not know the type strin here"
-    assert problem_of("f(void a): int") == "the package does not know the type void here"
+    assert problem_of("f(strin a): int") == "the package does not know the type strin here; for a class, write \\strin"
+    assert problem_of("f(void a): int") == "only a result can have the type void"
     let alone = "cannot be in a union or have a question mark"
     assert problem_of("f(): ?void") == "the type void $alone"
     assert problem_of("f(): int|never") == "the type never $alone"
@@ -406,7 +447,35 @@ test "a wrong signature gives a problem" {
     assert problem_of("f(true|false a): int") == "write bool in place of true|false"
     assert problem_of("f(?int|string a): int") == "write |null in place of the question mark in a union"
     assert problem_of("f(?null a): int") == "the type null cannot have a question mark"
-    assert problem_of("f(int| a): int") == "the package does not know the type a here"
+    assert problem_of("f(int| a): int") == "the package does not know the type a here; for a class, write \\a"
+    assert problem_of("f(DateTime|\\stdClass|int|null a, ?object b, iterable c): ?A\\B") == "none"
+    assert problem_of("f(A|int|\\a b): int") == "the type a is redundant"
+    assert problem_of("f(A|object b): int") == "the type object is redundant with a class"
+    assert problem_of("f(object|A b): int") == "the type A is redundant with object"
+    assert problem_of("f(array|iterable b): int") == "the type iterable is redundant"
+    assert problem_of("f(A\\ b): int") == "the name A\\ is not correct"
+    assert problem_of("f(self b): int") == "the type self is possible only in a class"
+    assert problem_of("f(): static") == "the type static is possible only in a class"
+    for name in ["int", "SELF", "static", "parent", "iterable", "null", "mixed", "void"] {
+        assert problem_of("f(\\$name b): int") == "write $name without a backslash"
+        assert problem_of("f(A\\$name b): int") == "none"
+    }
+    let .Err(first) = read_signature("f(): static|object", false) else {
+        assert false
+        return
+    }
+    assert first == "the type object is redundant with a class"
+    let .Err(second) = read_signature("f(): object|static", false) else {
+        assert false
+        return
+    }
+    assert second == "the type static is redundant with object"
+    assert problem_of("f(parent b): int") == "a class has no parent"
+    assert problem_of("f(A b = 1): int") == "the default value of b has a different type"
+    assert problem_of("f(?A b = null): int") == "none"
+    assert read_signature("f(self b, static|int c): int", false) is .Err(_)
+    assert read_signature("f(self b): ?static", false) is .Ok(_)
+    assert read_property("?self a = null") is .Ok(_)
     assert problem_of("f(int|string|null a, null b, true c, mixed d): never") == "none"
     assert problem_of("f(int ..a): int") == "a variadic parameter has three dots"
     assert problem_of("f(int ...a, int b): int") == "the parameter b is after a variadic one"
@@ -418,7 +487,7 @@ test "a wrong signature gives a problem" {
     assert read_property("?callable a") is .Err(_)
     assert problem_of("f(callable &a): int") == "the type callable cannot be by reference"
     assert problem_of("f(?callable a = null, callable|int ...b): callable") == "none"
-    assert problem_of("f(a): int") == "the package does not know the type a here"
+    assert problem_of("f(a): int") == "the package does not know the type a here; for a class, write \\a"
     assert problem_of("f(int): int") == "a name is missing after a type"
     assert problem_of("f(int a int b): int") == "\",\" or \")\" is missing after a parameter"
     assert problem_of("f(int a") == "\",\" or \")\" is missing after a parameter"

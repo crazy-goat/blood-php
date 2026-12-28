@@ -10,12 +10,13 @@ const MODULE_FUNCTIONS: u64 = 40
 const MODULE_STARTUP: u64 = 48
 const MODULE_NUMBER: u64 = 152
 const ARG_SIZE: u64 = 32
+const ARG_CLASSES: u64 = 8
 const ARG_MASK: u64 = 16
 const ARG_DEFAULT: u64 = 24
 /// Flags in ARG_MASK, above the type.
 const ARG_BY_REF: u32 = 33554432u32
 const ARG_VARIADIC: u32 = 134217728u32
-const ARG_TYPES: u32 = 33554431u32
+const ARG_TYPES: u32 = 262143u32
 const ZVAL_SIZE: u64 = 16
 const ZVAL_TYPE: u64 = 8
 /// Position of the first argument in zend_execute_data.
@@ -49,6 +50,7 @@ const IS_LONG: u8 = 4u8
 const IS_DOUBLE: u8 = 5u8
 const IS_STRING: u8 = 6u8
 const IS_ARRAY: u8 = 7u8
+const IS_OBJECT: u8 = 8u8
 const IS_REFERENCE: u8 = 10u8
 /// In the type of a zval: the value has a reference count.
 const TYPE_REFCOUNTED: u32 = 256u32
@@ -58,6 +60,10 @@ const GC_REFERENCE: u32 = 26u32
 const CALLABLE_SILENT: u32 = 2u32
 const IS_STRING_EX: u32 = 262u32
 const IS_ARRAY_EX: u32 = 775u32
+const IS_OBJECT_EX: u32 = 776u32
+/// zend_object.ce
+const OBJECT_CLASS: u64 = 16
+const OBJECT_HANDLERS: u64 = 24
 /// zend_reference.val
 const REFERENCE_VAL: u64 = 8
 /// zend_reference.sources: 0 if no typed property uses the reference.
@@ -92,13 +98,21 @@ const MAY_BE_LONG: u32 = 16u32
 const MAY_BE_DOUBLE: u32 = 32u32
 const MAY_BE_STRING: u32 = 64u32
 const MAY_BE_ARRAY: u32 = 128u32
+const MAY_BE_OBJECT: u32 = 256u32
+const MAY_BE_STATIC: u32 = 32768u32
 const MAY_BE_CALLABLE: u32 = 4096u32
 const MAY_BE_VOID: u32 = 16384u32
 const MAY_BE_NEVER: u32 = 131072u32
 /// `mixed`, with objects and resources.
 const MAY_BE_ANY: u32 = 1022u32
-/// The types that Data can hold.
-const MAY_BE_DATA: u32 = 254u32
+/// Flags of zend_type: a zend_string with a class name, or a zend_type_list with one zend_type for each class.
+const TYPE_NAME: u32 = 16777216u32
+const TYPE_UNION: u32 = 4456448u32
+/// zend_type_list.types
+const TYPE_LIST: u64 = 8
+const TYPE_SIZE: u64 = 16
+/// The check of a type does not load a class.
+const NO_AUTOLOAD: u32 = 128u32
 const MAY_BE_SCALAR: u32 = 124u32
 const E_DEPRECATED: i32 = 8192
 const E_CORE_ERROR: i32 = 16
@@ -115,10 +129,12 @@ const HEADER_CONSTANTS: u64 = 16
 const HEADER_CONSTANT_COUNT: u64 = 24
 
 /// A property: address and length of the name, type and access flags.
-const PROPERTY_SIZE: u64 = 24
+const PROPERTY_SIZE: u64 = 32
 const PROPERTY_LEN: u64 = 8
 const PROPERTY_MASK: u64 = 16
 const PROPERTY_ACCESS: u64 = 20
+/// Address of the class names of the type.
+const PROPERTY_CLASSES: u64 = 24
 
 /// A class: address and length of the name, and its function table.
 const CLASS_RECORD_SIZE: u64 = 24
@@ -181,6 +197,17 @@ pub extern service Runtime {
     fn int_constant(name: std.ffi.Ptr<u8>, len: std.ffi.CSize, value: i64, flags: i32, module: i32) = "zend_register_long_constant";
     fn float_constant(name: std.ffi.Ptr<u8>, len: std.ffi.CSize, value: f64, flags: i32, module: i32) = "zend_register_double_constant";
     fn string_constant(name: std.ffi.Ptr<u8>, len: std.ffi.CSize, value: std.ffi.Ptr<u8>, value_len: std.ffi.CSize, flags: i32, module: i32) = "zend_register_stringl_constant";
+    /// Gives the class, or 0. Without NO_AUTOLOAD, it can run PHP code.
+    fn find_class(name: std.ffi.Ptr<u8>, lower: Option<std.ffi.Ptr<u8>>, flags: u32) -> Option<std.ffi.Ptr<u8>> = "zend_lookup_class_ex";
+    fn is_subclass(class: std.ffi.Ptr<u8>, parent: std.ffi.Ptr<u8>) -> bool = "instanceof_function_slow";
+    fn init_object(mut out: Zval, class: std.ffi.Ptr<u8>) -> i32 = "object_init_ex";
+    fn read_property(scope_: std.ffi.Ptr<u8>, object: std.ffi.Ptr<u8>, @ptr name: [u8], len: std.ffi.CSize, silent: bool, space: std.ffi.MutPtr<u8>) -> std.ffi.Ptr<u8> = "zend_read_property";
+    fn unset_property(scope_: std.ffi.Ptr<u8>, object: std.ffi.Ptr<u8>, @ptr name: [u8], len: std.ffi.CSize) = "zend_unset_property";
+    /// Address of a variable that holds the class stdClass.
+    @c_symbol("zend_standard_class_def")
+    fn standard_class() -> std.ffi.Ptr<u8>;
+    /// The same function as `update_property`, with a name from Blood.
+    fn change_property(scope_: std.ffi.Ptr<u8>, object: std.ffi.Ptr<u8>, @ptr name: [u8], len: std.ffi.CSize, mut value: Zval) = "zend_update_property";
     fn update_property(scope: std.ffi.Ptr<u8>, object: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, len: std.ffi.CSize, mut value: Zval) = "zend_update_property";
     fn release(mut value: Zval) = "zval_ptr_dtor";
     @c_symbol("module_registry")
@@ -213,6 +240,8 @@ pub extern service Runtime {
 extern service Pointers {
     /// Makes a zend_string without a reference count, which all threads can use.
     @indirect fn intern(function: u64, text: std.ffi.Ptr<u8>, len: std.ffi.CSize, permanent: bool) -> std.ffi.Ptr<u8>;
+    /// With `mode` 0, whether the property exists and is not null.
+    @indirect fn has_property(function: u64, object: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mode: i32, cache: Option<std.ffi.Ptr<u8>>) -> i32;
 }
 
 fn set_u64(base: u64, offset: u64, value: u64) needs { std.Unsafe } {
@@ -263,7 +292,7 @@ fn call_entry(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
 }
 
 /// What an extension provides in its entry function, inside `provide { std.Unsafe }`.
-pub bundle Host = { Runtime, Version, Threads, Php.Live }
+pub bundle Host = { Runtime, Version, Threads, Pointers, Php.Live }
 
 /// The body of the entry function `php_ext_describe`. `describe` must add the same functions each time.
 /// Gives 0 after a problem.
@@ -307,13 +336,19 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     // The exception from a call to PHP goes to the caller.
     if has_exception() { return 1 }
     // A constructor has no declared result type.
-    let declared = get_u32(get_u64(entry, 16), ARG_MASK)
-    let mask = if declared == 0 { MAY_BE_VOID } else { declared }
-    if value_mask(value) & mask != 0 {
+    let info = get_u64(entry, 16)
+    let declared = get_u32(info, ARG_MASK) & ARG_TYPES
+    let classes = get_u64(info, ARG_CLASSES)
+    let mask = if declared == 0 && classes == 0 { MAY_BE_VOID } else { declared }
+    let fits = value_mask(value) & mask != 0
+    if value is .Ref(r) {
+        if r.is_object() && !fits { fits = object_fits(ex, r.value, mask, classes) }
+    }
+    if fits {
         if method && !write_object(ex, class, this, header, m.task.object) { return 1 }
         if !write_refs(ex, m.task.args) { return 1 }
     }
-    give_back(ex, ret, mask, value)
+    give_back(ex, ret, fits, value)
     1
 }
 
@@ -321,7 +356,7 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
 /// properties are the first slots of the object.
 priv fn read_object(ex: u64, object: u64, header: u64, direct: bool) -> Option<Object> needs { Runtime, std.Unsafe } {
     let properties = get_u64(header, 0)
-    let out = Object { items: Vec.new<Data>(), ready: Vec.new<bool>(), changed: Vec.new<bool>() }
+    let out = Object { items: Vec.new<Data>(), ready: Vec.new<bool>(), changed: Vec.new<bool>(), itself: Ref { value: object, type_: IS_OBJECT_EX, own: false } }
     for i in 0..get_u64(header, HEADER_COUNT) {
         let slot = object + OBJECT_PROPERTIES + i * ZVAL_SIZE
         let zval = if get_u8(slot, ZVAL_TYPE) == IS_REFERENCE { get_u64(slot, 0) + REFERENCE_VAL } else { slot }
@@ -332,14 +367,12 @@ priv fn read_object(ex: u64, object: u64, header: u64, direct: bool) -> Option<O
             out.items.push(ref_data(ex, zval, true))
             continue
         }
-        match read_data(zval, 0) {
-            .Ok(v) => out.items.push(v),
-            .Err(problem) => {
-                let name = property_name(properties + i * PROPERTY_SIZE)
-                throw_error("${function_name(ex)}(): Property $$${name} ${problem.text()}")
-                return .None
-            }
+        let .Some(value) = read_data(ex, zval, true, 0) else {
+            let name = property_name(properties + i * PROPERTY_SIZE)
+            throw_error("${function_name(ex)}(): Property $$${name} $TOO_DEEP")
+            return .None
         }
+        out.items.push(value)
     }
     .Some(out)
 }
@@ -348,7 +381,9 @@ priv fn read_object(ex: u64, object: u64, header: u64, direct: bool) -> Option<O
 priv fn write_object(ex: u64, class: u64, object: u64, header: u64, from: Object) -> bool needs { Runtime, Threads, std.Unsafe } {
     let properties = get_u64(header, 0)
     for i in 0..from.items.len() {
-        if from.changed[i] && value_mask_of(from.items[i]) & get_u32(properties, i * PROPERTY_SIZE + PROPERTY_MASK) == 0 {
+        let mask = get_u32(properties, i * PROPERTY_SIZE + PROPERTY_MASK)
+        // PHP checks the class of an object itself.
+        if from.changed[i] && value_mask_of(from.items[i]) & (if mask & TYPE_NAME != 0 { mask | MAY_BE_OBJECT } else { mask }) == 0 {
             let name = property_name(properties + i * PROPERTY_SIZE)
             throw_error("${function_name(ex)}(): The extension set property $$${name} to a value of a wrong type")
             return false
@@ -483,7 +518,8 @@ priv fn read_arg(ex: u64, slot: u64, info: u64, num: u32, strict: bool, direct: 
     let mask = get_u32(info, ARG_MASK) & ARG_TYPES
     let arg = std.ffi.Ptr.from_raw<u8>(zval)
     let t = get_u8(zval, ZVAL_TYPE)
-    let accepted = mask & (1u32 << t.to_u32()) != 0
+    let classes = get_u64(info, ARG_CLASSES)
+    let accepted = mask & (1u32 << t.to_u32()) != 0 || t == IS_OBJECT && object_fits(ex, get_u64(zval, 0), mask, classes)
     if t == IS_NULL && !accepted && !strict && null_becomes_scalar(mask) {
         let .Some(value) = null_arg(ex, info, mask, num) else { return .None }
         return .Some(if direct { held_data(ex, value) } else { value })
@@ -495,8 +531,8 @@ priv fn read_arg(ex: u64, slot: u64, info: u64, num: u32, strict: bool, direct: 
         if error != 0 { Runtime.efree(std.ffi.Ptr.from_raw<u8>(error)) }
         // PHP can load a class for the check.
         if has_exception() { return .None }
-        if valid { return .Some(.Callable(Callable { name: "", value: get_u64(zval, 0), type_: get_u32(zval, ZVAL_TYPE) })) }
-        if mask | MAY_BE_NULL == MAY_BE_CALLABLE | MAY_BE_NULL {
+        if valid { return .Some(.Callable(Callable { name: .None, value: get_u64(zval, 0), type_: get_u32(zval, ZVAL_TYPE) })) }
+        if classes == 0 && mask | MAY_BE_NULL == MAY_BE_CALLABLE | MAY_BE_NULL {
             let null = if mask & MAY_BE_NULL != 0 { " or null" } else { "" }
             argument_type_error(num, "must be a valid callback$null, $problem")
             return .None
@@ -507,17 +543,13 @@ priv fn read_arg(ex: u64, slot: u64, info: u64, num: u32, strict: bool, direct: 
     let convertible = t != IS_NULL && mask & MAY_BE_SCALAR != 0 && (reference == 0 || get_u64(reference, REFERENCE_SOURCES) == 0)
     if !accepted && !(convertible && Runtime.convert(mask, arg, strict, true)) {
         let given = c_text(Version.type_name(arg).raw())
-        argument_type_error(num, "must be of type ${type_text(mask)}, $given given")
+        argument_type_error(num, "must be of type ${type_text(mask, classes)}, $given given")
         return .None
     }
     if direct { return .Some(ref_data(ex, zval, reference != 0)) }
-    match read_data(zval, 0) {
-        .Ok(v) => .Some(v),
-        .Err(problem) => {
-            argument_type_error(num, problem.text())
-            .None
-        }
-    }
+    let value = read_data(ex, zval, reference != 0, 0)
+    if value is .None { argument_type_error(num, TOO_DEEP) }
+    value
 }
 
 priv fn null_becomes_scalar(mask: u32) -> bool {
@@ -527,7 +559,7 @@ priv fn null_becomes_scalar(mask: u32) -> bool {
 /// PHP still accepts null for a scalar parameter of an internal function, but it is deprecated.
 priv fn null_arg(ex: u64, info: u64, mask: u32, num: u32) -> Option<Data> needs { Runtime, Threads, std.Unsafe } {
     let name = c_text(get_u64(info, 0))
-    let format = c_format("${function_name(ex)}(): Passing null to parameter #$num ($$$name) of type ${type_text(mask)} is deprecated")
+    let format = c_format("${function_name(ex)}(): Passing null to parameter #$num ($$$name) of type ${type_text(mask, get_u64(info, ARG_CLASSES))} is deprecated")
     Runtime.report(E_DEPRECATED, format.view_of())
     // An error handler can throw.
     if has_exception() { return .None }
@@ -544,8 +576,7 @@ priv fn function_name(ex: u64) -> str needs { Runtime, std.Unsafe } {
     let name = std.text.from_utf8_lossy(string_bytes(get_u64(func, FUNC_NAME)).view_of())
     let class = get_u64(func, FUNC_SCOPE)
     if class == 0 { return name }
-    let scope = std.text.from_utf8_lossy(string_bytes(get_u64(class, CLASS_NAME)).view_of())
-    "$scope::$name"
+    "${class_name(class)}::$name"
 }
 
 priv fn argument_type_error(num: u32, message: str) needs { Runtime } {
@@ -561,11 +592,50 @@ priv fn strict_caller(ex: u64) -> bool needs { std.Unsafe } {
     func != 0 && get_u32(func, FUNC_FLAGS) & ACC_STRICT_TYPES != 0
 }
 
-/// A type as PHP writes it.
-fn type_text(mask: u32) -> str {
+/// Whether the type with the bits `mask` and the text of class names at `classes` accepts the object.
+priv fn object_fits(ex: u64, object: u64, mask: u32, classes: u64) -> bool needs { Runtime, std.Unsafe } {
+    let class = get_u64(object, OBJECT_CLASS)
+    let own = get_u64(get_u64(ex, CALL_FUNC), FUNC_SCOPE)
+    if mask & MAY_BE_STATIC != 0 && own != 0 && is_a(class, own) { return true }
+    if classes == 0 { return false }
+    let start = classes
+    loop {
+        let len: u64 = 0
+        while get_u8(start, len) != 0u8 && get_u8(start, len) != 124u8 { len += 1 }
+        let name = read_bytes(start, len)
+        let target = if std.bytes.eq_ignore_ascii_case(name.view_of(), 0, len, "self") { own } else { find_class(name.view_of(), NO_AUTOLOAD) }
+        if target != 0 && is_a(class, target) { return true }
+        if get_u8(start, len) == 0u8 { return false }
+        start += len + 1
+    }
+    false
+}
+
+/// Whether `class` is `parent`, or extends or implements it.
+fn is_a(class: u64, parent: u64) -> bool needs { Runtime, std.Unsafe } {
+    class == parent || Runtime.is_subclass(std.ffi.Ptr.from_raw<u8>(class), std.ffi.Ptr.from_raw<u8>(parent))
+}
+
+/// The class with this name, or 0.
+fn find_class(name: [u8], flags: u32) -> u64 needs { Runtime, std.Unsafe } {
+    let text = Zval { value: new_string(name), type_: IS_STRING_EX, extra: 0 }
+    let found = Runtime.find_class(std.ffi.Ptr.from_raw<u8>(text.value), .None, flags)
+    Runtime.release(mut text)
+    if found is .Some(class) { class.raw() } else { 0 }
+}
+
+fn class_name(class: u64) -> str needs { Runtime, std.Unsafe } {
+    std.text.from_utf8_lossy(string_bytes(get_u64(class, CLASS_NAME)).view_of())
+}
+
+/// A type as PHP writes it. `classes` is the address of the class names, or 0.
+priv fn type_text(mask: u32, classes: u64) -> str needs { Runtime, std.Unsafe } {
     if mask == MAY_BE_ANY { return "mixed" }
     let names = Vec.new<str>()
+    if classes != 0 { names.push(c_text(classes)) }
+    if mask & MAY_BE_STATIC != 0 { names.push("static") }
     if mask & MAY_BE_CALLABLE != 0 { names.push("callable") }
+    if mask & MAY_BE_OBJECT != 0 { names.push("object") }
     if mask & MAY_BE_ARRAY != 0 { names.push("array") }
     if mask & MAY_BE_STRING != 0 { names.push("string") }
     if mask & MAY_BE_LONG != 0 { names.push("int") }
@@ -574,7 +644,7 @@ fn type_text(mask: u32) -> str {
     else if mask & MAY_BE_FALSE != 0 { names.push("false") }
     else if mask & MAY_BE_TRUE != 0 { names.push("true") }
     let null = mask & MAY_BE_NULL != 0
-    if null && names.len() == 1 { return "?${names[0]}" }
+    if null && names.len() == 1 && !std.text.contains(names[0], "|") { return "?${names[0]}" }
     if null { names.push("null") }
     let out = ""
     for name in names {
@@ -591,32 +661,19 @@ priv fn c_text(from: u64) -> str needs { Runtime, std.Unsafe } {
     std.text.from_utf8_lossy(read_bytes(from, len).view_of())
 }
 
-@derive(Copy)
-enum ArrayProblem { Value, Element, Depth }
+const TOO_DEEP: str = "must not contain more than 256 levels of arrays"
 
-fn ArrayProblem.text(p: ArrayProblem) -> str {
-    match p {
-        .Value => "must be of type ${type_text(MAY_BE_DATA)}",
-        .Element => "must contain only null, bool, int, float, string and array values",
-        .Depth => "must not contain more than $MAX_DEPTH levels of arrays",
-    }
-}
-
-/// Copies the zend_array at `from`.
-fn read_array(from: u64, depth: u32) -> Result<Array, ArrayProblem> needs { Runtime, std.Unsafe } {
-    if depth > MAX_DEPTH { return .Err(.Depth) }
+/// Copies the zend_array at `from`. Gives `.None` for too many levels.
+fn read_array(frame: u64, from: u64, keep: bool, depth: u32) -> Option<Array> needs { Runtime, std.Unsafe } {
+    if depth > MAX_DEPTH { return .None }
     let packed = get_u32(from, ARRAY_FLAGS) & FLAG_PACKED != 0
     let data = get_u64(from, ARRAY_DATA)
     let out = Array { items: Vec.with_capacity<Entry>(get_u32(from, ARRAY_COUNT).to_u64()) }
     for i in 0..get_u32(from, ARRAY_USED).to_u64() {
         let at = data + i * if packed { ZVAL_SIZE } else { BUCKET_SIZE }
-        let zval = if get_u8(at, ZVAL_TYPE) == IS_REFERENCE { get_u64(at, 0) + REFERENCE_VAL } else { at }
         // A deleted slot.
-        if get_u8(zval, ZVAL_TYPE) == 0u8 { continue }
-        let value = match read_data(zval, depth) {
-            .Ok(v) => v,
-            .Err(problem) => return .Err(problem),
-        }
+        if get_u8(at, ZVAL_TYPE) == 0u8 { continue }
+        let .Some(value) = read_data(frame, at, keep, depth) else { return .None }
         if packed {
             out.set_int(i.to_i64(), value)
         } else if get_u64(at, BUCKET_STRING) == 0 {
@@ -631,22 +688,18 @@ fn read_array(from: u64, depth: u32) -> Result<Array, ArrayProblem> needs { Runt
         out.started = true
         out.next = if next == std.i64.MAX && out.get_int(next).is_some() { .None } else { .Some(next) }
     }
-    .Ok(out)
+    .Some(out)
 }
 
-/// Copies the value at `zval`, which is inside `depth` arrays. A slot with no value gives `.Null`.
-fn read_data(zval: u64, depth: u32) -> Result<Data, ArrayProblem> needs { Runtime, std.Unsafe } {
+/// Copies the value at `zval`, which is inside `depth` arrays. A slot with no value gives `.Null`. An object
+/// or a resource stays in PHP; `keep` holds it until the call `frame` ends. Gives `.None` for too many levels.
+fn read_data(frame: u64, zval: u64, keep: bool, depth: u32) -> Option<Data> needs { Runtime, std.Unsafe } {
     let t = get_u8(zval, ZVAL_TYPE)
-    if t <= IS_NULL { return .Ok(.Null) }
-    if t == IS_TRUE || t == IS_FALSE { return .Ok(.Bool(t == IS_TRUE)) }
-    if t == IS_LONG { return .Ok(.Int(get_i64(zval, 0))) }
-    if t == IS_DOUBLE { return .Ok(.Float(get_f64(zval, 0))) }
-    if t == IS_STRING { return .Ok(.Str(string_bytes(get_u64(zval, 0)))) }
-    if t != IS_ARRAY { return .Err(if depth == 0 { .Value } else { .Element }) }
-    match read_array(get_u64(zval, 0), depth + 1) {
-        .Ok(a) => .Ok(.Array(a)),
-        .Err(problem) => .Err(problem),
-    }
+    if t == IS_REFERENCE { return read_data(frame, get_u64(zval, 0) + REFERENCE_VAL, true, depth) }
+    if t == IS_STRING { return .Some(.Str(string_bytes(get_u64(zval, 0)))) }
+    if t != IS_ARRAY { return .Some(ref_data(frame, zval, keep)) }
+    let .Some(a) = read_array(frame, get_u64(zval, 0), keep, depth + 1) else { return .None }
+    .Some(.Array(a))
 }
 
 /// The zval of `value`, which PHP owns.
@@ -709,8 +762,8 @@ fn read_bytes(from: u64, len: u64) -> Vec<u8> needs { Runtime, std.Unsafe } {
     out
 }
 
-/// Writes `value` to the result zval, or throws. `mask` is the declared result type.
-priv fn give_back(ex: u64, ret: u64, mask: u32, value: Value) needs { Runtime, std.Unsafe } {
+/// Writes `value` to the result zval, or throws. `fits` is false if it does not agree with the result type.
+priv fn give_back(ex: u64, ret: u64, fits: bool, value: Value) needs { Runtime, std.Unsafe } {
     match value {
         .BadArg { arg, message } => {
             let format = c_format(message)
@@ -723,7 +776,7 @@ priv fn give_back(ex: u64, ret: u64, mask: u32, value: Value) needs { Runtime, s
         }
         _ => {}
     }
-    if value_mask(value) & mask == 0 {
+    if !fits {
         throw_error("${function_name(ex)}(): The extension returned a value of a wrong type")
         return
     }
@@ -880,7 +933,8 @@ priv fn class_table(c: Class) -> u64 needs { Runtime, std.Unsafe } {
         let at = properties + i * PROPERTY_SIZE
         set_u64(at, 0, permanent_text(c.properties[i].param.name))
         set_u64(at, PROPERTY_LEN, c.properties[i].param.name.len())
-        set_u32(at, PROPERTY_MASK, c.properties[i].param.types)
+        set_u32(at, PROPERTY_MASK, c.properties[i].param.types | if c.properties[i].param.classes != "" { TYPE_NAME } else { 0u32 })
+        set_u64(at, PROPERTY_CLASSES, permanent_text(c.properties[i].param.classes))
         set_u32(at, PROPERTY_ACCESS, if c.properties[i].private { ACC_PRIVATE } else { ACC_PUBLIC })
         put_default(defaults + i * DEFAULT_SIZE, c.properties[i].param)
     }
@@ -986,10 +1040,28 @@ priv fn register_class(record: u64) needs { Runtime, Pointers, std.Unsafe } {
         let at = get_u64(header, 0) + i * PROPERTY_SIZE
         let name = interned_string(get_u64(at, 0), get_u64(at, PROPERTY_LEN))
         let default = default_zval(get_u64(header, HEADER_DEFAULTS) + i * DEFAULT_SIZE)
-        let type_ = ZendType { class: 0, mask: get_u32(at, PROPERTY_MASK), extra: 0 }
+        let type_ = property_type(get_u32(at, PROPERTY_MASK), get_u64(at, PROPERTY_CLASSES))
         let access = get_u32(at, PROPERTY_ACCESS).to_i32()
         let _ = Runtime.declare_property(class, std.ffi.Ptr.from_raw<u8>(name), mut default, access, .None, move type_)
     }
+}
+
+/// The type of a property, with the class names in the text at `classes`.
+priv fn property_type(mask: u32, classes: u64) -> ZendType needs { Runtime, Pointers, std.Unsafe } {
+    if mask & TYPE_NAME == 0 { return ZendType { class: 0, mask, extra: 0 } }
+    let names = std.text.split(c_text(classes), "|")
+    if names.len() == 1 { return ZendType { class: class_text(names[0]), mask, extra: 0 } }
+    let list = permanent(TYPE_LIST + names.len() * TYPE_SIZE)
+    set_u32(list, 0, names.len().to_u32())
+    for i in 0..names.len() {
+        set_u64(list, TYPE_LIST + i * TYPE_SIZE, class_text(names[i]))
+        set_u32(list, TYPE_LIST + i * TYPE_SIZE + 8, TYPE_NAME)
+    }
+    ZendType { class: list, mask: (mask ^ TYPE_NAME) | TYPE_UNION, extra: 0 }
+}
+
+priv fn class_text(name: str) -> u64 needs { Runtime, Pointers, std.Unsafe } {
+    interned_string(permanent_text(name), name.len())
 }
 
 /// The zval of a Default record, for a class. A property without a default value gets no value.
@@ -1006,17 +1078,23 @@ priv fn interned_string(from: u64, len: u64) -> u64 needs { Runtime, Pointers, s
     Pointers.intern(get_u64(Runtime.intern_pointer().raw(), 0), std.ffi.Ptr.from_raw<u8>(from), std.ffi.CSize.from_u64(len), true).raw()
 }
 
+/// PHP makes a class name for reflection from the text of the names.
+priv fn set_type(info: u64, mask: u32, classes: str) needs { Runtime, std.Unsafe } {
+    if classes != "" { set_u64(info, ARG_CLASSES, permanent_text(classes)) }
+    set_u32(info, ARG_MASK, if classes != "" { mask | TYPE_CLASS_TEXT } else { mask })
+}
+
 /// A zend_internal_arg_info table. Entry 0 holds the number of required arguments and the result type.
-priv fn arg_table(params: Vec<Param>, result: u32) -> u64 needs { Runtime, std.Unsafe } {
+priv fn arg_table(params: Vec<Param>, result: Types) -> u64 needs { Runtime, std.Unsafe } {
     let table = permanent((params.len() + 1) * ARG_SIZE)
     set_u64(table, 0, required_count(params))
-    set_u32(table, ARG_MASK, result)
+    set_type(table, result.bits, result.classes)
     for i in 0..params.len() {
         let at = table + (i + 1) * ARG_SIZE
         set_u64(at, 0, permanent_text(params[i].name))
         let by_ref = if params[i].by_ref { ARG_BY_REF } else { 0u32 }
         let variadic = if params[i].variadic { ARG_VARIADIC } else { 0u32 }
-        set_u32(at, ARG_MASK, params[i].types | by_ref | variadic)
+        set_type(at, params[i].types | by_ref | variadic, params[i].classes)
         if params[i].default is .Some(v) { set_u64(at, ARG_DEFAULT, permanent_text(php_literal(v))) }
     }
     table

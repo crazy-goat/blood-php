@@ -13,7 +13,8 @@ function work(): void {
     need((string) $o === "l$i: " . ($i + 2) && $p->history() === [$i, $i + 2] && unserialize(serialize($p)) == $p, 'class');
     need((new BloodBag)->items === [] && (new Blood\Counter)->label === 'none', 'class defaults');
     try { types_int("x$i"); need(false, 'no TypeError'); } catch (TypeError) {}
-    try { types_array([new stdClass]); need(false, 'no TypeError'); } catch (TypeError) {}
+    $o = new stdClass; need(types_array([$o]) === [$o] && Types\create('ArrayObject', [$i])[0] === $i, 'objects');
+    try { Types\object2($o); need(false, 'no TypeError'); } catch (TypeError) {}
 }
 class Text { function __construct(public Closure $f) {} function __toString(): string { return ($this->f)(); } }
 $n = (int) ($_GET['n'] ?? 1);

@@ -52,8 +52,9 @@ same('no function', attempt(fn() => Types\call_name('no_such')), attempt(fn() =>
 same('wrong type', attempt(fn() => Types\call_name('strlen', [])), attempt(fn() => strlen([])));
 same('too few', attempt(fn() => Types\call_name('strlen')), attempt(fn() => \call_user_func('strlen')));
 same('weak types', Types\call_name('strlen', 12345), 5);
-same('object result', attempt(fn() => Types\call_name('date_create')), 'Error: date_create(): The result must be of type array|string|int|float|bool|null');
-same('object result', attempt(fn() => Types\map(fn($x) => [new Helper], [1])), 'Error: callback(): The result must contain only null, bool, int, float, string and array values');
+$deep = []; for ($i = 1; $i < 300; $i++) $deep = [$deep];
+same('deep result', attempt(fn() => Types\map(fn($x) => $deep, [1])), 'Error: callback(): The result must not contain more than 256 levels of arrays');
+$o = new Helper; same('object result', [Types\map(fn($x) => [$o], [1]), Types\call_name('date_create', '2020-01-02')->format('Y')], [[[$o]], '2020']);
 $array = range(1, 1000);
 same('large array', Types\call_name('array_sum', $array), 500500);
 function &reference(): array { static $a = [1, 2]; return $a; }
@@ -70,7 +71,7 @@ same('usort with an exception', attempt(fn() => Types\sort_by($list, fn() => thr
 same('preg_replace_callback_array', Types\replace_all('baab a', fn($m) => strlen($m[0])), ['b2b 1', 2]);
 function make_object(&$x) { $x = new Helper; }
 $x = 1;
-same('object by reference', attempt(function () use (&$x) { return Types\call_refs('Test\make_object', $x); }), 'Error: Test\make_object(): The new value of argument #1 must be of type array|string|int|float|bool|null');
+Types\call_refs('Test\make_object', $x); same('object by reference', $x::class, Helper::class);
 $warnings = []; $a = [2, 1]; Types\call_name('sort', $a);
 same('no reference', [$a, $warnings], [[2, 1], ['sort(): Argument #1 ($array) must be passed by reference, value given']]);
 

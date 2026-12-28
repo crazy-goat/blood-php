@@ -63,7 +63,7 @@ foreach (['true', 'false', 'array|int|null'] as $type) {
     same("null for $type", attempt(fn() => "Types\\union$i"(null)), attempt(fn() => "union$i"(null)));
 }
 foreach ([new stdClass, STDOUT] as $v) {
-    same('object for mixed', attempt(fn() => Types\union13($v))[0], ['TypeError', 'Argument #1 ($v) must be of type array|string|int|float|bool|null']);
+    same('object for mixed', Types\union13($v), $v);
 }
 
 // A typed property that uses the variable.

@@ -48,6 +48,10 @@ SAME(offsetof(zend_function, common.scope), 16);
 SAME(offsetof(zend_class_entry, name), 8);
 SAME(offsetof(zend_class_entry, ce_flags), 28);
 SAME(offsetof(zend_object, properties_table), 40);
+SAME(offsetof(zend_object, ce), 16);
+SAME(offsetof(zend_object, handlers), 24);
+SAME(ZEND_PROPERTY_ISSET, 0);
+SAME(IS_OBJECT_EX, 776);
 SAME(offsetof(zend_string, gc.refcount), 0);
 SAME(offsetof(zend_string, gc.u.type_info), 4);
 SAME(offsetof(zend_string, h), 8);
@@ -75,7 +79,16 @@ SAME(IS_LONG, 4);
 SAME(IS_DOUBLE, 5);
 SAME(IS_STRING, 6);
 SAME(IS_ARRAY, 7);
+SAME(IS_OBJECT, 8);
 SAME(IS_REFERENCE, 10);
+SAME(MAY_BE_OBJECT, 256);
+SAME(MAY_BE_STATIC, 32768);
+SAME(offsetof(zend_internal_arg_info, type), 8);
+SAME(_ZEND_TYPE_MAY_BE_MASK, 262143);
+SAME(_ZEND_TYPE_NAME_BIT, 16777216);
+SAME(_ZEND_TYPE_LIST_BIT | _ZEND_TYPE_UNION_BIT, 4456448);
+SAME(offsetof(zend_type_list, types), 8);
+SAME(ZEND_FETCH_CLASS_NO_AUTOLOAD, 128);
 SAME(GC_STRING, 22);
 SAME(MAY_BE_NULL, 2);
 SAME(MAY_BE_FALSE, 4);
@@ -121,8 +134,18 @@ int main(void)
     U64("CLASS_FUNCTIONS", offsetof(zend_class_entry, info.internal.builtin_functions));
     printf("/// The type of a zval with a reference.\n");
     U32("IS_REFERENCE_EX", IS_REFERENCE_EX);
+    printf("/// The flag of a type with the text of class names.\n");
+#if PHP_VERSION_ID >= 80300
+    U32("TYPE_CLASS_TEXT", _ZEND_TYPE_LITERAL_NAME_BIT);
+#else
+    U32("TYPE_CLASS_TEXT", _ZEND_TYPE_NAME_BIT);
+#endif
     printf("/// zend_executor_globals.exception\n");
     U64("GLOBALS_EXCEPTION", offsetof(zend_executor_globals, exception));
+    printf("/// zend_object_handlers.has_property\n");
+    U64("HANDLERS_HAS_PROPERTY", offsetof(zend_object_handlers, has_property));
+    printf("/// zend_executor_globals.fake_scope\n");
+    U64("GLOBALS_SCOPE", offsetof(zend_executor_globals, fake_scope));
     printf("/// zend_executor_globals.current_execute_data\n");
     U64("GLOBALS_CALL", offsetof(zend_executor_globals, current_execute_data));
     printf("\n/// PHP refuses the module if this is not the same text as its own.\n");

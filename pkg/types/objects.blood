@@ -1,0 +1,147 @@
+namespace types
+
+/// The functions and the classes for tests/objects.php. That file has the same functions in PHP.
+fn objects(mut m: php.Module) needs { php.Php } {
+    // tests/objects.php has the same list.
+    let number: u64 = 0
+    for t in [
+        "object", "?object", "DateTimeInterface", "?\\DateTime", "DateTime|\\stdClass|null", "Countable|int", "\\stdClass|string", "Test\\Missing|array",
+        "iterable", "?iterable", "Closure|bool", "object|string|null", "callable|DateTime", "float|\\datetimezone",
+    ] {
+        m.function("Types\\object$number($t v): mixed", same)
+        m.function("Types\\give$number(mixed v): $t", same)
+        m.direct_function("Types\\direct_object$number($t v): mixed", same)
+        number += 1
+    }
+    m.function("Types\\get(object o, string name): mixed", get)
+    m.direct_function("Types\\get_direct(object o, string name): mixed", get_direct)
+    m.function("Types\\has(object o, string name): bool", has)
+    m.function("Types\\set(object o, string name, mixed value): bool", set)
+    m.function("Types\\remove(object o, string name): bool", remove)
+    m.function("Types\\class_of(object o): string", class_of)
+    m.function("Types\\is(mixed v, string class): bool", is_class)
+    m.function("Types\\invoke(object o, string name, mixed ...args): mixed", invoke)
+    m.function("Types\\invoke_refs(object o, string name, mixed &...args): mixed", invoke_refs)
+    m.function("Types\\create(string class, mixed ...args): object", create)
+    m.function("Types\\method_of(object o, string name): callable", method_of)
+    m.function("Types\\not_an_object(mixed v): mixed", not_an_object)
+    m.function("Types\\count_all(array list): int", count_all)
+    m.class("Types\\Node", node)
+}
+
+fn name_of(args: php.Args) -> str { std.text.from_utf8_lossy(args.bytes(1)) }
+
+fn after_two(args: php.Args) -> Vec<php.Data> {
+    let out = Vec.new<php.Data>()
+    for i in 2..args.len() { out.push(copy(args.items[i])) }
+    out
+}
+
+fn get(mut args: php.Args) -> php.Value needs { php.Php } { result(args.ref(0).property(name_of(args))) }
+
+fn get_direct(mut args: php.Args) -> php.Value needs { php.Php } {
+    result(args.ref(0).property_direct(std.text.from_utf8_lossy(args.ref(1).bytes().view_of())))
+}
+
+fn has(mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(v) = args.ref(0).has_property(name_of(args)) else { return .Thrown }
+    .Bool(v)
+}
+
+fn set(mut args: php.Args) -> php.Value needs { php.Php } {
+    let value = copy(args.items[2])
+    if !args.ref(0).set_property(name_of(args), value) { return .Thrown }
+    .Bool(true)
+}
+
+fn remove(mut args: php.Args) -> php.Value needs { php.Php } {
+    if !args.ref(0).unset_property(name_of(args)) { return .Thrown }
+    .Bool(true)
+}
+
+fn class_of(mut args: php.Args) -> php.Value needs { php.Php } { .Str(std.bytes.of_str(args.ref(0).class_name())) }
+
+fn is_class(mut args: php.Args) -> php.Value needs { php.Php } {
+    match args.items[0] {
+        .Ref(r) => .Bool(r.is_a(name_of(args))),
+        _ => .Bool(false),
+    }
+}
+
+fn invoke(mut args: php.Args) -> php.Value needs { php.Php } { result(args.ref(0).call(name_of(args), after_two(args))) }
+
+fn invoke_refs(mut args: php.Args) -> php.Value needs { php.Php } {
+    let values = after_two(args)
+    let out = args.ref(0).method(name_of(args)).call_refs(mut values)
+    for i in 0..values.len() { args.set(i + 2, copy(values[i])) }
+    result(out)
+}
+
+fn create(mut args: php.Args) -> php.Value needs { php.Php } {
+    let values = Vec.new<php.Data>()
+    for i in 1..args.len() { values.push(copy(args.items[i])) }
+    let .Some(made) = php.new_object(std.text.from_utf8_lossy(args.bytes(0)), values) else { return .Thrown }
+    .Ref(made)
+}
+
+fn method_of(mut args: php.Args) -> php.Value { .Callable(args.ref(0).method(name_of(args))) }
+
+fn not_an_object(mut args: php.Args) -> php.Value needs { php.Php } { result(args.ref(0).property("x")) }
+
+/// The sum of `count()` for the objects in the list.
+fn count_all(mut args: php.Args) -> php.Value needs { php.Php } {
+    let sum: i64 = 0
+    for e in args.array(0).items {
+        let .Ref(o) = e.value else { continue }
+        let .Some(.Int(n)) = o.call("count", []) else { return .Thrown }
+        sum += n
+    }
+    .Int(sum)
+}
+
+fn node(mut c: php.Class) needs { php.Php } {
+    c.property("private ?self next = null")
+    c.property("DateTimeInterface|\\Countable|int value = 0")
+    c.property("?\\stdClass data = null")
+    c.property("private int secret = 7")
+    c.method("link(self next): static", node_link)
+    c.method("next(): ?self", node_next)
+    c.method("chain(callable f): static", node_chain)
+    c.method("peek(self other): int", node_peek)
+    c.method("break_type(mixed v): void", node_break)
+    c.direct_method("live(callable f): mixed", node_live)
+    c.static_method("make(int value): static", node_make)
+    c.static_method("wrong(mixed v): static", same)
+}
+
+fn node_link(mut this: php.Object, mut args: php.Args) -> php.Value {
+    this.set(0, copy(args.items[0]))
+    .Ref(this.object())
+}
+
+fn node_next(mut this: php.Object, mut _args: php.Args) -> php.Value { result(.Some(copy(this.get(0)))) }
+
+fn node_chain(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(_) = args.callable(0).call([.Ref(this.object())]) else { return .Thrown }
+    .Ref(this.object())
+}
+
+/// A method can read the private properties of a different object of its class.
+fn node_peek(mut _this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } { result(args.ref(0).property("secret")) }
+
+fn node_break(mut this: php.Object, mut args: php.Args) -> php.Value {
+    this.set(1, copy(args.items[0]))
+    .Null
+}
+
+/// The value after a callback that changes the object.
+fn node_live(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(_) = args.callable(0).call([]) else { return .Thrown }
+    result(this.object().property("value"))
+}
+
+fn node_make(mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(made) = php.new_object("Types\\Node", []) else { return .Thrown }
+    if !made.set_property("value", .Int(args.int(0))) { return .Thrown }
+    .Ref(made)
+}

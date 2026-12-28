@@ -38,8 +38,9 @@ $s = "ab\0cd";
 same('part', [Types\direct_part($s, 1, 4), Types\direct_part($s, 5, 5), Types\direct_part($s, 0, 5)], ["b\0c", '', $s]);
 foreach ([[2, 1], [0, 6], [6, 6]] as [$from, $to]) same("part $from $to", attempt(fn() => Types\direct_part($s, $from, $to)), 'Error: Types\direct_part(): Blood trap: assertion_failed');
 same('copy', [Types\direct_copy($s), Types\direct_copy([1, ['a' => $s]])], [$s, [1, ['a' => $s]]]);
-same('copy of an object', substr((string) attempt(fn() => Types\direct_copy([new \stdClass])), 0, 16), 'Error: The array');
-same('copy of an object', substr((string) attempt(fn() => Types\direct_copy(new \stdClass)), 0, 16), 'Error: The value');
+$o = new \stdClass; same('copy of an object', [Types\direct_copy($o), Types\direct_copy([$o])], [$o, [$o]]);
+$deep = []; for ($i = 1; $i < 300; $i++) $deep = [$deep];
+same('copy of a deep array', attempt(fn() => Types\direct_copy($deep)), 'Error: The array must not contain more than 256 levels of arrays');
 
 // A change does not reach the array of the caller.
 $a = [1, 'k' => text('old')]; $before = $a; $alias = $a; $want = $a; $want['k'] = 'new'; $want[] = 7;
@@ -99,7 +100,7 @@ $run = function () use ($f) {
         if (!$ok) fail('values', $i, null);
         Types\direct_change($a, $a); Types\direct_change_ref($a, $t); Types\direct_self(); Types\direct_old_element($t); Types\direct_find($a, "k$i"); Types\direct_copy($a);
         Types\direct_named(...['n' . $i => $t]); Types\direct_defaults(); Types\direct_after(function () use (&$v) { $v = null; }, $v); Types\direct_call('strrev', $t);
-        attempt(fn() => Types\direct_trap($a)); attempt(fn() => Types\direct_map(fn() => throw new Exception($t), $a)); attempt(fn() => Types\direct_copy([$o]));
+        attempt(fn() => Types\direct_trap($a)); attempt(fn() => Types\direct_map(fn() => throw new Exception($t), $a)); Types\direct_copy([$o]);
         attempt(fn() => Types\direct_change([PHP_INT_MAX => $t], $t));
     }
     gc_collect_cycles();
