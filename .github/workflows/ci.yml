@@ -26,7 +26,8 @@ jobs:
           persist-credentials: false
       - name: Install Blood and ruff
         run: |
-          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD_VERSION"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/blood.sh" https://blood-lang.org/install.sh
+          sh "$RUNNER_TEMP/blood.sh" --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           pipx install "ruff==$RUFF_VERSION"
       - run: bin/lint.sh
@@ -48,7 +49,8 @@ jobs:
           persist-credentials: false
       - name: Install Blood
         run: |
-          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD_VERSION"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/blood.sh" https://blood-lang.org/install.sh
+          sh "$RUNNER_TEMP/blood.sh" --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: tests/matrix.sh "$VERSION-nts" "$VERSION-zts"
         env:
@@ -68,7 +70,8 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy php-cli php-dev php-fpm
-          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD_VERSION"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/blood.sh" https://blood-lang.org/install.sh
+          sh "$RUNNER_TEMP/blood.sh" --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: tests/run.sh "$(ls /usr/sbin/php-fpm*)"
       - run: python3 tests/docs.py

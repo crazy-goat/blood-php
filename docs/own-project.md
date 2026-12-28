@@ -75,7 +75,8 @@ FROM php:${PHP} AS build
 ARG BLOOD=0.0.25
 # Blood needs Clang 16 or newer.
 RUN apt-get update -q && apt-get install -qy --no-install-recommends clang lld
-RUN curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD"
+RUN curl -fsSL --retry 5 --retry-all-errors -o /blood.sh https://blood-lang.org/install.sh \
+    && sh /blood.sh --version "$BLOOD"
 ENV PATH="/root/.blood/bin:${PATH}"
 WORKDIR /src
 COPY . .
