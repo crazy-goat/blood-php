@@ -68,7 +68,7 @@ class Fpm:
         with open(f"{work}/fpm.conf", "w") as f:
             f.write(
                 f"[global]\nerror_log={log}\ndaemonize=no\n[www]\nlisten={sock}\npm=static\npm.max_children={children}\ncatch_workers_output=yes\n"
-                "php_admin_value[blood_types.int]=4K\nphp_admin_value[blood_types.system]=pool\nphp_value[blood_types.positive]=9\n"
+                "php_admin_value[blood_types.int]=4K\nphp_value[blood_types.system]=pool\nphp_value[blood_types.positive]=9\n"
             )
         args = [fpm, "-n", "-F", "-y", f"{work}/fpm.conf"]
         if os.geteuid() == 0:

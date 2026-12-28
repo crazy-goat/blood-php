@@ -17,15 +17,17 @@ demo.limit = 2K
 
 The default value gives the type: `.Int`, `.Float`, `.Bool` or `.Str`. A word before the name says where the setting can change:
 
-| Name | `php.ini`, `php -d`, `php_admin_value` | `.user.ini`, `php_value` | `ini_set` |
+| Name | `php.ini`, `php -d`, a PHP-FPM pool | `.user.ini` | `ini_set` |
 | --- | --- | --- | --- |
 | `"demo.limit"` | yes | yes | yes |
 | `"perdir demo.limit"` | yes | yes | no |
 | `"system demo.limit"` | yes | no | no |
 
+- In a PHP-FPM pool, `php_value` and `php_admin_value` change each setting. `ini_set` cannot change a setting from `php_admin_value`.
 - Start the names with the name of your extension and a dot.
 - PHP shows a warning for an `int` that is not a number, and uses the number at its start, or 0.
 - If the check of `m.checked_setting` gives `false`, `ini_set` gives `false` and the old value stays. At the start, PHP uses the default value and shows no message.
+- If the check traps, PHP also refuses the value, and shows a warning with the cause.
 - PHP can run the check before the first request. So the check gets only the value, and must not call PHP.
 
 ## Read settings

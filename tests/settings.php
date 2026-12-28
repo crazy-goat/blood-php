@@ -32,6 +32,10 @@ if (function_exists('Types\settings')) {
     foreach (['1.5' => 1.5, '-2e3' => -2000.0, 'x' => 0.0, '7' => 7.0] as $text => $x) { ini_set('blood_types.float', $text); $check(Types\settings()[1], $x, "float $text"); }
     foreach (['on' => true, 'yes' => true, 'TRUE' => true, '1' => true, 'off' => false, '' => false, 'no' => false, '0' => false] as $text => $b) { ini_set('blood_types.bool', $text); $check(Types\settings()[2], $b, "bool $text"); }
     ini_set('blood_types.text', "ż\0x"); $check(Types\settings()[4], "ż\0x", 'text');
+    // A check that traps refuses the value and shows a warning.
+    $check([@ini_set('blood_types.short', 'trap'), ini_get('blood_types.short'), preg_match('/^The check of the setting blood_types.short failed: Blood trap: assertion_failed in types:types.settings/', error_get_last()['message'])], [false, 'abc', 1], 'a check that traps');
+    $out = shell_exec("$run -n -d blood_types.short=trap -r " . escapeshellarg('echo ini_get("blood_types.short"), "\nend";') . ' 2>&1');
+    $check([str_contains($out, 'Warning: The check of the setting blood_types.short failed: Blood trap'), str_ends_with($out, "abc\nend")], [true, true], "a trap at the start: $out");
     ini_set('precision', '9'); $check(Types\setting_int('precision'), 9, 'a setting of PHP');
     $check([Types\has_setting('precision'), Types\has_setting('no.setting'), Types\has_setting('')], [true, false, false], 'has_setting');
     try { Types\setting_int('no.setting'); $check(1, 0, 'unknown setting'); } catch (Error $e) { $check(str_contains($e->getMessage(), 'Blood trap: assertion_failed'), true, 'unknown setting'); }

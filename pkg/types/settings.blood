@@ -11,7 +11,10 @@ fn settings(mut m: php.Module) needs { php.Php } {
     m.setting("perdir blood_types.folder", .Int(-1))
     m.setting("system blood_types.system", text("fixed"))
     m.checked_setting("blood_types.positive", .Int(5)) { value => value.int() > 0 }
-    m.checked_setting("blood_types.short", text("abc")) { value => value.bytes().len() <= 3 }
+    m.checked_setting("blood_types.short", text("abc")) { value =>
+        assert value.bytes() != std.bytes.of_str("trap")
+        value.bytes().len() <= 3
+    }
     m.info("Library", "Blood & PHP 100%")
     m.function("Types\\settings(): array", all_settings)
     m.function("Types\\setting_int(string name): int", one_setting)
