@@ -37,8 +37,8 @@ if (PHP_VERSION_ID >= 80500) $code .= 'class Shared {
 eval($code);
 
 // Reflection: the constants, the methods and the properties.
-// A message of PHP can have the internal name of a protected property, with "\0*\0".
-$clean = fn(string $text) => str_replace(['Types\\', 'Plain\\', 'self', 'parent', "\0*\0"], ['', '', 'Model', 'Model', ''], $text);
+// A message of PHP can have the internal name of a protected property, "\0*\0inner". PHP 8.5 shows only the part before the first "\0".
+$clean = fn(string $text) => str_replace(['Types\\', 'Plain\\', 'self', 'parent', "\0*\0"], ['', '', 'Model', 'Model', ''], str_replace('Shared::$ from', 'Shared::$inner from', $text));
 $classes = ['Naming', 'Model', 'Child', 'Magic', 'MagicChild', ...PHP_VERSION_ID >= 80400 ? ['Account'] : [], ...PHP_VERSION_ID >= 80500 ? ['Shared', 'SharedChild'] : []];
 $show = function (string $name) use ($clean) {
     $class = new ReflectionClass($name); $out = [$class->isAbstract(), $class->isInstantiable()];
@@ -86,7 +86,8 @@ foreach (['Types', 'Plain'] as $n) {
         }
     }
     eval("class {$n}Magic extends $n\\MagicChild { static function __callStatic(string \$name, array \$args): mixed { return [\$name, \$args]; } static function __set_state(array \$data): object { return (object) \$data; } }");
-    $magic = "{$n}Magic"; $out['magic'] = [$magic::any(1, 'b'), (array) $magic::__set_state(['a' => 1]), $error(fn() => "$n\\Magic"::any()), $error(fn() => "$n\\Magic"::__set_state([]))];
+    // PHP 8.2 runs the abstract method of a class in PHP code, and then the result is missing.
+    $magic = "{$n}Magic"; $out['magic'] = [$magic::any(1, 'b'), (array) $magic::__set_state(['a' => 1]), $n === 'Plain' && PHP_VERSION_ID < 80300 ? 'Error: Cannot call abstract method Magic::__callStatic()' : $error(fn() => "$n\\Magic"::any()), $error(fn() => "$n\\Magic"::__set_state([]))];
     if (PHP_VERSION_ID >= 80500) {
         foreach (['Shared::put', 'SharedChild::put', 'SharedChild::put_child', 'SharedOther::put_other'] as $method) {
             foreach (['total', 'part', 'inner'] as $k => $name) {
