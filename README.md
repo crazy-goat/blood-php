@@ -155,6 +155,7 @@ PHP continues after a trap, but the memory of that call stays in use until the p
 
 - Inheritance, interfaces, and objects as arguments or results are not supported.
 - A call is slower than a call to a C extension. The package copies all arguments. For a method, it also copies all properties of the object.
+- PHP cannot interrupt a call to an extension. If a call continues for more than 2 seconds after `max_execution_time`, PHP stops the process. The setting `hard_timeout` changes these 2 seconds. This is also true for C extensions.
 - PHP-FPM workers keep the memory of traps. Set `pm.max_requests`, so that PHP-FPM starts new workers from time to time.
 
 ## Build for Linux on macOS

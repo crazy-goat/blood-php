@@ -39,7 +39,8 @@ switch ($_GET['action']) {
         break;
     case 'exit': blood_reverse(new Text(function () { echo 'exited'; exit; })); need(false, 'no exit');
     case 'fatal': blood_reverse(new Text(function () { ini_set('memory_limit', '3M'); return str_repeat('x', 50 << 20); })); need(false, 'no fatal error');
-    case 'timeout': set_time_limit(1); $s = str_repeat('a', 45000); blood_levenshtein($s, strrev($s) . 'b'); for (;;);
+    // Each call is short, because PHP stops the process if one call continues for 2 s after the limit (hard_timeout).
+    case 'timeout': set_time_limit(1); $s = str_repeat('a', 10000); for (;;) blood_levenshtein($s, $s . 'b');
 }
 work();
 echo 'OK ', getmypid();
