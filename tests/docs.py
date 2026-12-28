@@ -56,7 +56,8 @@ added = (
     + '    m.class("Demo\\\\Counter", counter)\n'
     + '    m.class("Demo\\\\Ticket", ticket)\n'
     + '    m.class("final Demo\\\\HttpError", http_error)\n'
-    + textwrap.indent(blocks("docs/constants.md", "blood")[0], "    ")
+    + '    m.class("Demo\\\\Account", account)\n'
+    + textwrap.indent("".join(blocks("docs/constants.md", "blood")), "    ")
 )
 parts = [
     head,
@@ -92,16 +93,18 @@ parts = [
     streams[2],
     *blocks("docs/arrays.md", "blood"),
     *blocks("docs/classes.md", "blood"),
+    *blocks("docs/php-versions.md", "blood"),
 ]
-# A mistake in the description must stop PHP with a message. The first two messages are in the documentation.
+# A mistake in the description must stop PHP with a message.
 broken_starts = {
     'm.function("demo_repeat(strin text): string", repeat)': (
         '"demo_repeat(strin text): string": the package does not know the type strin here; for a class, write \\strin'
     ),
-    'm.constant("DEMO_LIST", .Array(php.Array.new()))': '"DEMO_LIST": a constant cannot be an array',
     'm.class("Broken", broken)': 'class Broken: "n()": the result type is missing',
     "let _ = php.new_ref()": "Blood trap: assertion_failed in php:php.current_call",
-    'm.constant("DEMO_CALL", .Callable(php.function("strlen")))': '"DEMO_CALL": a constant cannot be a callable',
+    'm.constant("DEMO_CALL", .Callable(php.function("strlen")))': (
+        '"DEMO_CALL": a constant must be null, a bool, a number, a string or an array of them'
+    ),
     "assert false": "Blood trap: assertion_failed in demo:demo.describe at ",
     'm.exception("Bad", "")': '"Bad": an exception class must have a parent',
     'm.class("final abstract Bad", counter)': '"final abstract Bad": abstract and final are not possible together',
@@ -120,7 +123,18 @@ for member, cause in {
     'static_property("readonly int a")': '"readonly int a": the modifier readonly is not possible here',
     'constant("final private A", .Null)': '"final private A": a private constant cannot be final',
     'constant("Class", .Null)': '"Class": a constant cannot have the name class',
-    'constant("A", .Array(php.Array.new()))': '"A": a constant must be null, a bool, a number or a string',
+    'constant("A", .Array(php.Array { items: [php.Entry { key: .Int(0), value: .Callable(php.function("strlen")) }] }))': (
+        '"A": a constant must be null, a bool, a number, a string or an array of them'
+    ),
+    'constant("int A", .Null)': '"int A": the value has a different type',
+    'constant("int|string A", .Float(1.0))': '"int|string A": the value has a different type',
+    'constant("self A", .Null)': '"self A": the value has a different type',
+    'constant("callable A", .Null)': '"callable A": a constant cannot have the type callable',
+    'constant("int A B", .Int(1))': '"int A B": unexpected text: B',
+    'constant("?parent A", .Null)': '"A": the class has no parent',
+    'property("final private int a")': '"final private int a": a private property cannot be final',
+    'property("private protected(set) int a")': ('"private protected(set) int a": a write cannot have a weaker visibility than a read'),
+    'property("private(get) int a")': '"private(get) int a": write private(set) for the visibility of a write',
     'method("f(self|Bad a): int", add)': '"f": a type in self|Bad is redundant',
     'method("f((self&Countable)|\\\\bad a): int", add)': '"f": a type in self&Countable|bad is redundant',
     'method("f(): self&Bad", add)': '"f": the type Bad is redundant',
@@ -128,6 +142,31 @@ for member, cause in {
     'extends("")': '"extends": the name of the parent is missing',
 }.items():
     broken_starts[f'm.class("Bad") {{ c => c.{member} }}'] = f"class Bad: {cause}"
+# A class and its child.
+for parent, child, cause in (
+    (
+        'constant("?int A", .Int(1))',
+        'constant("string A", .Str(Vec.new<u8>()))',
+        "the constant A has a type that the parent does not allow",
+    ),
+    ('constant("int A", .Int(1))', 'constant("A", .Int(1))', "the constant A has a type that the parent does not allow"),
+    ('constant("final int A", .Int(1))', 'constant("int A", .Int(1))', "the constant A of the parent is final"),
+    ('property("final int a")', 'property("int a")', "the property a of the parent cannot change"),
+    ('property("private(set) int a")', 'property("int a")', "the property a of the parent cannot change"),
+    (
+        'property("protected(set) int a")',
+        'property("private(set) int a")',
+        "the property a has a stricter visibility for a write than in the parent",
+    ),
+    ('property("int a")', 'property("protected(set) int a")', "the property a has a stricter visibility for a write than in the parent"),
+    ('method("f(): int", add)', 'abstract_method("static f(): int")', "the method f of the parent is not abstract"),
+):
+    code = f"""m.class("Base") {{ c => c.{parent} }}
+    m.class("abstract Child") {{ c =>
+        c.extends("Base")
+        c.{child}
+    }}"""
+    broken_starts[code] = f"class Child: {cause}"
 broken_starts['m.class("readonly Bad") { c => c.static_property("int a") }'] = (
     'class Bad: "int a": a readonly class cannot have a static property'
 )
@@ -420,6 +459,8 @@ test += "$m = new ReflectionMethod('Demo\\Users', 'list'); echo $m->getAttribute
 test += "echo json_encode(demo_login('Ada', 'long password'));"
 test += "echo (new ReflectionClassConstant('Demo\\Users', 'MAX'))->getAttributes()[0]->getArguments()[0];"
 want += "/users/listtrueuse Demo\\LIMIT"
+test += "echo json_encode(DEMO_SIZES), (new Demo\\Account)->balance();"
+want += '{"small":1,"large":10}0'
 test += blocks("docs/resources.md", "php")[0]
 want += "2 demo note\nUnknown\n"
 test += blocks("docs/streams.md", "php")[0]
@@ -438,14 +479,37 @@ try:
     php = [os.environ.get("PHP", "php"), "-n", "-d", f"extension={os.getcwd()}/out/demo.so", "-r", test]
     got = subprocess.run(php, check=True, capture_output=True, text=True).stdout
     broken_class = 'fn broken(mut c: php.Class) { c.method("n()", add) }\n'
+    version = int(subprocess.run([php[0], "-n", "-r", "echo PHP_VERSION_ID;"], check=True, capture_output=True, text=True).stdout)
     for line, cause in broken_starts.items():
+        # PHP 8.2 has no types for constants.
+        if version < 80300 and cause.endswith("has a type that the parent does not allow"):
+            continue
         with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
             f.write("\n".join([head, added, f"    {line}\n", *parts[2:], broken_class]))
         subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True, stdout=subprocess.DEVNULL)
         start = subprocess.run(php, capture_output=True, text=True)
         output = start.stdout + start.stderr
-        if start.returncode <= 0 or f"Fatal error: The extension did not start: {cause}" not in output:
+        message = re.escape(f"Fatal error: The extension did not start: {cause}")
+        # An older PHP stops first at the feature that it does not have.
+        if version < 80400 and 'property("final ' in line:
+            message = r"Fatal error: The extension did not start: class \w+: \"final .*\": a final property needs PHP 8\.4"
+        elif version < 80400 and re.search(r'property\("[a-z ]+\(set\) ', line):
+            message = r"Fatal error: The extension did not start: class \w+: \".*\(set\) .*\": a visibility for a write needs PHP 8\.4"
+        if start.returncode <= 0 or not re.search(message, output):
             sys.exit(f"FAIL  start with {line}: status {start.returncode}\n{output}")
+    # PHP itself refuses these methods.
+    for method, cause in (
+        ("static __get(string n): int", "Method Bad::__get() cannot be static"),
+        ("static __construct()", "Method Bad::__construct() cannot be static"),
+        ("__callStatic(string n, array a): int", "Method Bad::__callStatic() must be static"),
+    ):
+        line = f"""    m.class("abstract Bad") {{ c => c.abstract_method("{method}") }}\n"""
+        with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
+            f.write("\n".join([head, added, line, *parts[2:]]))
+        subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True, stdout=subprocess.DEVNULL)
+        start = subprocess.run(php, capture_output=True, text=True)
+        if start.returncode == 0 or cause not in start.stdout + start.stderr:
+            sys.exit(f"FAIL  {method}: status {start.returncode}\n{start.stdout}{start.stderr}")
     # PHP itself shows the problem with a missing extension.
     with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
         f.write("\n".join([head, added, '    m.depends("missing")\n', *parts[2:]]))

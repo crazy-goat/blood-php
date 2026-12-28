@@ -1,0 +1,110 @@
+namespace types
+
+/// The classes for tests/modern.php: constants with types and arrays, `private(set)`, `final` properties, and
+/// abstract static methods. The test has the same classes in PHP.
+fn modern(mut m: php.Module) needs { php.Php } {
+    m.constant("Types\\LIST_OF", .Array(nested()))
+    m.constant("TYPES_NO_ITEMS", .Array(php.Array.new()))
+    m.interface("Types\\Naming") { c =>
+        c.constant("array NAMES", .Array(three_words()))
+        c.abstract_method("static named(): string")
+    }
+    m.class("abstract Types\\Model") { c =>
+        c.constant("int|string KEY", .Int(1))
+        c.constant("float RATE", .Int(2))
+        c.constant("final protected ?array MAP", .Array(nested()))
+        c.constant("private array int", .Array(php.Array.new()))
+        c.constant("iterable ITEMS", .Array(three_words()))
+        c.constant("LOOSE", .Array(three_words()))
+        c.constant("(\\Countable&\\Traversable)|self|null NONE", .Null)
+        c.abstract_method("static table(self|int value = 1): string")
+        c.abstract_method("protected static hidden(): array")
+        c.static_method("map(): array") { _args => .Array(nested()) }
+    }
+    m.class("abstract Types\\Child") { c =>
+        c.extends("Types\\Model")
+        c.implements("Types\\Naming")
+        c.constant("int KEY", .Int(5))
+        c.constant("array ITEMS", .Array(php.Array.new()))
+        c.abstract_method("static table(parent|int|null value = 1): string")
+        c.static_method("hidden(): array") { _args => .Array(three_words()) }
+        c.abstract_method("static named(): string")
+    }
+    m.class("abstract Types\\Magic") { c =>
+        c.constant("private (\\Countable&\\Traversable)|null HIDDEN", .Null)
+        c.constant("?\\Countable COUNTED", .Null)
+        c.property("iterable short = []")
+        c.property("?iterable short_null = null")
+        c.property("iterable|int with_int = 1")
+        c.property("iterable|null with_null = null")
+        c.property("\\Traversable|array long = []")
+        c.property("private (\\Countable&\\Traversable)|null both = null")
+        c.abstract_method("static __callStatic(string name, array args): mixed")
+        c.abstract_method("static __set_state(array data): object")
+        c.static_method("private own(): int") { _args => .Int(1) }
+    }
+    m.class("abstract Types\\MagicChild") { c =>
+        c.extends("Types\\Magic")
+        c.constant("?\\ArrayIterator COUNTED", .Null)
+        c.abstract_method("static own(string text): string")
+    }
+    if php.PHP_VERSION >= 80400u32 {
+        m.class("Types\\Account") { c =>
+            c.property("private(set) int balance = 0")
+            c.property("protected private(set) int secret = 1")
+            c.property("public protected(set) string owner = 'me'")
+            c.property("public(set) int open = 1")
+            c.property("final string kind = 'account'")
+            c.property("private(set) readonly int once")
+            c.property("public(set) readonly int free")
+            c.property("readonly int normal")
+            c.static_property("final int count = 0")
+            c.method("add(int by): static") { this, args =>
+                this.set(0, .Int(this.int(0) + args.int(0)))
+                this.set(5, .Int(args.int(0)))
+                .Ref(this.object())
+            }
+        }
+    }
+    if php.PHP_VERSION >= 80500u32 {
+        m.class("Types\\Shared") { c =>
+            c.static_property("private(set) int total = 3")
+            c.static_property("protected(set) int part = 4")
+            c.static_property("protected private(set) int inner = 5")
+            c.static_method("put(string name, int value): mixed", put_shared)
+        }
+        m.class("Types\\SharedChild") { c =>
+            c.extends("Types\\Shared")
+            c.static_method("put_child(string name, int value): mixed", put_shared)
+        }
+        m.class("Types\\SharedOther") { c => c.static_method("put_other(string name, int value): mixed", put_shared) }
+    }
+}
+
+/// Changes a static property of `Types\Shared` and gives the new value.
+fn put_shared(mut args: php.Args) -> php.Value needs { php.Php } {
+    if !php.set_static_property("Types\\Shared", text_of(args.bytes(0)), .Int(args.int(1))) { return .Thrown }
+    .Int(args.int(1))
+}
+
+fn three_words() -> php.Array {
+    let out = php.Array.new()
+    for word in ["a", "b", ""] { out.push(text(word)) }
+    out
+}
+
+fn nested() -> php.Array {
+    let out = php.Array.new()
+    out.set("a\0ż", .Array(three_words()))
+    out.set("12", .Float(0.5))
+    out.set_int(-3, .Bool(true))
+    out.push(.Null)
+    out.set("", text("ż"))
+    let deep = php.Array.new()
+    deep.push(.Array(php.Array.new()))
+    deep.set("deep", .Array(three_words()))
+    out.set("list", .Array(deep))
+    // The extension can also change the entries itself.
+    out.items.push(php.Entry { key: .Str(std.bytes.of_str("40")), value: .Int(1) })
+    out
+}

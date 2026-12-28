@@ -302,17 +302,21 @@ fn class_list_problem(record: u64) -> Option<str> needs { Runtime, Pointers, std
     .None
 }
 
+/// The zend_constant with this name.
+fn global_constant(name: str) -> u64 needs { Runtime, Threads, std.Unsafe } {
+    // PHP ignores the case of the namespace, but not of the name.
+    let parts = std.text.split(name, "\\")
+    let last = parts[parts.len() - 1].clone()
+    parts[parts.len() - 1] = ""
+    entry_of(get_u64(executor_globals(), GLOBALS_CONSTANTS), "${std.text.ascii_lower_str(std.text.join(parts, "\\"))}$last")
+}
+
 /// The attributes of a global constant. Before PHP 8.5, a constant has none.
 fn add_constant_attributes(record: u64, number: i32) -> Option<str> needs { Runtime, Threads, Pointers, std.Unsafe } {
     let list = get_u64(record, CONSTANT_ATTRIBUTES)
     if list == 0 || TARGET_CONSTANT == 0u32 { return .None }
     let name = c_text(get_u64(record, 0))
-    // PHP ignores the case of the namespace, but not of the name.
-    let parts = std.text.split(name, "\\")
-    let last = parts[parts.len() - 1].clone()
-    parts[parts.len() - 1] = ""
-    let key = "${std.text.ascii_lower_str(std.text.join(parts, "\\"))}$last"
-    let constant = entry_of(get_u64(executor_globals(), GLOBALS_CONSTANTS), key)
+    let constant = global_constant(name)
     // After a warning, PHP keeps the constant of a different extension with the same name.
     if get_u32(constant, CONSTANT_INFO_FLAGS) >> 8 != number.to_u32() { return .None }
     if list_problem(list, TARGET_CONSTANT) is .Some(problem) { return .Some("$name: $problem") }

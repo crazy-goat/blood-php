@@ -29,7 +29,7 @@ pub enum ClassKind { Class, Exception, Interface, Enum }
 
 pub struct Property { param: Param, access: u32 }
 
-pub struct ClassConstant { name: str, access: u32, value: Data, attributes: Vec<Attribute> }
+pub struct ClassConstant { name: str, access: u32, value: Data, attributes: Vec<Attribute>, type_: Types }
 
 fn new_class(name: str, access: u32, move task: Task) -> Class {
     Class {
@@ -109,7 +109,7 @@ pub fn Class.add_case_value(mut c: Class, name: str, move value: Data) {
     match read_name(name, false, 0u32) {
         .Ok(read) => {
             c.check_constant(name, read.name)
-            c.cases.push(ClassConstant { name: read.name, access: ACC_PUBLIC | constant_flags(read.attributes), value, attributes: read.attributes })
+            c.cases.push(ClassConstant { name: read.name, access: ACC_PUBLIC | constant_flags(read.attributes), value, attributes: read.attributes, type_: Types { bits: 0, classes: "", iterable: false } })
         }
         .Err(problem) => c.fail(name, problem),
     }
@@ -126,30 +126,46 @@ priv fn Class.check_constant(mut c: Class, signature: str, name: str) {
     }
 }
 
-/// Adds a constant, for example "LIMIT" or "final protected LIMIT". It is public without a visibility.
-/// The value cannot be an array.
+/// Whether a constant can have the value, also in an array.
+fn is_constant(value: Data) -> bool {
+    match value {
+        .Callable(_) => false,
+        .Ref(_) => false,
+        .Array(a) => {
+            for i in 0..a.items.len() { if !is_constant(a.items[i].value) { return false } }
+            true
+        }
+        _ => true,
+    }
+}
+
+/// Adds a constant, for example "LIMIT" or "final protected int LIMIT". It is public without a visibility.
+/// PHP 8.2 has no types for constants: there, PHP does not see the type.
 pub fn Class.constant(mut c: Class, signature: str, move value: Data) {
     if c.task.running { return }
-    if !(value is .Null || value is .Int(_) || value is .Float(_) || value is .Bool(_) || value is .Str(_)) {
-        c.fail(signature, "a constant must be null, a bool, a number or a string")
-    }
-    match read_name(signature, false, VISIBILITY | ACC_FINAL) {
+    if !is_constant(value) { c.fail(signature, "a constant must be null, a bool, a number, a string or an array of them") }
+    match read_class_constant(signature) {
         .Ok(read) => {
             if c.kind == .Interface && read.access & (ACC_PROTECTED | ACC_PRIVATE) != 0 { c.fail(signature, "a constant of an interface must be public") }
             c.check_constant(signature, read.name)
             if read.access & ACC_FINAL != 0 && read.access & ACC_PRIVATE != 0 { c.fail(signature, "a private constant cannot be final") }
-            c.constants.push(ClassConstant { name: read.name, access: visible(read.access) | constant_flags(read.attributes), value, attributes: read.attributes })
+            let bits = read.type_.bits
+            // PHP also changes an int to a float here.
+            if value is .Int(n) && bits & (MAY_BE_LONG | MAY_BE_DOUBLE) == MAY_BE_DOUBLE { value = .Float(n.to_f64()) }
+            if (bits != 0u32 || read.type_.classes != "") && value_mask_of(value) & bits == 0 { c.fail(signature, "the value has a different type") }
+            c.constants.push(ClassConstant { name: read.name, access: visible(read.access) | constant_flags(read.attributes), value, attributes: read.attributes, type_: read.type_ })
         }
         .Err(problem) => c.fail(signature, problem),
     }
 }
 
 /// Adds a property, for example "private int count = 0" or "protected readonly ?string label". It is public
-/// without a visibility. Properties have numbers from 0, in the order of the calls.
+/// without a visibility. From PHP 8.4, it can be `final`, and `private(set)` or `protected(set)`. Properties have numbers from 0, in the order of the calls.
 pub fn Class.property(mut c: Class, signature: str) {
     if c.task.running { return }
-    match read_property(signature, VISIBILITY | ACC_READONLY, c.access & ACC_READONLY) {
+    match read_property(signature, VISIBILITY | ACC_SET | ACC_FINAL | ACC_READONLY, c.access & ACC_READONLY) {
         .Ok(p) => {
+            if access_problem(p.access, PHP_VERSION) is .Some(problem) { c.fail(signature, problem) }
             c.check_property(signature, p.param.name)
             c.properties.push(Property { param: p.param, access: visible(p.access) })
         }
@@ -161,13 +177,25 @@ pub fn Class.property(mut c: Class, signature: str) {
 pub fn Class.static_property(mut c: Class, signature: str) {
     if c.task.running { return }
     if c.access & ACC_READONLY != 0 { c.fail(signature, "a readonly class cannot have a static property") }
-    match read_property(signature, VISIBILITY, 0u32) {
+    match read_property(signature, VISIBILITY | ACC_SET | ACC_FINAL, 0u32) {
         .Ok(p) => {
+            if access_problem(p.access | ACC_STATIC, PHP_VERSION) is .Some(problem) { c.fail(signature, problem) }
             c.check_property(signature, p.param.name)
             c.statics.push(Property { param: p.param, access: visible(p.access) | ACC_STATIC })
         }
         .Err(problem) => c.fail(signature, problem),
     }
+}
+
+/// Why the PHP version `version` cannot have a property with these modifiers.
+priv fn access_problem(access: u32, version: u32) -> Option<str> {
+    if access & ACC_FINAL != 0 && version < 80400u32 { return .Some("a final property needs PHP 8.4") }
+    if access & ACC_FINAL != 0 && access & ACC_PRIVATE != 0 { return .Some("a private property cannot be final") }
+    if access & ACC_SET == 0 { return .None }
+    if version < 80400u32 { return .Some("a visibility for a write needs PHP 8.4") }
+    if access & ACC_STATIC != 0 && version < 80500u32 { return .Some("a visibility for a write of a static property needs PHP 8.5") }
+    if (access & ACC_SET) >> 10 < visible(access) & VISIBILITY { return .Some("a write cannot have a weaker visibility than a read") }
+    .None
 }
 
 priv fn Class.check_property(mut c: Class, signature: str, name: str) {
@@ -208,6 +236,7 @@ fn Class.check(mut c: Class) {
         for k in 0..c.methods[i].params.len() { c.methods[i].params[k].classes = c.check_type(name, c.methods[i].params[k].classes) }
         c.methods[i].result.classes = c.check_type(name, c.methods[i].result.classes)
     }
+    for i in 0..c.constants.len() { c.constants[i].type_.classes = c.check_type(c.constants[i].name.clone(), c.constants[i].type_.classes) }
     for i in 0..c.properties.len() { c.properties[i].param.classes = c.check_type(c.properties[i].param.name.clone(), c.properties[i].param.classes) }
     for i in 0..c.statics.len() { c.statics[i].param.classes = c.check_type(c.statics[i].param.name.clone(), c.statics[i].param.classes) }
     if c.access & ACC_ABSTRACT != 0 || c.kind == .Interface { return }
@@ -273,7 +302,7 @@ priv fn Class.add_static_method(mut c: Class, signature: str, direct: bool, run:
 }
 
 /// Adds a method that a child class must have, for example "protected area(): float". The class must be
-/// abstract. In an interface, the method can be `static`.
+/// abstract. The method can be `static`.
 pub fn Class.abstract_method(mut c: Class, signature: str) {
     if c.task.running {
         // It has a position between the methods, but no function.
@@ -290,7 +319,7 @@ priv fn Class.add(mut c: Class, signature: str, kind: Kind, direct: bool) {
         if kind != .Abstract { c.fail(signature, "an interface can have only abstract methods") }
     } else if c.kind == .Enum && kind == .Abstract {
         c.fail(signature, "an enum cannot have an abstract method")
-    } else if kind == .Abstract { allowed = ACC_PUBLIC | ACC_PROTECTED }
+    } else if kind == .Abstract { allowed = ACC_PUBLIC | ACC_PROTECTED | ACC_STATIC }
     match read_signature(signature, false, allowed) {
         .Ok(s) => {
             // Only a private constructor can be final in PHP.
@@ -371,4 +400,48 @@ pub fn Object.set(mut o: Object, i: u64, move value: Data) {
     o.ready[i] = true
     o.changed[i] = true
     o.hooked[i] = false
+}
+
+priv fn property_access(text: str, extra: u32, version: u32) -> str {
+    match read_property(text, VISIBILITY | ACC_SET | ACC_FINAL | ACC_READONLY, extra) {
+        .Ok(p) => if access_problem(p.access, version) is .Some(found) { found } else { "none" },
+        .Err(found) => found,
+    }
+}
+
+test "the visibility of a property" {
+    for text in ["private(set) int a", "PUBLIC Private(SET) readonly int a", "final protected protected(set) int a", "private private(set) int a", "public(set) int a", "final int a"] {
+        assert property_access(text, 0u32, 80400u32) == "none"
+        assert property_access(text, 0u32, 80300u32) != "none"
+    }
+    assert property_access("private(set) int a", ACC_STATIC, 80400u32) == "a visibility for a write of a static property needs PHP 8.5"
+    assert property_access("private(set) int a", ACC_STATIC, 80500u32) == "none"
+    assert property_access("final int a", ACC_STATIC, 80400u32) == "none"
+    assert property_access("private protected(set) int a", 0u32, 80400u32) == "a write cannot have a weaker visibility than a read"
+    assert property_access("protected public(set) int a", 0u32, 80400u32) == "a write cannot have a weaker visibility than a read"
+    assert property_access("final private int a", 0u32, 80400u32) == "a private property cannot be final"
+    assert property_access("private(set) protected(set) int a", 0u32, 80400u32) == "there are too many modifiers"
+    assert property_access("Private(get) int a", 0u32, 80400u32) == "write private(set) for the visibility of a write"
+    assert property_access("private(set int a", 0u32, 80400u32) == "write private(set) for the visibility of a write"
+}
+
+priv fn constant_text(text: str) -> str {
+    match read_class_constant(text) {
+        .Ok(c) => "${c.name} ${c.access} ${c.type_.bits} ${c.type_.classes}",
+        .Err(found) => found,
+    }
+}
+
+test "the type of a constant" {
+    assert constant_text("int") == "int 0 0 "
+    assert constant_text("final") == "final 0 0 "
+    assert constant_text("final protected int") == "int ${ACC_FINAL | ACC_PROTECTED} 0 "
+    assert constant_text("int int") == "int 0 $MAY_BE_LONG "
+    assert constant_text("private ?array A") == "A $ACC_PRIVATE ${MAY_BE_ARRAY | MAY_BE_NULL} "
+    assert constant_text("(A&B)|null C") == "C 0 $MAY_BE_NULL A&B"
+    assert constant_text("callable A") == "a constant cannot have the type callable"
+    assert constant_text("void A") == "only a result can have the type void"
+    assert constant_text("int") != constant_text("int A")
+    assert constant_text("") == "the name is missing"
+    assert constant_text("?int") == "the name is missing"
 }

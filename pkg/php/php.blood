@@ -320,11 +320,10 @@ pub fn Module.exception(mut m: Module, name: str, parent: str) {
     m.add_class(name, .Exception, ACC_FINAL | ACC_ABSTRACT, []) { c => c.extends(parent) }
 }
 
-/// Adds a global constant. Write a namespace as "Name\\CONSTANT". The value cannot be an array.
+/// Adds a global constant. Write a namespace as "Name\\CONSTANT". The value can be an array.
 pub fn Module.constant(mut m: Module, name: str, move value: Data) {
     if m.task.running { return }
-    if value is .Array(_) { m.fail(name, "a constant cannot be an array") }
-    if value is .Callable(_) { m.fail(name, "a constant cannot be a callable") }
+    if !is_constant(value) { m.fail(name, "a constant must be null, a bool, a number, a string or an array of them") }
     match read_constant(name) {
         .Ok(read) => m.constants.push(Constant { name: read.name, value, attributes: read.attributes }),
         .Err(problem) => m.fail(name, problem),

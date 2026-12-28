@@ -330,7 +330,14 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
         let text = with_nul(name)
         // PHP checks the visibility again, so it must get the class that declares the property.
         let info = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(found + CLASS_PROPERTIES), text.view_of(), std.ffi.CSize.from_u64(name.len()))
-        if info is .Some(at) { found = get_u64(get_u64(at.raw(), 0), PROPERTY_INFO_CLASS) }
+        if info is .Some(at) {
+            let property = get_u64(at.raw(), 0)
+            if !can_write(property, name) {
+                Runtime.release(mut zval)
+                return false
+            }
+            found = get_u64(property, PROPERTY_INFO_CLASS)
+        }
         let _ = Runtime.set_static_property(std.ffi.Ptr.from_raw<u8>(found), text.view_of(), std.ffi.CSize.from_u64(name.len()), mut zval)
         Runtime.release(mut zval)
         !has_exception()
@@ -484,6 +491,34 @@ priv fn static_place(class: str, name: str, access: i32) -> Option<u64> needs { 
     if has_exception() { return .None }
     let .Some(value) = at else { return .None }
     .Some(if get_u8(value.raw(), ZVAL_TYPE) == IS_REFERENCE { get_u64(value.raw(), 0) + REFERENCE_VAL } else { value.raw() })
+}
+
+/// Checks `private(set)` and `protected(set)` of a static property for the running method. PHP checks them only in PHP
+/// code. Gives false after an exception.
+priv fn can_write(property: u64, name: str) -> bool needs { Runtime, Threads, std.Unsafe } {
+    let flags = get_u32(property, PROPERTY_INFO_FLAGS)
+    if PHP_VERSION < 80500u32 || flags & ACC_SET == 0 { return true }
+    let class = get_u64(property, PROPERTY_INFO_CLASS)
+    let scope = get_u64(get_u64(current_call(), CALL_FUNC), FUNC_SCOPE)
+    if scope == class { return true }
+    let private = flags & (ACC_PRIVATE << 10) != 0
+    if !private && scope != 0 {
+        // As in PHP, the first class with the property counts.
+        let first = class
+        let text = with_nul(name)
+        loop {
+            let parent = get_u64(first, CLASS_PARENT)
+            if parent == 0 { break }
+            let .Some(at) = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(parent + CLASS_PROPERTIES), text.view_of(), std.ffi.CSize.from_u64(name.len())) else { break }
+            if get_u32(get_u64(at.raw(), 0), PROPERTY_INFO_FLAGS) & ACC_PRIVATE != 0 { break }
+            first = parent
+        }
+        if is_a(scope, first) || is_a(first, scope) { return true }
+    }
+    let kind = if private { "private(set)" } else { "protected(set)" }
+    let from = if scope == 0 { "global scope" } else { "scope ${class_name(scope)}" }
+    throw_error("Cannot modify $kind property ${class_name(class)}::$$$name from $from")
+    false
 }
 
 /// The zend_function with this name, or 0.

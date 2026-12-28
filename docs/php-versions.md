@@ -31,6 +31,17 @@ php -r 'echo PHP_ZTS ? "ZTS" : "NTS", "\n";'
 
 Debug builds of PHP are not supported.
 
+## One source for all versions
+
+Some features need a new PHP, for example `private(set)`. `php.PHP_VERSION` is the version that you build for: `80400` for PHP 8.4. Use it to describe a class for each version:
+
+```blood
+fn account(mut c: php.Class) {
+    c.property(if php.PHP_VERSION >= 80400u32 { "private(set) int balance = 0" } else { "private int balance = 0" })
+    c.method("balance(): int") { this, _args => .Int(this.int(0)) }
+}
+```
+
 ## Where the differences are
 
 | File | Content |
