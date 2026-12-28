@@ -17,6 +17,8 @@ fn Reader.attributes(mut r: Reader) -> Vec<Attribute> {
             let word = r.word()
             let name = plain_name(word)
             if name == "" { r.fail("the name of an attribute is missing") } else { r.check_name(name, true) }
+            // PHP compares this name with case when it marks the class.
+            if is_name(name, "attribute") { name = "Attribute" }
             let attribute = Attribute { name, args: Vec.new<AttributeArg>() }
             if r.take(40u8) { r.attribute_args(mut attribute) }
             out.push(attribute)
@@ -34,7 +36,7 @@ priv fn Reader.attribute_args(mut r: Reader, mut a: Attribute) {
         let name = r.word()
         // A colon after a name, but not two.
         let named = name != "" && r.take(58u8) && r.peek() != 58u8
-        if !named {
+        if named { r.check_name(name, false) } else {
             r.at = start
             name = ""
             if a.args.len() > 0 && a.args[a.args.len() - 1].name != "" { r.fail("an argument without a name is after one with a name") }
@@ -181,15 +183,15 @@ priv fn put_attribute(at: u64, a: Attribute, parameter: u64) needs { Runtime, st
     }
 }
 
-/// Gives the attributes in `list` to PHP. `field` is the address of the HashTable pointer. The result is a problem.
-fn add_attributes(list: u64, field: u64, target: u32) -> Option<str> needs { Runtime, Pointers, std.Unsafe } {
+/// Why PHP code could not have the attributes in `list` at this place. PHP checks this when it compiles PHP code, but
+/// not here. All classes of the extension must be ready, because each of them can be an attribute.
+priv fn list_problem(list: u64, target: u32) -> Option<str> needs { Runtime, Pointers, std.Unsafe } {
     if list == 0 { return .None }
     let seen = Vec.new<str>()
     for i in 0..get_u64(list, 0) {
         let at = list + 8 + i * ATTRIBUTE_SIZE
         let name = c_text(get_u64(at, 0))
         let parameter = get_u64(at, ATTRIBUTE_PARAMETER)
-        // PHP checks its own attributes when it compiles PHP code, but not here.
         if Runtime.internal_attribute(std.ffi.Ptr.from_raw<u8>(class_text(std.text.ascii_lower_str(name)))) is .Some(known) {
             let flags = get_u32(known.raw(), 8)
             if flags & (if parameter != 0 { TARGET_PARAMETER } else { target }) == 0u32 { return .Some("the attribute $name is not possible here") }
@@ -197,6 +199,16 @@ fn add_attributes(list: u64, field: u64, target: u32) -> Option<str> needs { Run
             if flags & TARGET_REPEATABLE == 0u32 && seen.contains(key) { return .Some("the attribute $name is possible only one time") }
             seen.push(key)
         }
+    }
+    .None
+}
+
+/// Gives the attributes in `list` to PHP. `field` is the address of the HashTable pointer.
+priv fn add_attributes(list: u64, field: u64) needs { Runtime, Pointers, std.Unsafe } {
+    if list == 0 { return () }
+    for i in 0..get_u64(list, 0) {
+        let at = list + 8 + i * ATTRIBUTE_SIZE
+        let parameter = get_u64(at, ATTRIBUTE_PARAMETER)
         let text = interned_string(get_u64(at, 0), get_u64(at, ATTRIBUTE_LEN))
         let count = get_u64(at, ATTRIBUTE_COUNT)
         // ZEND_ATTRIBUTE_PERSISTENT
@@ -210,7 +222,6 @@ fn add_attributes(list: u64, field: u64, target: u32) -> Option<str> needs { Run
             set_u32(to, ATTRIBUTE_VALUE + ZVAL_TYPE, value.type_)
         }
     }
-    .None
 }
 
 /// Finds the entry with the name `key`, which has no zero byte, in a HashTable of pointers.
@@ -223,44 +234,71 @@ priv fn entry_of(table: u64, key: str) -> u64 needs { Runtime, std.Unsafe } {
     get_u64(at.raw(), 0)
 }
 
+/// The attribute list of the function `i` in a table with `count` functions.
+priv fn function_list(functions: u64, count: u64, i: u64) -> u64 needs { std.Unsafe } {
+    get_u64(functions + (count + 1) * FUNCTION_SIZE + i * HANDLER_SIZE, HANDLER_ATTRIBUTES)
+}
+
 /// The attributes of the functions in the table of the extension or of a class.
-fn add_function_attributes(functions: u64, table: u64, target: u32) -> Option<str> needs { Runtime, Pointers, std.Unsafe } {
+fn add_function_attributes(functions: u64, table: u64) needs { Runtime, Pointers, std.Unsafe } {
     let count = function_count(functions)
     for i in 0..count {
-        let list = get_u64(functions + (count + 1) * FUNCTION_SIZE + i * HANDLER_SIZE, HANDLER_ATTRIBUTES)
+        let list = function_list(functions, count, i)
         if list == 0 { continue }
         let name = c_text(get_u64(functions + i * FUNCTION_SIZE, 0))
-        let function = entry_of(table, std.text.ascii_lower_str(name))
-        if add_attributes(list, function + FUNC_ATTRIBUTES, target) is .Some(problem) { return .Some("$name: $problem") }
+        add_attributes(list, entry_of(table, std.text.ascii_lower_str(name)) + FUNC_ATTRIBUTES)
+    }
+}
+
+fn function_list_problem(functions: u64, target: u32) -> Option<str> needs { Runtime, Pointers, std.Unsafe } {
+    let count = function_count(functions)
+    for i in 0..count {
+        if list_problem(function_list(functions, count, i), target) is .Some(problem) { return .Some("${c_text(get_u64(functions + i * FUNCTION_SIZE, 0))}: $problem") }
     }
     .None
 }
 
-/// The attributes of a class and its members. PHP copies the ones of methods and properties to child classes.
-fn add_class_attributes(record: u64, class: u64) -> Option<str> needs { Runtime, Pointers, std.Unsafe } {
-    let list = get_u64(record, CLASS_RECORD_ATTRIBUTES)
-    if add_attributes(list, class + CLASS_ATTRIBUTES, TARGET_CLASS) is .Some(problem) { return .Some(problem) }
+/// The attributes of a class and its members. This must be before the registration of child classes, because PHP
+/// copies the attributes of methods and properties to them.
+fn add_class_attributes(record: u64, class: u64) needs { Runtime, Pointers, std.Unsafe } {
+    add_attributes(get_u64(record, CLASS_RECORD_ATTRIBUTES), class + CLASS_ATTRIBUTES)
     let functions = get_u64(record, CLASS_RECORD_FUNCTIONS)
-    if add_function_attributes(functions, class + CLASS_METHODS, TARGET_METHOD) is .Some(problem) { return .Some(problem) }
+    add_function_attributes(functions, class + CLASS_METHODS)
     let header = functions - HEADER_SIZE
     for i in 0..get_u64(header, HEADER_COUNT) + get_u64(record, CLASS_RECORD_STATICS) {
         let at = get_u64(header, 0) + i * PROPERTY_SIZE
         if get_u64(at, PROPERTY_ATTRIBUTES) == 0 { continue }
-        let name = property_name(at)
-        if add_attributes(get_u64(at, PROPERTY_ATTRIBUTES), entry_of(class + CLASS_PROPERTIES, name) + PROPERTY_INFO_ATTRIBUTES, TARGET_PROPERTY) is .Some(problem) { return .Some("$name: $problem") }
+        add_attributes(get_u64(at, PROPERTY_ATTRIBUTES), entry_of(class + CLASS_PROPERTIES, property_name(at)) + PROPERTY_INFO_ATTRIBUTES)
     }
     for kind in [CLASS_RECORD_CONSTANTS, CLASS_RECORD_CASES] {
         for i in 0..get_u64(record, kind + 8) {
             let at = get_u64(record, kind) + i * CLASS_CONSTANT_SIZE
             if get_u64(at, CLASS_CONSTANT_ATTRIBUTES) == 0 { continue }
-            let name = property_name(at)
-            let constant = entry_of(class + CLASS_CONSTANTS, name)
+            let constant = entry_of(class + CLASS_CONSTANTS, property_name(at))
             set_u32(constant, CONSTANT_INFO_FLAGS, get_u32(constant, CONSTANT_INFO_FLAGS) | get_u32(at, CLASS_CONSTANT_ACCESS) & ACC_DEPRECATED)
-            if add_attributes(get_u64(at, CLASS_CONSTANT_ATTRIBUTES), constant + CONSTANT_INFO_ATTRIBUTES, TARGET_CLASS_CONSTANT) is .Some(problem) { return .Some("$name: $problem") }
+            add_attributes(get_u64(at, CLASS_CONSTANT_ATTRIBUTES), constant + CONSTANT_INFO_ATTRIBUTES)
         }
     }
     // With this, PHP checks the targets when it compiles PHP code.
     if get_u64(record, CLASS_RECORD_FLAGS) & IS_ATTRIBUTE != 0 { let _ = Runtime.mark_attribute(std.ffi.Ptr.from_raw<u8>(class)) }
+}
+
+/// Checks the places of all attributes of a class.
+fn class_list_problem(record: u64) -> Option<str> needs { Runtime, Pointers, std.Unsafe } {
+    if list_problem(get_u64(record, CLASS_RECORD_ATTRIBUTES), TARGET_CLASS) is .Some(problem) { return .Some(problem) }
+    let functions = get_u64(record, CLASS_RECORD_FUNCTIONS)
+    if function_list_problem(functions, TARGET_METHOD) is .Some(problem) { return .Some(problem) }
+    let header = functions - HEADER_SIZE
+    for i in 0..get_u64(header, HEADER_COUNT) + get_u64(record, CLASS_RECORD_STATICS) {
+        let at = get_u64(header, 0) + i * PROPERTY_SIZE
+        if list_problem(get_u64(at, PROPERTY_ATTRIBUTES), TARGET_PROPERTY) is .Some(problem) { return .Some("${property_name(at)}: $problem") }
+    }
+    for kind in [CLASS_RECORD_CONSTANTS, CLASS_RECORD_CASES] {
+        for i in 0..get_u64(record, kind + 8) {
+            let at = get_u64(record, kind) + i * CLASS_CONSTANT_SIZE
+            if list_problem(get_u64(at, CLASS_CONSTANT_ATTRIBUTES), TARGET_CLASS_CONSTANT) is .Some(problem) { return .Some("${property_name(at)}: $problem") }
+        }
+    }
     .None
 }
 
@@ -277,7 +315,8 @@ fn add_constant_attributes(record: u64, number: i32) -> Option<str> needs { Runt
     let constant = entry_of(get_u64(executor_globals(), GLOBALS_CONSTANTS), key)
     // After a warning, PHP keeps the constant of a different extension with the same name.
     if get_u32(constant, CONSTANT_INFO_FLAGS) >> 8 != number.to_u32() { return .None }
-    if add_attributes(list, constant + GLOBAL_CONSTANT_ATTRIBUTES, TARGET_CONSTANT) is .Some(problem) { return .Some("$name: $problem") }
+    if list_problem(list, TARGET_CONSTANT) is .Some(problem) { return .Some("$name: $problem") }
+    add_attributes(list, constant + GLOBAL_CONSTANT_ATTRIBUTES)
     .None
 }
 
@@ -310,6 +349,7 @@ test "attributes" {
     assert attribute_problem_of("#[A(Attribute::X)] X") == "the class Attribute has no such constant"
     assert attribute_problem_of("#[A(Attribute::TARGET_ALL | 1)] X") == "a constant of Attribute is missing after \"|\""
     assert attribute_problem_of("#[A([])] X") == "an argument of an attribute cannot be an array"
+    assert attribute_problem_of("#[A(a\\b: 1)] X") == "the name a\\b is not correct"
     assert attribute_problem_of("#[A\\] X") == "the name A\\ is not correct"
     assert attribute_problem_of("#[A]") == "the name is missing"
     assert attribute_problem_of("X #[A]") == "unexpected text: #[A]"

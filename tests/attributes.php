@@ -50,6 +50,8 @@ namespace {
     check((new ReflectionClass('Types\Mark'))->getAttributes()[0]->getArguments(), [Attribute::TARGET_ALL], 'default flags');
     check((new ReflectionMethod('Types\Marked', 'list'))->getAttributes(Types\Mark::class)[0]->newInstance()->all, ['method'], 'object');
 
+    check((new ReflectionClass('Types\LowerMark'))->getAttributes(Attribute::class)[0]->getArguments(), [Attribute::TARGET_CLASS], 'the name in lowercase');
+
     // PHP code uses the classes of the extension.
     #[Types\Mark(1, two: 2), Types\Tag('x'), Types\Tag('y')] class Page { #[Types\Mark] function run() {} }
     check(array_map(fn($a) => $a->newInstance()::class, (new ReflectionClass('Page'))->getAttributes()), ['Types\Mark', 'Types\Tag', 'Types\Tag'], 'attributes in PHP');

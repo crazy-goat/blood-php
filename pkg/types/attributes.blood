@@ -38,6 +38,7 @@ fn attributes(mut m: php.Module) needs { php.Php } {
     m.class("Types\\MarkedChild") { c =>
         c.extends("Types\\Marked")
     }
+    m.class("#[attribute(\\attribute::TARGET_CLASS)] Types\\LowerMark") { _c => }
     m.class("#[AllowDynamicProperties] Types\\Open") { c =>
         c.property("int a = 1")
     }

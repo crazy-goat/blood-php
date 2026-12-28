@@ -1291,16 +1291,24 @@ fn register_entry(number: i32) -> i32 {
             for i in 0..get_u64(header, HEADER_COUNT) {
                 if !register_class(get_u64(header, 0) + i * CLASS_RECORD_SIZE) { return 2 }
             }
+            for i in 0..get_u64(header, HEADER_COUNT) {
+                let record = get_u64(header, 0) + i * CLASS_RECORD_SIZE
+                if class_list_problem(record) is .Some(problem) {
+                    let _ = refuse_class(record, problem)
+                    return 2
+                }
+            }
             for i in 0..get_u64(header, HEADER_CONSTANT_COUNT) {
                 if add_constant_attributes(get_u64(header, HEADER_CONSTANTS) + i * CONSTANT_SIZE, number) is .Some(problem) {
                     report_start(E_CORE_ERROR, problem)
                     return 2
                 }
             }
-            if add_function_attributes(header + HEADER_SIZE, get_u64(compiler_globals(), GLOBALS_FUNCTIONS), TARGET_FUNCTION) is .Some(problem) {
+            if function_list_problem(header + HEADER_SIZE, TARGET_FUNCTION) is .Some(problem) {
                 report_start(E_CORE_ERROR, problem)
                 return 2
             }
+            add_function_attributes(header + HEADER_SIZE, get_u64(compiler_globals(), GLOBALS_FUNCTIONS))
         }
         if get_u64(header, HEADER_HOOKS) & HOOK_START != 0 && Runtime.describe(CALL_HOOK, HOOK_START) == 0 {
             report_hook(c_text(get_u64(module_with_number(number), 32)), "on_start")
@@ -1450,7 +1458,7 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, 
         set_u32(class.raw(), CLASS_FLAGS, get_u32(class.raw(), CLASS_FLAGS) | flags | if dynamic == 0u32 { ACC_NO_DYNAMIC_PROPERTIES } else { 0u32 })
     }
     if !register_native(record, class.raw()) || !declare_properties(record, class) { return false }
-    if add_class_attributes(record, class.raw()) is .Some(problem) { return refuse_class(record, problem) }
+    add_class_attributes(record, class.raw())
     true
 }
 

@@ -68,7 +68,8 @@ PHP checks these places when it compiles the PHP code. For an attribute class in
 
 ## Errors and limits
 
-- If an attribute is not correct, PHP does not start and shows the cause. The package checks the places of the attributes of PHP and of all extensions that started before.
+- If an attribute is not correct, PHP does not start and shows the cause. The package checks the places of the attributes of PHP, of this extension and of all extensions that started before.
+- The package does not check `Override`: use it only for a method that a parent or an interface has. `DelayedTargetValidation` has no effect here.
 - PHP makes the object only in `newInstance()`. Until then, it does not check that the class exists or that the arguments are correct.
 - Global constants have attributes from PHP 8.5. An older version ignores them, but `Deprecated` has its effect.
 - PHP 8.2 ZTS loses the names of the arguments for a function: `#[Name(path: '/users')]` becomes `#[Name('/users')]`. This is a defect of PHP, which PHP 8.3 does not have. Methods and classes keep the names.

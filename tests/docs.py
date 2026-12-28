@@ -324,6 +324,11 @@ for line, cause in (
         "class Bad: A: the attribute SensitiveParameter is not possible here",
     ),
     (
+        'm.class("Bad") { c => c.property("#[Later] int a") }\n    m.class("#[Attribute(Attribute::TARGET_METHOD)] Later") { _c => }',
+        "class Bad: a: the attribute Later is not possible here",
+    ),
+    ('m.class("#[A(a\\\\b: 1)] Bad") { _c => }', '"#[A(a\\b: 1)] Bad": the name a\\b is not correct'),
+    (
         'm.class("Bad") { c => c.property("private #[A] int a") }',
         'class Bad: "private #[A] int a": the attributes must be before the modifiers',
     ),
