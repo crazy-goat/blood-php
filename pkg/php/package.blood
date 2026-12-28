@@ -1,7 +1,7 @@
-/// Library for PHP extensions with no C source. PHP 8.5 and 8.6, NTS, 64-bit.
+/// Library for PHP extensions with no C source. PHP 8.2 to 8.6, NTS and ZTS, 64-bit.
 /// Blood refuses std.Unsafe in a downloaded package, so keep this folder in your workspace.
 Package {
     name: "php"
     caps: []
-    ffi: .Some { value: Ffi { symbols: ["php_ext_*", "calloc", "memcpy", "_emalloc", "zend_*", "_zend_new_array", "add_assoc_zval_ex", "zval_ptr_dtor", "module_registry", "executor_globals", "executor_globals_offset", "tsrm_get_ls_cache", "blood_last_trap_*"] } }
+    ffi: .Some { value: Ffi { symbols: ["php_ext_*", "calloc", "memcpy", "_emalloc", "zend_*", "_zend_new_array", "add_assoc_zval_ex", "zval_ptr_dtor", "module_registry", "executor_globals", "executor_globals_offset", "tsrm_get_ls_cache", "blood_last_trap_code", "blood_last_trap_msg"] } }
 }

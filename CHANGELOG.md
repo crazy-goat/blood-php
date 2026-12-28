@@ -9,3 +9,4 @@
 - Documentation in `docs/`.
 - Global constants: `m.constant`.
 - A trap in Blood gives an `Error` with the PHP function, the cause and the place in the source.
+- The other errors that the package throws for an extension also start with the PHP function.

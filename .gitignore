@@ -4,7 +4,3 @@ out/
 php_version.blood
 __pycache__/
 .DS_Store
-# Scratch files of the workflow
-findings.md
-review.md
-.env.worktree
