@@ -16,9 +16,35 @@ struct PropertySignature { param: Param, access: u32 }
 fn read_constant(text: str) -> Result<Named, str> {
     let r = reader(text, false)
     let attributes = r.attributes()
-    if r.problem is .Some(problem) { return .Err(problem.clone()) }
-    r.space()
-    .Ok(Named { name: r.part(r.at), access: 0u32, attributes })
+    let name = r.word()
+    if name == "" { r.fail("the name is missing") } else { r.check_name(name, true) }
+    let last = std.text.ascii_lower_str(last_part(name))
+    if is_keyword(name) || last == "true" || last == "false" || last == "null" || name == "__COMPILER_HALT_OFFSET__" { r.fail(reserved(name)) }
+    if r.end() is .Some(problem) { return .Err(problem) }
+    .Ok(Named { name, access: 0u32, attributes })
+}
+
+/// PHP code cannot declare a class or a constant with these names, and can use one only with a backslash before it.
+/// PHP does not check this for an extension.
+const KEYWORDS: str = " abstract and array as break callable case catch class clone const continue declare default do echo else elseif empty enddeclare endfor endforeach endif endswitch endwhile eval exit die extends final finally fn for foreach function global goto if implements include include_once instanceof insteadof interface isset list match namespace new or print private protected public readonly require require_once return static switch throw trait try unset use var while xor yield __halt_compiler __class__ __dir__ __file__ __function__ __line__ __method__ __namespace__ __property__ __trait__ "
+
+/// The words of PHP. In a namespace, such as `Demo\\List`, PHP code can use them.
+fn is_keyword(name: str) -> bool {
+    !std.text.contains(name, "\\") && std.text.contains(KEYWORDS, " ${std.text.ascii_lower_str(name)} ")
+}
+
+/// PHP code cannot declare a class with these names, also in a namespace. They are types.
+fn is_reserved_class(name: str) -> bool {
+    let last = std.text.ascii_lower_str(last_part(name))
+    is_keyword(name) || std.text.contains(" bool false float int null parent self static string true void never iterable object mixed ", " $last ")
+}
+
+fn reserved(name: str) -> str { "PHP reserves the name $name" }
+
+/// The name without its namespace.
+priv fn last_part(name: str) -> str {
+    let parts = std.text.split(name, "\\")
+    parts[parts.len() - 1].clone()
 }
 
 /// The words before the name of a class or a constant.
@@ -55,7 +81,8 @@ fn read_signature(text: str, namespaces: bool, allowed: u32) -> Result<Signature
             break
         }
     }
-    let magic = is_name(out.name, "__construct") || is_name(out.name, "__destruct")
+    // A plain function can have these names, but they have no effect there.
+    let magic = !namespaces && (is_name(out.name, "__construct") || is_name(out.name, "__destruct"))
     if r.take(58u8) {
         out.result = r.type_set(true)
         if magic { r.fail("${out.name} cannot have a result type") }
@@ -514,7 +541,11 @@ test "a signature has a name, parameters and a result" {
 
 test "a wrong signature gives a problem" {
     assert problem_of("f(): void") == "none"
-    assert problem_of("__construct(int a = 0)") == "none"
+    assert problem_of("__construct(int a = 0)") == "the result type is missing; write \": void\" for no result"
+    assert read_signature("__construct(int a = 0)", false, 0u32) is .Ok(_)
+    assert problem_of("Fn(): void") == "none" && problem_of("readonly(): void") == "none"
+    assert problem_of("Demo\\fn(): void") == "none"
+    assert read_signature("list(): void", false, 0u32) is .Ok(_)
     assert problem_of("") == "the name is missing"
     assert problem_of("f: int") == "\"(\" is missing after the name"
     assert problem_of("f()") == "the result type is missing; write \": void\" for no result"
@@ -604,7 +635,8 @@ test "a wrong signature gives a problem" {
     assert problem_of("f(resource|\\A a): int") == "the type resource is not possible together with a class; write mixed"
     assert read_property("resource a", VISIBILITY, 0u32) is .Err(_)
     assert problem_of("f(): int;") == "unexpected text: ;"
-    assert problem_of("__construct(): void") == "__construct cannot have a result type"
+    assert problem_of("__construct(): void") == "none"
+    assert read_signature("__construct(): void", false, 0u32) is .Err(_)
 }
 
 test "modifiers" {

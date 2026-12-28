@@ -21,6 +21,8 @@ fn add(mut this: php.Object, mut _args: php.Args) -> php.Value {
 
 Add the class in `describe` with `m.class("Demo\\Counter", counter)`.
 
+PHP code cannot declare a class with the name of a type, such as `self` or `Demo\Int`, a word of PHP, such as `list`, or a name that another class has. The package refuses these names too. With a namespace, a word of PHP is possible: `Demo\List`.
+
 As in PHP, `final`, `abstract` and `readonly` can be before the name: `m.class("final Demo\\Counter", counter)`. PHP code can extend a class that is not `final`.
 
 ## Properties

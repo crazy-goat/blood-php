@@ -4,6 +4,7 @@
 
 ### Changed
 
+- The start stops with a message for a class or a constant with a name that PHP reserves, for a constant with a wrong name, for a class that already exists, and for an enum that gets `Serializable` from an interface.
 - A class is not `final` by default, as in PHP. Write `m.class("final Name", ...)` for a final class.
 
 ### Added

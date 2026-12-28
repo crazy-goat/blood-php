@@ -328,11 +328,11 @@ priv fn attribute_problem_of(text: str) -> str {
 }
 
 test "attributes" {
-    let .Ok(s) = read_signature("#[Demo\\Route('/a', name: 'x',), \\B] #[C(-1.5, null)] list(#[D] #[E(flags: Attribute::TARGET_CLASS|\\Attribute::TARGET_METHOD)] int a = 1, int b = 2): void", true, 0u32) else {
+    let .Ok(s) = read_signature("#[Demo\\Route('/a', name: 'x',), \\B] #[C(-1.5, null)] listing(#[D] #[E(flags: Attribute::TARGET_CLASS|\\Attribute::TARGET_METHOD)] int a = 1, int b = 2): void", true, 0u32) else {
         assert false
         return
     }
-    assert s.name == "list" && s.attributes.len() == 3 && s.params.len() == 2
+    assert s.name == "listing" && s.attributes.len() == 3 && s.params.len() == 2
     assert s.attributes[0].name == "Demo\\Route" && s.attributes[0].args.len() == 2
     assert s.attributes[0].args[0].name == "" && s.attributes[0].args[1].name == "name"
     assert s.attributes[1].name == "B" && s.attributes[2].args[0].value is .Float(_)

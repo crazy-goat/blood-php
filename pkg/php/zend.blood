@@ -1467,6 +1467,8 @@ priv fn new_class_entry(record: u64, parent: u64) -> std.ffi.Ptr<u8> needs { Run
 
 /// Gives false after a message about a problem.
 priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, std.Unsafe } {
+    // PHP does not check this for an extension. The new class replaces the old one without a message.
+    if started_class(c_text(get_u64(record, 0))) != 0 { return refuse_class(record, "PHP already has a class with this name") }
     let .Some(parent) = parent_class(record) else { return false }
     let interface = get_u64(record, CLASS_RECORD_KIND) == IS_INTERFACE
     let class = new_class_entry(record, parent)
@@ -1481,6 +1483,8 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, 
             if !is_a(class.raw(), found) { Runtime.implement(class, std.ffi.Ptr.from_raw<u8>(found)) }
         }
     }
+    // An interface can have Serializable as its parent.
+    if get_u64(record, CLASS_RECORD_KIND) == IS_ENUM && is_a(class.raw(), started_class("Serializable")) { return refuse_class(record, "an enum cannot implement Serializable") }
     if !interface {
         let flags = get_u64(record, CLASS_RECORD_FLAGS).to_u32()
         if flags & ACC_ABSTRACT == 0 {
