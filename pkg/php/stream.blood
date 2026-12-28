@@ -16,23 +16,28 @@ struct Protocol { name: str, class: str }
 priv fn Module.add_protocol(mut m: Module, name: str, class: str, flags: i64) needs { Php } {
     if m.task.running {
         if m.task.class != RUNS_HOOK || m.task.left != HOOK_REQUEST_START { return }
-        // PHP shows a warning if the protocol exists. An exception becomes a warning after the hook.
+        // With an exception, the next calls do nothing. It can come from `on_request_start` or from this call.
+        Php.show_exception()
+        // PHP shows a warning if the protocol exists.
         let _ = call("stream_wrapper_register", [.Str(std.bytes.of_str(name)), .Str(std.bytes.of_str(plain_name(class))), .Int(flags)])
+        Php.show_exception()
         return
     }
-    if !is_protocol(name) { m.fail(name, "a protocol has only letters, digits, +, - and .") }
+    if !is_protocol(name) { m.fail(name, "a protocol has two or more characters: small letters, digits, +, - and .") }
     for p in m.protocols {
-        if is_name(p.name, std.text.ascii_lower_str(name)) { m.fail(name, "the extension already has this protocol") }
+        if p.name == name { m.fail(name, "the extension already has this protocol") }
     }
     m.protocols.push(Protocol { name: name.clone(), class: plain_name(class).clone() })
 }
 
+/// PHP accepts more names, but does not find them: one letter is a disk of Windows, and PHP looks for the name in small letters.
 priv fn is_protocol(name: str) -> bool {
-    for b in std.bytes.of_str(name) {
-        let letter = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+    let bytes = std.bytes.of_str(name)
+    for b in bytes {
+        let letter = b >= 97u8 && b <= 122u8
         if !letter && !(b >= 48u8 && b <= 57u8) && b != 43u8 && b != 45u8 && b != 46u8 { return false }
     }
-    name != ""
+    bytes.len() > 1
 }
 
 /// All classes must be in the module, because the protocol can be before its class.

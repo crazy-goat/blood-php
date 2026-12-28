@@ -120,12 +120,17 @@ $f = fopen('types-mem://t', 'w'); check(str_starts_with($got = error(function ()
 check([fwrite($f, 'next'), fclose($f), file_get_contents('types-mem://t')], [4, true, 'next'], 'after a trap');
 
 // The protocols exist in each request, also for a different machine.
-check(array_values(array_filter(stream_get_wrappers(), fn($w) => str_starts_with($w, 'types'))), ['types-mem', 'types.remote', 'types-mem2'], 'protocols');
+check(array_values(array_filter(stream_get_wrappers(), fn($w) => str_starts_with($w, 'types'))), ['types-mem', 'types.remote', 'types-late', 'types-mem2'], 'protocols');
 check([stream_is_local('types-mem://a'), stream_is_local('types.remote://a')], [true, false], 'local');
 $code = 'file_put_contents("types.remote://a", "<?php echo 5;"); include "types.remote://a";';
 check(str_contains($out = run($code), 'allow_url_include=0'), true, "include from a different machine: $out");
 check(str_contains($out = run($code, '-d allow_url_include=1'), '5'), true, "allowed include: $out");
 check(str_contains($out = run('echo 1;', '-d disable_functions=stream_wrapper_register'), '"stream_wrapper_register" not found'), true, "disabled function: $out");
+// A failure stops neither the function at the start of the request nor a later protocol.
+check(str_contains($out = run('echo "page";', '-d blood_types.hooks=printf -d disable_functions=stream_wrapper_register'), 'request start 1'), true, "hook after a disabled function: $out");
+check(substr_count($out, 'Uncaught'), 3, "one warning for each protocol: $out");
+$out = run('file_put_contents("types-late://a", "late"); echo file_get_contents("types-late://a");', '-d blood_types.hooks=no_function');
+check([str_contains($out, 'no_function'), str_contains($out, 'late')], [true, true], "protocol after a hook with an error: $out");
 check(run('$f = fopen("types-mem://e", "w"); fwrite($f, "a"); register_shutdown_function(function () { echo "end"; }); exit;'), 'end', 'open at exit');
 check(str_contains($out = run('$f = fopen("types-mem://e", "w"); fwrite($f, "a"); nothing();'), 'undefined function nothing'), true, 'open after an error'); check(substr_count($out, 'rror'), 2, $out);
 

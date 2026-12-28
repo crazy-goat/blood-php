@@ -1,6 +1,6 @@
 # Streams
 
-An extension can add a protocol, such as `demo-count://`. Then `fopen`, `file_get_contents`, `include`, `copy` and all other functions for files can use it.
+An extension can add a protocol, such as `demo-count://`. Then `fopen`, `file_get_contents`, `include`, `copy` and other functions for files can use it.
 
 A class of the extension does the work. It has the same methods as a [streamWrapper](https://www.php.net/manual/en/class.streamwrapper.php) class in PHP code. PHP makes a new object for each stream.
 
@@ -45,10 +45,10 @@ echo file_get_contents('demo-count://3'); // three lines
 foreach (file('demo-count://2', FILE_IGNORE_NEW_LINES) as $line) echo $line, ',';
 ```
 
-- `m.stream_protocol(name, class)` connects the protocol with a class of this extension. The name can have letters, digits, `+`, `-` and `.`. The order of the class and the protocol is not important.
+- `m.stream_protocol(name, class)` connects the protocol with a class of this extension. The name has two or more characters: small letters, digits, `+`, `-` and `.`. PHP code can also write the name in capital letters. The order of the class and the protocol is not important.
 - The class needs the property `mixed context = null`. PHP puts the stream context or `null` there. Without the property, PHP reports a dynamic property as deprecated.
 - Keep the state of the stream in a [Blood value](native-data.md), as in the example. Set it in the constructor.
-- If a method is missing, only the functions that need it fail, with a warning from PHP. For example, `unlink` needs the method `unlink`, and `file_exists` and `SplFileObject` need `url_stat`.
+- If a method is missing, only the functions that need it fail, with a warning from PHP. For example, `unlink` needs the method `unlink`, and `file_exists` and `SplFileObject` need `url_stat`. `copy` also needs `url_stat`, and `include` needs `stream_set_option`. Without them, `copy` and `include` work, but PHP shows a warning.
 - `stream_read` must not give more bytes than PHP asked for, usually 8192. PHP ignores the other bytes and shows a warning.
 - An exception or a trap in a method goes to the PHP code that uses the stream.
 
@@ -75,7 +75,7 @@ A function can also open a stream with `php.call("fopen", ...)` and return it wi
 
 ## Limits
 
-- PHP forgets the protocols at the end of a request, so the package registers them at the start of each request. If `disable_functions` has `stream_wrapper_register`, this fails, and PHP shows a warning in each request.
+- PHP forgets the protocols at the end of a request, so the package registers them at the start of each request. If `disable_functions` has `stream_wrapper_register`, this fails, and PHP shows a warning in each request. The other code of the extension continues.
 - If a different extension or PHP already has the protocol, PHP keeps the old one and shows a warning.
 - `on_request_start` and PHP code can use a protocol only after its registration. So put `m.stream_protocol` before `m.on_request_start`.
 - As for a class in PHP code, `stream_select` and `proc_open` need the method `stream_cast`, which must give a real stream.
