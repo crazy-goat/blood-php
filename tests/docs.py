@@ -479,13 +479,20 @@ try:
     php = [os.environ.get("PHP", "php"), "-n", "-d", f"extension={os.getcwd()}/out/demo.so", "-r", test]
     got = subprocess.run(php, check=True, capture_output=True, text=True).stdout
     broken_class = 'fn broken(mut c: php.Class) { c.method("n()", add) }\n'
+    version = int(subprocess.run([php[0], "-n", "-r", "echo PHP_VERSION_ID;"], check=True, capture_output=True, text=True).stdout)
     for line, cause in broken_starts.items():
         with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
             f.write("\n".join([head, added, f"    {line}\n", *parts[2:], broken_class]))
         subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True, stdout=subprocess.DEVNULL)
         start = subprocess.run(php, capture_output=True, text=True)
         output = start.stdout + start.stderr
-        if start.returncode <= 0 or f"Fatal error: The extension did not start: {cause}" not in output:
+        message = re.escape(f"Fatal error: The extension did not start: {cause}")
+        # An older PHP stops first at the feature that it does not have.
+        if version < 80400 and 'property("final ' in line:
+            message = r"Fatal error: The extension did not start: class \w+: \"final .*\": a final property needs PHP 8\.4"
+        elif version < 80400 and re.search(r'property\("[a-z ]+\(set\) ', line):
+            message = r"Fatal error: The extension did not start: class \w+: \".*\(set\) .*\": a visibility for a write needs PHP 8\.4"
+        if start.returncode <= 0 or not re.search(message, output):
             sys.exit(f"FAIL  start with {line}: status {start.returncode}\n{output}")
     # PHP itself refuses these methods.
     for method, cause in (
