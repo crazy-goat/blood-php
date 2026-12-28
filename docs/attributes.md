@@ -40,7 +40,7 @@ echo $method->getAttributes(Demo\Route::class)[0]->newInstance()->path;   // /us
 | Global constant | `m.constant("#[Name] DEMO_LIMIT", .Int(3))` |
 
 - Write more attributes as `#[A, B]` or `#[A] #[B]`. Attributes are always before words such as `final` and `static`.
-- An argument is `null`, a bool, a number, a string or `[]`. It can have a name: `#[Name(1, path: '/users')]`.
+- An argument is `null`, a bool, a number or a string. It can have a name: `#[Name(1, path: '/users')]`.
 - In a Blood string, write `\\` for one `\`. In a string of an attribute, PHP also needs `\\` for one `\`, so write `\\\\`.
 - The name of a class is complete. A signature has no `use` and no namespace.
 
@@ -71,4 +71,5 @@ PHP checks these places when it compiles the PHP code. For an attribute class in
 - If an attribute is not correct, PHP does not start and shows the cause. The package checks the places of the attributes of PHP and of all extensions that started before.
 - PHP makes the object only in `newInstance()`. Until then, it does not check that the class exists or that the arguments are correct.
 - Global constants have attributes from PHP 8.5. An older version ignores them, but `Deprecated` has its effect.
-- An argument cannot be a constant, a case of an enum or an array with elements. `Attribute` accepts its own constants.
+- PHP 8.2 ZTS loses the names of the arguments for a function: `#[Name(path: '/users')]` becomes `#[Name('/users')]`. This is a defect of PHP, which PHP 8.3 does not have. Methods and classes keep the names.
+- An argument cannot be a constant, a case of an enum or an array. `Attribute` accepts its own constants.

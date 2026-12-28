@@ -43,6 +43,8 @@ priv fn Reader.attribute_args(mut r: Reader, mut a: Attribute) {
             if named && other.name == name { r.fail("two arguments of an attribute have the name $name") }
         }
         let value: Data = if r.flags() is .Some(flags) { .Int(flags) } else { r.value() }
+        // PHP 8.2 ZTS stops with an error at the end if a function has such an attribute.
+        if value is .Array(_) { r.fail("an argument of an attribute cannot be an array") }
         a.args.push(AttributeArg { name, value })
         if !r.take(44u8) {
             r.expect(41u8, "\",\" or \")\" is missing after an argument")
@@ -307,6 +309,7 @@ test "attributes" {
     assert attribute_problem_of("#[A(a: 1, a: 2)] X") == "two arguments of an attribute have the name a"
     assert attribute_problem_of("#[A(Attribute::X)] X") == "the class Attribute has no such constant"
     assert attribute_problem_of("#[A(Attribute::TARGET_ALL | 1)] X") == "a constant of Attribute is missing after \"|\""
+    assert attribute_problem_of("#[A([])] X") == "an argument of an attribute cannot be an array"
     assert attribute_problem_of("#[A\\] X") == "the name A\\ is not correct"
     assert attribute_problem_of("#[A]") == "the name is missing"
     assert attribute_problem_of("X #[A]") == "unexpected text: #[A]"

@@ -16,7 +16,7 @@ fn attributes(mut m: php.Module) needs { php.Php } {
     m.class("#[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_PARAMETER | Attribute::IS_REPEATABLE)] final Types\\Tag") { c =>
         c.method("__construct(string name)") { _this, _args => .Null }
     }
-    m.function("#[Types\\Mark(1, -2.5, 'text', name: \"a\\n\", none: null, yes: true, list: []), Unknown\\Name] types_marked(#[Types\\Mark] int a, #[\\SensitiveParameter] string $$secret = 'x', #[Types\\Tag('p'), Types\\Tag('q')] int ...rest): array") { _args =>
+    m.function("#[Types\\Mark(1, -2.5, 'text', name: \"a\\n\", none: null, yes: true), Unknown\\Name] types_marked(#[Types\\Mark] int a, #[\\SensitiveParameter] string $$secret = 'x', #[Types\\Tag('p'), Types\\Tag('q')] int ...rest): array") { _args =>
         let .Some(trace) = php.call("debug_backtrace", []) else { return .Thrown }
         result(.Some(trace))
     }
