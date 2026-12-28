@@ -10,6 +10,7 @@ tests/run.sh                     # all tests with the local PHP
 tests/run.sh "$(command -v php-fpm)"   # also PHP-FPM
 tests/matrix.sh                  # all PHP versions, NTS and ZTS (Docker)
 tests/docs.py                    # build the examples from the documentation
+tests/project.py                 # follow docs/own-project.md in an empty folder
 tools/abi/generate.sh --check    # version files against the PHP headers (Docker)
 bin/lint.sh                      # blood lint, shellcheck, ruff, php -l
 ```

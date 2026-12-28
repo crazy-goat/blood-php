@@ -8,7 +8,7 @@ You need these programs:
 
 - [Blood](https://github.com/anomalyco/blood) 0.0.25
 - PHP 8.2 or newer, with `php-config`
-- `clang` on macOS, or `cc` on Linux
+- Clang 16 or newer. On macOS, it is in the command line tools of Xcode. On Debian and Ubuntu, install the packages `clang` and `lld`. Debian 12 and older versions have an older Clang. For them, get a newer one from [apt.llvm.org](https://apt.llvm.org).
 
 ## Steps
 
