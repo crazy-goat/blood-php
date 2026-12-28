@@ -22,6 +22,20 @@ SAME(offsetof(zend_module_entry, module_startup_func), 48);
 SAME(offsetof(zend_module_entry, version), 88);
 SAME(offsetof(zend_module_entry, module_shutdown_func), 56);
 SAME(offsetof(zend_module_entry, info_func), 80);
+SAME(offsetof(zend_module_entry, request_startup_func), 64);
+SAME(offsetof(zend_module_entry, request_shutdown_func), 72);
+SAME(offsetof(zend_module_entry, globals_size), 96);
+#ifdef ZTS
+SAME(offsetof(zend_module_entry, globals_id_ptr), 104);
+SAME(sizeof(ts_rsrc_id), 4);
+SAME(TSRM_UNSHUFFLE_RSRC_ID(1), 0);
+#else
+SAME(offsetof(zend_module_entry, globals_ptr), 104);
+#endif
+SAME(offsetof(zend_function, type), 0);
+SAME(ZEND_INTERNAL_FUNCTION, 1);
+SAME(sizeof(zend_execute_data), 80);
+_Static_assert(sizeof(zend_function) <= 512, "the module globals have 512 bytes for a zend_function");
 SAME(sizeof(zend_ini_entry_def), 64);
 SAME(offsetof(zend_ini_entry_def, name), 0);
 SAME(offsetof(zend_ini_entry_def, on_modify), 8);
