@@ -16,13 +16,13 @@ esac
 for tag in $tags; do
     mkdir -p "out/$tag"
     tools/php-image.sh "$tag" > "out/$tag/image"
-    for p in hello types; do OUT=out/$tag sh pkg/php/build.sh $p "${tag%-nts}" "$target" > /dev/null; done
+    for p in hello money search types; do OUT=out/$tag sh pkg/php/build.sh $p "${tag%-nts}" "$target" > /dev/null; done
 done
 for tag in $tags; do
     (
         # shellcheck disable=SC2016
         if docker run --rm -u "$(id -u):$(id -g)" -e OUT="out/$tag" -v "$PWD:/src" -w /src "$(cat "out/$tag/image")" sh -c \
-            'for p in hello types; do sh pkg/php/build.sh $p link || exit 1; done; tests/run.sh --no-build' > "out/$tag/log.txt" 2>&1
+            'for p in hello money search types; do sh pkg/php/build.sh $p link || exit 1; done; tests/run.sh --no-build' > "out/$tag/log.txt" 2>&1
         then echo "ok    PHP $tag"; else echo "FAIL  PHP $tag: see out/$tag/log.txt"; touch out/matrix-failed; fi
     ) &
 done

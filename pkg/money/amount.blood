@@ -1,0 +1,92 @@
+namespace money
+
+// The logic without PHP, so `blood test` can test it.
+
+fn is_currency(text: [u8]) -> bool {
+    for b in text { if b < 65u8 || b > 90u8 { return false } }
+    text.len() == 3
+}
+
+/// `.None` if the result does not fit in an int of PHP.
+fn plus(a: i64, b: i64) -> Option<i64> { try { .Some(std.i64.checked_add(a, b)?) } catch { std.Overflow { .. } => .None } }
+
+fn minus(a: i64, b: i64) -> Option<i64> { try { .Some(std.i64.checked_sub(a, b)?) } catch { std.Overflow { .. } => .None } }
+
+fn times(a: i64, b: i64) -> Option<i64> { try { .Some(std.i64.checked_mul(a, b)?) } catch { std.Overflow { .. } => .None } }
+
+/// Reads for example "-12.50 EUR". An amount always has two decimals.
+fn read(text: str) -> Option<Amount> {
+    let words = std.text.split(text, " ")
+    if words.len() != 2 || !is_currency(std.bytes.of_str(words[1]).view_of()) { return .None }
+    let digits = Vec.new<u8>()
+    let bytes = std.bytes.of_str(words[0])
+    let first = if bytes.len() > 0 && bytes[0] == 45u8 { 1u64 } else { 0u64 }
+    if bytes.len() < first + 4 { return .None }
+    let point = bytes.len() - 3
+    for i in 0..bytes.len() {
+        if i == point {
+            if bytes[i] != 46u8 { return .None }
+            continue
+        }
+        if i >= first && (bytes[i] < 48u8 || bytes[i] > 57u8) { return .None }
+        digits.push(bytes[i])
+    }
+    let amount: Option<i64> = try { .Some(std.num.parse_i64_bytes(digits.view_of())?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    let .Some(n) = amount else { return .None }
+    .Some(Amount { amount: n, currency: words[1].clone() })
+}
+
+fn format(amount: i64, currency: str) -> str {
+    let text = std.bytes.of_str("$amount")
+    let first = if amount < 0 { 1u64 } else { 0u64 }
+    let digits = Vec.new<u8>()
+    // At least one digit before the point.
+    for _ in text.len() - first..3 { digits.push(48u8) }
+    for i in first..text.len() { digits.push(text[i]) }
+    let out = Vec.new<u8>()
+    if amount < 0 { out.push(45u8) }
+    for i in 0..digits.len() {
+        if i + 2 == digits.len() { out.push(46u8) }
+        out.push(digits[i])
+    }
+    "${std.text.from_utf8_lossy(out.view_of())} $currency"
+}
+
+/// Parts of `amount` that differ by at most 1. The larger ones are first.
+fn shares(amount: i64, parts: i64) -> Vec<i64> {
+    let rest = amount % parts
+    let extra = if rest < 0 { -rest } else { rest }
+    let step: i64 = if rest < 0 { -1 } else { 1 }
+    let out = Vec.new<i64>()
+    for i in 0..parts { out.push(amount / parts + if i < extra { step } else { 0 }) }
+    out
+}
+
+test "an amount as text" {
+    let amounts: Vec<(i64, str)> = [(0, "0.00 EUR"), (5, "0.05 EUR"), (50, "0.50 EUR"), (1250, "12.50 EUR"), (-5, "-0.05 EUR"), (-99, "-0.99 EUR"), (-100, "-1.00 EUR")]
+    for (amount, want) in amounts {
+        assert format(amount, "EUR") == want
+        assert read(want) is .Some(back) && back.amount == amount && back.currency == "EUR"
+    }
+    assert format(std.i64.MIN, "EUR") == "-92233720368547758.08 EUR"
+    assert read("-92233720368547758.08 EUR") is .Some(_)
+    for wrong in ["", "1", "1 EUR", "1.5 EUR", ".50 EUR", "-.50 EUR", "1.50EUR", "1.50 eur", "1.50 EURO", "1.50  EUR", "+1.50 EUR", "1,50 EUR", "--1.50 EUR", "92233720368547758.08 EUR"] {
+        assert read(wrong) is .None
+    }
+}
+
+test "the parts have the sum of the amount" {
+    assert shares(1000, 3) == [334, 333, 333]
+    assert shares(-1000, 3) == [-334, -333, -333]
+    assert shares(2, 4) == [1, 1, 0, 0]
+}
+
+test "an amount that is too large" {
+    assert plus(std.i64.MAX, 1) is .None
+    assert minus(std.i64.MIN, 1) is .None
+    assert times(std.i64.MAX, 2) is .None
+    assert times(-5, 3) is .Some(-15)
+}

@@ -1,0 +1,7 @@
+/// Example PHP extension: a class with operators and an exception.
+Package {
+    name: "money"
+    caps: []
+    deps: [Dep { name: "php", allow_ffi: true }]
+    ffi: .Some { value: Ffi { symbols: ["get_module", "php_ext_describe"] } }
+}

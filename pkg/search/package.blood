@@ -1,0 +1,7 @@
+/// Example PHP extension: a full-text index in memory.
+Package {
+    name: "search"
+    caps: []
+    deps: [Dep { name: "php", allow_ffi: true }]
+    ffi: .Some { value: Ffi { symbols: ["get_module", "php_ext_describe"] } }
+}

@@ -1,0 +1,65 @@
+namespace search
+
+@export("get_module")
+pub fn get_module() -> Option<std.ffi.MutPtr<u8>> {
+    provide { php.Runtime, std.Unsafe } { php.load() }
+}
+
+@c_fn("php_ext_describe")
+fn entry(call: u64, ret: u64) -> u64 {
+    provide { std.Unsafe } { provide { php.Host } { php.run(call, ret, describe) } }
+}
+
+fn describe(mut m: php.Module) needs { php.Php } {
+    m.extension("blood_search", "0.1.0")
+    m.class("Example\\SearchIndex", search_index)
+}
+
+/// Each object keeps its index in Blood memory. PHP frees it with the object.
+fn search_index(mut c: php.Class) needs { php.Php } {
+    c.implements("Countable")
+    c.native_with_clone { (index: Index) -> Index => index.clone() }
+    c.method("__construct()") { this, _args =>
+        this.set_native(new_index())
+        .Null
+    }
+    c.method("add(string id, string text): void", add)
+    c.method("remove(string id): bool", remove)
+    c.method("search(string query, int limit = 10): array", search)
+    c.method("count(): int") { this, _args => .Int(this.with_native { (mut index: Index) -> i64 => index.lengths.len().to_i64() }) }
+}
+
+/// A second text with the same id replaces the first one.
+fn add(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    if !std.bytes.is_valid_utf8(args.bytes(0)) { return .BadArg { arg: 0u32, message: "must be valid UTF-8" } }
+    if !std.bytes.is_valid_utf8(args.bytes(1)) { return .BadArg { arg: 1u32, message: "must be valid UTF-8" } }
+    let id = std.text.from_utf8_lossy(args.bytes(0))
+    let words = words_of(std.text.from_utf8_lossy(args.bytes(1)))
+    this.with_native { (mut index: Index) -> () => index.add(id, words) }
+    .Null
+}
+
+/// False if the index does not have the id.
+fn remove(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    if !std.bytes.is_valid_utf8(args.bytes(0)) { return .BadArg { arg: 0u32, message: "must be valid UTF-8" } }
+    let id = std.text.from_utf8_lossy(args.bytes(0))
+    .Bool(this.with_native { (mut index: Index) -> bool => index.remove(id) })
+}
+
+/// The best results first: `[['id' => 'a', 'score' => 1.5], ...]`.
+fn search(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    if !std.bytes.is_valid_utf8(args.bytes(0)) { return .BadArg { arg: 0u32, message: "must be valid UTF-8" } }
+    let limit = args.int(1)
+    if limit < 1 { return .BadArg { arg: 1u32, message: "must be greater than 0" } }
+    let words = words_of(std.text.from_utf8_lossy(args.bytes(0)))
+    let found = this.with_native { (mut index: Index) -> Vec<Found> => index.search(words) }
+    let out = php.Array.new()
+    for f in found {
+        if out.len().to_i64() == limit { break }
+        let row = php.Array.new()
+        row.set("id", .Str(std.bytes.of_str(f.id)))
+        row.set("score", .Float(f.score))
+        out.push(.Array(row))
+    }
+    .Array(out)
+}

@@ -1,0 +1,115 @@
+namespace search
+
+// The index without PHP, so `blood test` can test it.
+
+struct Index {
+    /// For each word, the texts that have it and how many times.
+    texts: Map<str, Map<str, i64>>
+    /// For each text, its different words. `remove` needs them.
+    words: Map<str, Vec<str>>
+    /// For each text, the number of its words.
+    lengths: Map<str, i64>
+    /// The sum of `lengths`.
+    total: i64
+}
+
+struct Found { id: str, score: f64 }
+
+fn new_index() -> Index { Index { texts: Map.new<str, Map<str, i64>>(), words: Map.new<str, Vec<str>>(), lengths: Map.new<str, i64>(), total: 0 } }
+
+/// The words of a text in lowercase. A word has letters and digits. The case of letters outside of ASCII stays.
+fn words_of(text: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let word = ""
+    for c in std.text.ascii_lower_str(text).chars() {
+        if std.text.is_alphanumeric(c) {
+            word.push_char(c)
+        } else if word != "" {
+            out.push(word)
+            word = ""
+        }
+    }
+    if word != "" { out.push(word) }
+    out
+}
+
+fn Index.add(mut index: Index, id: str, words: Vec<str>) {
+    let _ = index.remove(id)
+    let counts = Map.new<str, i64>()
+    for w in words {
+        let at = counts.ensure(w.clone(), 0)
+        counts.with_value_mut(at) { (mut n: i64) -> () => n += 1 }
+    }
+    for (word, n) in counts.entries() {
+        let at = index.texts.ensure(word.clone(), Map.new<str, i64>())
+        index.texts.with_value_mut(at) { (mut texts: Map<str, i64>) -> () => texts.insert(id.clone(), n) }
+    }
+    index.words.insert(id.clone(), counts.keys())
+    index.lengths.insert(id.clone(), words.len().to_i64())
+    index.total += words.len().to_i64()
+}
+
+/// Gives false if the index does not have the text.
+fn Index.remove(mut index: Index, id: str) -> bool {
+    let .Some(length) = index.lengths.remove(id) else { return false }
+    index.total -= length
+    let .Some(words) = index.words.remove(id) else { return true }
+    for word in words {
+        let _ = index.texts.modify(word) { (mut texts: Map<str, i64>) -> () => { let _ = texts.remove(id) } }
+        if index.texts.get_view(word) is .Some(texts) { if texts.len() > 0 { continue } }
+        let _ = index.texts.remove(word)
+    }
+    true
+}
+
+/// All texts with at least one of the words. The score is BM25, with its usual constants 1.2 and 0.75.
+fn Index.search(index: Index, words: Vec<str>) -> Vec<Found> {
+    let count = index.lengths.len().to_f64()
+    let average = if index.total == 0 { 1.0 } else { index.total.to_f64() / count }
+    let scores = Map.new<str, f64>()
+    let seen = Vec.new<str>()
+    for word in words {
+        if seen.contains(word) { continue }
+        seen.push(word.clone())
+        let .Some(texts) = index.texts.get_view(word) else { continue }
+        let with_word = texts.len().to_f64()
+        let weight = std.f64.log1p((count - with_word + 0.5) / (with_word + 0.5))
+        for (id, n) in texts.entries() {
+            let length = (index.lengths.lookup(id) ?? 0).to_f64()
+            let part = weight * n.to_f64() * 2.2 / (n.to_f64() + 1.2 * (0.25 + 0.75 * length / average))
+            let at = scores.ensure(id.clone(), 0.0)
+            scores.with_value_mut(at) { (mut score: f64) -> () => score += part }
+        }
+    }
+    let out = Vec.new<Found>()
+    for (id, score) in scores.entries() { out.push(Found { id: id.clone(), score }) }
+    // The id makes the order the same each time.
+    std.slice.sort_by(mut out) { a, b => if a.score > b.score { .Less } else if a.score < b.score { .Greater } else if a.id < b.id { .Less } else if b.id < a.id { .Greater } else { .Equal } }
+    out
+}
+
+priv fn ids(found: Vec<Found>) -> str {
+    let out = Vec.new<str>()
+    for f in found { out.push(f.id.clone()) }
+    std.text.join(out, " ")
+}
+
+test "words" {
+    assert words_of("Hello, WORLD! PHP8 żółć") == ["hello", "world", "php8", "żółć"]
+    assert words_of(" .,") == Vec.new<str>()
+}
+
+test "the best text is first" {
+    let index = new_index()
+    index.add("long", words_of("a goat and many other animals that live on a farm near the river"))
+    index.add("short", words_of("a crazy goat"))
+    index.add("other", words_of("a fast cat"))
+    assert ids(index.search(words_of("goat"))) == "short long"
+    assert ids(index.search(words_of("crazy cat cat"))) == "other short"
+    assert ids(index.search(words_of("dog"))) == ""
+    assert index.remove("short") && !index.remove("short")
+    assert ids(index.search(words_of("goat crazy"))) == "long"
+    index.add("long", words_of("nothing"))
+    assert ids(index.search(words_of("goat"))) == ""
+    assert index.total == 4
+}

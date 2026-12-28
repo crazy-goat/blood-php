@@ -32,4 +32,4 @@ The steps go from the easiest to the most difficult. Each step is one change. A 
 | 20 | Streams | |
 | 21 | Release: packages, long tests, version 1.0 | |
 
-Examples grow with the steps: `hello` (functions), then a class, then a practical extension.
+The [examples](docs/examples.md) show functions, a class and a practical extension.

@@ -12,9 +12,18 @@ fn entry(call: u64, ret: u64) -> u64 {
 
 fn describe(mut m: php.Module) {
     m.extension("blood_hello", "0.1.0")
+    m.function("blood_hello(string name = 'world'): string", hello)
     m.function("blood_count_byte(string data, int byte): int", count_byte)
     m.function("blood_reverse(string data): string", reverse)
     m.function("blood_levenshtein(string a, string b): int", levenshtein)
+}
+
+/// A PHP string can have any bytes, so this function joins bytes and not text.
+fn hello(mut args: php.Args) -> php.Value {
+    let out = std.bytes.of_str("Hello, ")
+    for b in args.bytes(0) { out.push(b) }
+    out.push(33u8)
+    .Str(out)
 }
 
 /// Counts the bytes that are equal to `byte`.

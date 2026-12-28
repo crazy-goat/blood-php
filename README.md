@@ -32,7 +32,7 @@ The result is a normal PHP extension. It does not use PHP FFI.
 
 - PHP 8.2, 8.3, 8.4, 8.5 and 8.6, NTS and ZTS
 - Linux on x86-64 and arm64, macOS on Apple silicon
-- Functions, arrays, simple classes and calls to PHP functions. The [roadmap](ROADMAP.md) shows what comes next.
+- Functions, arrays, classes, interfaces, enums, attributes, operators, exceptions, settings and calls to PHP. The [roadmap](ROADMAP.md) shows what comes next.
 
 This project is young. The API can change before version 1.0.
 
@@ -40,7 +40,7 @@ This project is young. The API can change before version 1.0.
 
 - [Your first extension](docs/first-extension.md)
 - [All pages](docs/README.md)
-- Examples: [`pkg/hello`](pkg/hello), [`pkg/types`](pkg/types)
+- [Examples](docs/examples.md): functions, a class, a full-text index
 
 ## License
 
