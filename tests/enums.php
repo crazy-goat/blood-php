@@ -11,7 +11,7 @@ namespace Plain {
         private function hidden(): int { return 1; }
     }
     enum Level: int { case Low = -1; case None = 0; case High = PHP_INT_MAX; }
-    enum Nothing { const X = 1; }
+    enum Nothing { const X = 1; public static function from(): int { return 1; } public static function tryFrom(): int { return 2; } public function __call(string $name, array $values): string { return $name; } }
     function enum_facts(\UnitEnum $e): array { return $e instanceof \BackedEnum ? [$e::class, $e->name, $e->value] : [$e::class, $e->name]; }
     function enum_get(string $class, string $name): \UnitEnum { return constant("$class::$name"); }
     function enum_same(Suit $a, ?Suit $b = null): bool { return $a === $b; }
@@ -50,6 +50,7 @@ namespace {
         'match' => fn($s) => array_map(fn($c) => match ($c) { ("$s\\Suit")::Hearts => 1, ("$s\\Suit")::Spades => 2, default => 3 }, ("$s\\Suit")::cases()),
         'methods' => fn($s) => [("$s\\Direction")::Up->opposite(), ("$s\\Direction")::Down->opposite()->opposite(), ("$s\\Suit")::Hearts->color(), ("$s\\Suit")::Empty->color(), ("$s\\Suit")::make('S'), ("$s\\Suit")::make('?')],
         'constants' => fn($s) => [("$s\\Suit")::Wild, ("$s\\Suit")::SHADES, ("$s\\Nothing")::X, ("$s\\Suit")::Hearts instanceof ("$s\\HasColor"), ("$s\\Suit")::Hearts instanceof BackedEnum, ("$s\\Direction")::Up instanceof BackedEnum],
+        'own from' => fn($s) => [("$s\\Nothing")::from(), ("$s\\Nothing")::tryFrom()],
         'private constant' => fn($s) => ("$s\\Suit")::SECRET, 'private method' => fn($s) => ("$s\\Suit")::Hearts->hidden(), 'unknown case' => fn($s) => ("$s\\Suit")::Clubs,
         'change the name' => function ($s) { $c = ("$s\\Suit")::Hearts; $c->name = 'x'; }, 'new property' => function ($s) { $c = ("$s\\Suit")::Hearts; $c->other = 1; },
         'unserialize a wrong case' => fn($s) => @unserialize('E:' . strlen("$s\\Suit:Clubs") . ":\"$s\\Suit:Clubs\";"),
@@ -66,6 +67,6 @@ namespace {
     if ($clone(Types\Suit::Hearts) !== $clone($own)) { echo 'FAIL clone: ', $clone(Types\Suit::Hearts), "\n"; exit(1); }
 
     // A constant that is not a case.
-    try { Types\enum_get('Mine\Mood', 'TEXT'); echo "FAIL not a case\n"; exit(1); } catch (Error $e) { if (!str_contains($e->getMessage(), 'Blood trap')) { echo 'FAIL not a case: ', $e->getMessage(), "\n"; exit(1); } }
+    try { Types\enum_get('Mine\Mood', 'TEXT'); echo "FAIL not a case\n"; exit(1); } catch (Error $e) { if ($e->getMessage() !== 'Mine\Mood::TEXT is not a case of an enum') { echo 'FAIL not a case: ', $e->getMessage(), "\n"; exit(1); } }
     echo "enums OK\n";
 }

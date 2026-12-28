@@ -195,7 +195,7 @@ broken_starts[
     }"""
 ] = "class Bad: the property a is static only in the class or only in the parent"
 for line, cause in (
-    ('m.add_enum("Bad: float") { c => c.add_case("A") }', "the values of an enum are int or string"),
+    ('m.add_enum("Bad: float") { c => c.add_case("A") }', '"Bad: float": the values of an enum are int or string'),
     ('m.add_enum("Bad") { c => c.add_case_value("A", .Int(1)) }', '"A": the value of the case does not have the type of the enum'),
     ('m.add_enum("Bad: int") { c => c.add_case("A") }', '"A": the value of the case does not have the type of the enum'),
     ('m.class("Bad") { c => c.add_case("A") }', '"A": only an enum can have a case'),
@@ -204,8 +204,19 @@ for line, cause in (
     ('m.add_enum("Bad") { c => c.extends("Exception") }', '"Exception": an enum cannot have a parent'),
     ('m.add_enum("Bad") { c => c.abstract_method("f(): int") }', '"f(): int": an enum cannot have an abstract method'),
     ('m.add_enum("Bad") { c => c.implements("Countable") }', "the abstract method count of a parent or an interface is missing"),
+    ('m.add_enum("Bad") { c => c.add_case("Class") }', '"Class": a constant cannot have the name class'),
+    ('m.add_enum("Bad") { c => c.add_case("A B") }', '"A B": unexpected text: B'),
+    ('m.add_enum(": int") { c => c.add_case_value("A", .Int(1)) }', '": int": the name is missing'),
+    ('m.add_enum("Bad") { c => c.implements("Serializable") }', '"Serializable": an enum cannot implement this interface'),
+    ('m.add_enum("Bad") { c => c.implements("\\\\UnitEnum") }', '"\\UnitEnum": an enum cannot implement this interface'),
+    ('m.add_enum("Bad") { c => c.method("__get(string n): int", add) }', '"__get(string n): int": an enum cannot have the method __get'),
+    ('m.add_enum("Bad") { c => c.method("CASES(): int", add) }', '"CASES(): int": an enum cannot have the method CASES'),
+    (
+        'm.add_enum("Bad: int") { c => c.static_method("tryfrom(): int", double) }',
+        '"tryfrom(): int": an enum cannot have the method tryfrom',
+    ),
 ):
-    broken_starts[line] = cause
+    broken_starts[line] = cause if cause.startswith('"Bad: ') or cause.startswith('": ') else f"class Bad: {cause}"
 for kind, first, second, cause in (
     (": int", 'c.add_case_value("A", .Int(1))', 'c.add_case_value("B", .Int(1))', '"B": the case A has the same value'),
     (
@@ -222,7 +233,7 @@ for kind, first, second, cause in (
         {first}
         {second}
     }}"""
-    ] = cause
+    ] = f"class Bad: {cause}"
 test = r"""
 echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
@@ -265,7 +276,7 @@ try:
         subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True, stdout=subprocess.DEVNULL)
         start = subprocess.run(php, capture_output=True, text=True)
         output = start.stdout + start.stderr
-        if start.returncode <= 0 or "Fatal error: The extension did not start: " not in output or cause not in output:
+        if start.returncode <= 0 or f"Fatal error: The extension did not start: {cause}" not in output:
             sys.exit(f"FAIL  start with {line}: status {start.returncode}\n{output}")
     # PHP itself shows the problem with a missing extension.
     with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:

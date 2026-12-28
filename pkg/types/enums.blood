@@ -17,7 +17,12 @@ fn enums(mut m: php.Module) needs { php.Php } {
         c.add_case_value("None", .Int(0))
         c.add_case_value("High", .Int(9223372036854775807))
     }
-    m.add_enum("Types\\Nothing") { c => c.constant("X", .Int(1)) }
+    m.add_enum("Types\\Nothing") { c =>
+        c.constant("X", .Int(1))
+        c.static_method("from(): int") { _args => .Int(1) }
+        c.static_method("tryFrom(): int") { _args => .Int(2) }
+        c.method("__call(string name, array values): string") { _this, args => .Str(args.bytes(0).to_vec()) }
+    }
     m.function("Types\\enum_facts(\\UnitEnum e): array", enum_facts)
     m.function("Types\\enum_get(string class, string name): \\UnitEnum", enum_get)
     m.function("Types\\enum_same(\\Types\\Suit a, ?\\Types\\Suit b = null): bool", enum_same)

@@ -27,7 +27,7 @@ m.add_enum("Demo\\Direction") { c =>
 - The values are `string` or `int`. For an enum without values, write only the name and use `c.add_case(name)`.
 - PHP adds `cases()`. An enum with values also has `from()` and `tryFrom()`.
 - An enum can have constants, methods and static methods. `c.implements(name)` adds an [interface](inheritance.md).
-- As in PHP, an enum cannot have a parent, properties, or special methods such as `__construct`.
+- As in PHP, an enum cannot have a parent, properties, or special methods such as `__construct`. An enum with values cannot have its own `from()`.
 - If the description has an error, such as two cases with the same value, PHP does not start and shows the cause.
 
 ## Use a case
@@ -57,7 +57,7 @@ m.function("demo_other_suit(\\Demo\\Suit suit): \\Demo\\Suit", other_suit)
 | Does it have values | `e.is_a("BackedEnum")` | `$e instanceof BackedEnum` |
 
 - To compare two cases of the same enum, compare their names.
-- If the enum or the case does not exist, `php.enum_case` gives `.None` and PHP has an exception. Then return `.Thrown`.
+- If the enum or the case does not exist, or the name is a different constant, `php.enum_case` gives `.None` and PHP has an exception. Then return `.Thrown`.
 
 ## Limits
 

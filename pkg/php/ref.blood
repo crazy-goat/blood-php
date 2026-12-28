@@ -98,13 +98,13 @@ pub fn set_static_property(class: str, name: str, move value: Data) -> bool need
     Php.set_static_property(class, name, value)
 }
 
-/// The case of an enum, as `Suit::Hearts` in PHP. Gives `.None` after an exception.
+/// The case of an enum, as `Suit::Hearts` in PHP. If it does not exist, PHP gets an `Error` and the result is `.None`.
 pub fn enum_case(class: str, name: str) -> Option<Ref> needs { Php } {
     let .Some(value) = call("constant", [.Str(std.bytes.of_str("$class::$name"))]) else { return .None }
     if value is .Ref(case_) {
         if case_.is_a("UnitEnum") { return .Some(case_) }
     }
-    assert false // php: the constant is not a case of an enum
+    Php.throw_error("$class::$name is not a case of an enum")
     .None
 }
 
