@@ -1,0 +1,20 @@
+namespace hello
+
+// PHP 8.5, NTS, 64-bit. build.sh copies this file to pkg/hello/php_version.blood.
+const ZEND_API: u32 = 20250925u32
+const FUNCTION_SIZE: u64 = 48
+
+fn build_id() -> std.ffi.CStr { c"API20250925,NTS" }
+
+@repr(C) @derive(Copy)
+struct StringOut { value: u64 }
+
+extern service ZendString {
+    fn parse(arg: std.ffi.Ptr<u8>, mut dest: StringOut, num: u32) -> bool = "zend_parse_arg_str_slow";
+}
+
+/// Address of the zend_string that PHP makes from `arg`, or `.None` if the type is wrong.
+fn parse_string(arg: std.ffi.Ptr<u8>, num: u32) -> Option<u64> needs { ZendString } {
+    let out = StringOut { value: 0 }
+    if ZendString.parse(arg, mut out, num) { .Some(out.value) } else { .None }
+}

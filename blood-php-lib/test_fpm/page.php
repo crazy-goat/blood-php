@@ -1,0 +1,39 @@
+<?php
+// One request of test_fpm/run.py. "work" checks the results; the other actions stop a call in different ways.
+function need(bool $ok, string $what): void { if (!$ok) { echo "FAIL $what"; exit; } }
+function work(): void {
+    $i = mt_rand();
+    need(blood_levenshtein("zażółć$i", "zazolc$i") === 4, 'levenshtein');
+    need(blood_reverse("a$i") === strrev("a$i"), 'reverse');
+    need(blood_count_byte(str_repeat('ab', 500), 97) === 500, 'count');
+    $a = ["k$i" => [$i, 1.5, null, ["x$i" => true]], 7 => "v$i", 'long' => str_repeat("$i", 100)];
+    need(types_array($a) === $a, 'array');
+    need(types_optional("s$i", m: $i) === 'string ' . strlen("s$i") . " s$i;int -5;float 4611686018427387904;bool true;null;string 9 it's \\ ok;int $i;", 'optional');
+    try { types_int("x$i"); need(false, 'no TypeError'); } catch (TypeError) {}
+    try { types_array([new stdClass]); need(false, 'no TypeError'); } catch (TypeError) {}
+}
+class Text { function __construct(public Closure $f) {} function __toString(): string { return ($this->f)(); } }
+$n = (int) ($_GET['n'] ?? 1);
+switch ($_GET['action']) {
+    case 'trap':
+        for ($i = 0; $i < $n; $i++) try { types_summary([PHP_INT_MAX, 1]); need(false, 'no trap'); } catch (Error $e) { need($e->getMessage() === 'Blood trap', 'trap'); }
+        break;
+    case 'memory_string':
+        $s = str_repeat('x', 8 << 20); ini_set('memory_limit', (string) (memory_get_usage(true) + (4 << 20)));
+        types_string($s); need(false, 'no memory error');
+    case 'memory_array':
+        $a = []; for ($i = 0; $i < 200000; $i++) $a[] = ["s$i"]; ini_set('memory_limit', (string) (memory_get_usage(true) + (4 << 20)));
+        types_array($a); need(false, 'no memory error');
+    case 'reenter':
+        set_error_handler(function () { work(); return true; });
+        need(blood_reverse(null) === '', 'null'); need(blood_reverse(new Text(function () { work(); return 'ab'; })) === 'ba', 'object');
+        try { types_optional(new Text(fn() => throw new Exception('stop'))); need(false, 'no exception'); } catch (Exception $e) { need($e->getMessage() === 'stop', 'exception'); }
+        try { blood_reverse(new Text(function () { try { types_summary([PHP_INT_MAX, 1]); } catch (Error) {} return 'ab'; })); } catch (Error $e) { need(false, 'inner trap reached the outer call'); }
+        restore_error_handler();
+        break;
+    case 'exit': blood_reverse(new Text(function () { echo 'exited'; exit; })); need(false, 'no exit');
+    case 'fatal': blood_reverse(new Text(function () { ini_set('memory_limit', '3M'); return str_repeat('x', 50 << 20); })); need(false, 'no fatal error');
+    case 'timeout': set_time_limit(1); $s = str_repeat('a', 45000); blood_levenshtein($s, strrev($s) . 'b'); for (;;);
+}
+work();
+echo 'OK ', getmypid();

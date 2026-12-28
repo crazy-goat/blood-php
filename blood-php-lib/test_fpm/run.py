@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Runs blood_hello and blood_types in PHP-FPM.
+
+usage: run.py PHP_FPM WORK_DIR PART [REQUESTS]
+PART is load, load-opcache or interrupted. The parts can run at the same time with different WORK_DIRs.
+WORK_DIR gets the socket, the configuration and the log. Its path must be short.
+"""
+import os, re, signal, socket, struct, subprocess, sys, threading, time
+
+fpm, work, part = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3]
+requests = int(sys.argv[4]) if len(sys.argv) > 4 else 20000
+os.makedirs(work, exist_ok=True)
+here = os.path.dirname(os.path.abspath(__file__))
+sock, log = f"{work}/fpm.sock", f"{work}/fpm.log"
+failed = False
+
+
+def record(kind, data):
+    return struct.pack("!BBHHBB", 1, kind, 1, len(data), 0, 0) + data
+
+
+def length(n):
+    return bytes([n]) if n < 128 else struct.pack("!I", n | 0x80000000)
+
+
+def request(query):
+    """Sends one FastCGI request. Returns the body, or None if the worker closed the connection."""
+    params = {"SCRIPT_FILENAME": f"{here}/page.php", "SCRIPT_NAME": "/page.php", "REQUEST_METHOD": "GET", "QUERY_STRING": query}
+    data = b"".join(length(len(k)) + length(len(v)) + k + v for k, v in ((k.encode(), v.encode()) for k, v in params.items()))
+    out, buf = b"", b""
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(60)
+            s.connect(sock)
+            s.sendall(record(1, struct.pack("!HB5x", 1, 0)) + record(4, data) + record(4, b"") + record(5, b""))
+            while chunk := s.recv(65536):
+                buf += chunk
+    except OSError:
+        return None
+    ended = False
+    while len(buf) >= 8:
+        _, kind, _, size, pad, _ = struct.unpack("!BBHHBB", buf[:8])
+        if kind == 6: out += buf[8:8 + size]
+        ended |= kind == 3
+        buf = buf[8 + size + pad:]
+    return out.partition(b"\r\n\r\n")[2].decode(errors="replace") if ended else None
+
+
+def check(ok, what):
+    global failed
+    failed |= not ok
+    print(("ok    " if ok else "FAIL  ") + what, flush=True)
+
+
+class Fpm:
+    def __init__(self, children, opcache):
+        open(log, "w").close()
+        with open(f"{work}/fpm.conf", "w") as f:
+            f.write(f"[global]\nerror_log={log}\ndaemonize=no\n[www]\nlisten={sock}\npm=static\npm.max_children={children}\ncatch_workers_output=yes\n")
+        args = [fpm, "-n", "-F", "-y", f"{work}/fpm.conf"]
+        if os.geteuid() == 0: args.append("-R")
+        for e in ("hello", "types"): args += ["-d", f"extension={os.path.dirname(here)}/out/{e}.so"]
+        args += ["-d", f"opcache.enable={int(opcache)}", "-d", "display_errors=1", "-d", "html_errors=0"]
+        self.p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.wait()
+
+    def wait(self):
+        for _ in range(100):
+            if request("action=work"): return
+            time.sleep(0.1)
+        self.stop()
+        sys.exit("PHP-FPM does not answer:\n" + open(log).read())
+
+    def rss(self):
+        """RSS in KB for each worker."""
+        rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True).stdout.split("\n")
+        rows = [list(map(int, r.split())) for r in rows if r]
+        return {pid: rss for pid, parent, rss in rows if parent == self.p.pid}
+
+    def crashes(self):
+        return re.findall(r"exited on signal.*", open(log).read())
+
+    def stop(self):
+        self.p.send_signal(signal.SIGTERM)
+        self.p.wait(20)
+
+
+def load(count, clients=8):
+    """Sends `count` work requests. Returns the wrong answers."""
+    wrong, lock, left = [], threading.Lock(), iter(range(count))
+    def client():
+        while True:
+            with lock:
+                if next(left, None) is None: return
+            body = request("action=work")
+            if not body or not body.startswith("OK "): wrong.append(body)
+    threads = [threading.Thread(target=client) for _ in range(clients)]
+    for t in threads: t.start()
+    for t in threads: t.join()
+    return wrong
+
+
+def test_load(opcache):
+    print(f"--- load, 4 workers, opcache {'on' if opcache else 'off'}")
+    f = Fpm(4, opcache)
+    wrong = load(requests // 4)
+    before = f.rss()
+    start = time.time()
+    wrong += load(requests)
+    seconds = time.time() - start
+    after = f.rss()
+    check(not wrong, f"{requests + requests // 4} requests, {len(wrong)} wrong {wrong[:2]}, {requests / seconds:.0f} per second")
+    check(before.keys() == after.keys() and not f.crashes(), "no worker stopped")
+    growth = max((after.get(p, 0) - before[p] for p in before), default=0)
+    check(growth < 1024, f"largest RSS growth {growth} KB")
+    f.p.send_signal(signal.SIGUSR2)
+    time.sleep(2)
+    f.wait()
+    check(not load(400), "400 requests after a reload")
+    f.stop()
+
+
+def test_interrupted():
+    print("--- interrupted calls, 1 worker")
+    f = Fpm(1, True)
+    for action, want in (("reenter", "OK "), ("trap", "OK "), ("exit", "exited"), ("memory_string", "Allowed memory size"), ("memory_array", "Allowed memory size"), ("fatal", "Allowed memory size"), ("timeout", "Maximum execution time")):
+        pid = request("action=work")
+        rounds = 1 if action == "timeout" else 200
+        bodies = []
+        rss = []
+        for i in range(rounds):
+            bodies.append(request(f"action={action}"))
+            again = request("action=work")
+            if again != pid: bodies.append(f"then: {again}, before: {pid}")
+            if i in (rounds // 2, rounds - 1): rss.append(sum(f.rss().values()))
+        bad = [b for b in bodies if not b or want not in b]
+        check(not bad, f"{action}: {rounds} times, the same worker continues {[str(b)[:200] for b in bad[:2]]}")
+        print(f"      RSS growth in the last {rounds - rounds // 2} rounds: {rss[-1] - rss[0]} KB")
+    check(not f.crashes(), f"no worker crashed {f.crashes()[:3]}")
+    before = sum(f.rss().values())
+    request("action=trap&n=10000")
+    print(f"      10000 traps: {sum(f.rss().values()) - before} KB")
+    f.stop()
+
+
+{"load": lambda: test_load(False), "load-opcache": lambda: test_load(True), "interrupted": test_interrupted}[part]()
+sys.exit(failed)

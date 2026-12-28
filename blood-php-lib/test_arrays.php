@@ -1,0 +1,53 @@
+<?php
+// Compares the array functions of blood_types with plain PHP.
+function same(mixed $got, mixed $want, string $what): void {
+    static $n = 0;
+    if ($what === 'count') { echo "$n comparisons OK\n"; return; }
+    if (serialize($got) !== serialize($want)) { echo "FAIL $what\n"; var_dump($got, $want); exit(1); }
+    $n++;
+}
+function rebuild(array $a): array { $r = []; foreach ($a as $k => $v) $r[$k] = is_array($v) ? rebuild($v) : $v; return $r; }
+function error(callable $f): string { try { $f(); return 'no error'; } catch (Throwable $e) { return get_class($e) . ': ' . $e->getMessage(); } }
+
+$x = 5; $inner = ['i' => 1]; $refs = [&$x, 'k' => &$inner, 3 => [&$x]];
+$holes = range(0, 9); unset($holes[0], $holes[4], $holes[9]);
+$hash = ['a' => 1, 'b' => 2, 7 => 3]; unset($hash['a']);
+foreach ([[], [1, 2, 3], [null, true, false, 1.5, -0.0, NAN, INF, "a\0b", '', []], [PHP_INT_MIN => 1, -1 => 2, PHP_INT_MAX => 3], ['' => 1, "\0" => 2, 'ż' => 3, '08' => 4, '-0' => 5],
+    [5 => 'a', 2 => 'b', 'k' => [1 => ['deep' => [[]]]]], $refs, $holes, $hash, range(1, 100000), array_fill_keys(range('a', 'z'), str_repeat('x', 1000)), $GLOBALS['argv']] as $i => $a) {
+    $r = types_array($a);
+    same($r, rebuild($a), "case $i");
+    // The result must be a normal array: change it and compare again.
+    if (!isset($a[PHP_INT_MAX])) { $w = rebuild($a); $r[] = 'n'; $w[] = 'n'; $r['q'] = 1; $w['q'] = 1; unset($r[1], $w[1]); same($r, $w, "changed case $i"); }
+}
+$r = types_array($refs); $r[0] = 99; $r['k']['i'] = 99; same([$x, $inner], [5, ['i' => 1]], 'references stay unchanged');
+
+mt_srand(7);
+$random = function (int $depth) use (&$random) {
+    $a = [];
+    for ($n = mt_rand(0, 8); $n > 0; $n--) {
+        $v = match (mt_rand(0, $depth > 0 ? 7 : 5)) { 0 => null, 1 => mt_rand() % 2 === 0, 2 => mt_rand() - 1000000000, 3 => mt_rand() / 7, 4 => str_repeat('ż', mt_rand(0, 20)), 5 => "\0", default => $random($depth - 1) };
+        match (mt_rand(0, 3)) { 0, 1 => $a[] = $v, 2 => $a[mt_rand(-5, 50)] = $v, 3 => $a[substr(md5((string) mt_rand()), 0, mt_rand(0, 6))] = $v };
+    }
+    if ($a && mt_rand(0, 3) === 0) unset($a[array_rand($a)]);
+    return $a;
+};
+for ($i = 0; $i < 20000; $i++) { $a = $random(4); same(types_array($a), rebuild($a), "random $i"); }
+
+same(types_maybe_array(), null, 'default null'); same(types_maybe_array(null), null, 'null'); same(types_maybe_array([1]), [1], 'maybe');
+same(types_array_or_empty(), [], 'default []'); same(types_array_or_empty([2]), [2], 'given');
+same(types_summary([1, 2, 'k' => 4]), ['count' => 3, 'sum' => 7, 'even' => [2, 4]], 'summary');
+same(types_find(['a' => 'x', 'b' => 5], 'a'), 'x', 'find'); same(types_find(['a' => 'x', 'b' => 5], 'b'), null, 'find int'); same(types_find([], 'a'), null, 'find none');
+$w = [-5 => 'negative']; $w[] = true; $w[10] = null; $w[] = 0.5; $w['12'] = 1; $w[''] = 2; $w['x'] = 4;
+same(types_keys(), $w, 'keys');
+$deep = []; for ($i = 1; $i < 256; $i++) $deep = [$deep]; same(types_array($deep), $deep, 'depth 256');
+same('', '', 'count');
+
+$loop = [1]; $loop['self'] = &$loop;
+foreach ([fn() => types_array(5), fn() => types_array(null), fn() => types_array('a'), fn() => types_array(new ArrayObject), fn() => types_maybe_array(1), fn() => types_array(), fn() => types_array([new stdClass]),
+    fn() => types_array([[STDIN]]), fn() => types_array([$deep]), fn() => types_array($loop), fn() => types_summary([1, 'x']), fn() => types_summary([PHP_INT_MAX, 1])] as $f) echo error($f), "\n";
+echo new ReflectionFunction('types_array_or_empty'), new ReflectionFunction('types_maybe_array');
+$run = function () use ($deep) { for ($i = 0; $i < 20000; $i++) { types_array(["k$i" => ["a$i", [$i]], 5 => "v$i"]); types_keys(); error(fn() => types_array(["s$i", new stdClass])); } };
+$run(); gc_collect_cycles(); $m = memory_get_usage(); $rss = (int) shell_exec('ps -o rss= -p ' . getmypid()); $run(); gc_collect_cycles();
+echo 'memory growth: ', memory_get_usage() - $m, " bytes, RSS growth below 1 MB: ", var_export((int) shell_exec('ps -o rss= -p ' . getmypid()) - $rss < 1024, true), "\n";
+$big = range(1, 100000); $t = hrtime(true); for ($i = 0; $i < 20; $i++) types_array($big); fprintf(STDERR, "100000 ints, in and out: %.2f ms", (hrtime(true) - $t) / 2e7);
+$t = hrtime(true); for ($i = 0; $i < 20; $i++) rebuild($big); fprintf(STDERR, "; the same loop in PHP: %.2f ms\n", (hrtime(true) - $t) / 2e7);

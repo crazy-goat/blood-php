@@ -1,0 +1,595 @@
+namespace php
+
+// Offsets and constants that are the same in the PHP 8.5 and 8.6 headers (NTS, 64-bit). The values
+// that differ are in php_version.blood. PHP compares ZEND_API and build_id() with its own values and
+// refuses the module if they differ.
+const MODULE_SIZE: u64 = 168
+const MODULE_FUNCTIONS: u64 = 40
+const ARG_SIZE: u64 = 32
+const ARG_MASK: u64 = 16
+const ARG_DEFAULT: u64 = 24
+const ZVAL_SIZE: u64 = 16
+const ZVAL_TYPE: u64 = 8
+/// Position of the first argument in zend_execute_data.
+const FIRST_ARG: u64 = 80
+/// zend_execute_data.This.u2.num_args
+const NUM_ARGS: u64 = 44
+const CALL_FUNC: u64 = 24
+const FUNC_NAME: u64 = 8
+const FUNC_MODULE: u64 = 96
+const STRING_LEN: u64 = 16
+const STRING_VAL: u64 = 24
+const IS_NULL: u8 = 1u8
+const IS_FALSE: u8 = 2u8
+const IS_TRUE: u8 = 3u8
+const IS_LONG: u8 = 4u8
+const IS_DOUBLE: u8 = 5u8
+const IS_STRING: u8 = 6u8
+const IS_ARRAY: u8 = 7u8
+const IS_REFERENCE: u8 = 10u8
+const IS_STRING_EX: u32 = 262u32
+const IS_ARRAY_EX: u32 = 775u32
+/// zend_reference.val
+const REFERENCE_VAL: u64 = 8
+const ARRAY_FLAGS: u64 = 8
+/// Address of the elements: zvals in a packed array, else buckets.
+const ARRAY_DATA: u64 = 16
+/// Number of used slots, with the deleted ones.
+const ARRAY_USED: u64 = 24
+const ARRAY_COUNT: u64 = 28
+const FLAG_PACKED: u32 = 4u32
+/// A bucket is a zval, then the int key or hash, then the string key or 0.
+const BUCKET_SIZE: u64 = 32
+const BUCKET_INT: u64 = 16
+const BUCKET_STRING: u64 = 24
+/// The library refuses deeper arrays. This also stops an array that contains itself.
+const MAX_DEPTH: u32 = 256
+const GC_STRING: u32 = 22u32
+const MAY_BE_NULL: u32 = 2u32
+const MAY_BE_BOOL: u32 = 12u32
+const MAY_BE_LONG: u32 = 16u32
+const MAY_BE_DOUBLE: u32 = 32u32
+const MAY_BE_STRING: u32 = 64u32
+const MAY_BE_ARRAY: u32 = 128u32
+const MAY_BE_VOID: u32 = 16384u32
+// Add 1 for a type that accepts null.
+const EXPECTED_LONG: u32 = 0u32
+const EXPECTED_BOOL: u32 = 2u32
+const EXPECTED_STRING: u32 = 4u32
+const EXPECTED_ARRAY: u32 = 6u32
+const EXPECTED_DOUBLE: u32 = 20u32
+
+@derive(Copy)
+struct Handler { run: fn(Args) -> Value }
+
+/// One Handler and one name per function follow the zend_function_entry table.
+const HANDLER_SIZE: u64 = 24
+/// The zend_string of the function name, or 0 before the first call.
+const HANDLER_NAME: u64 = 8
+/// Address of one Default per parameter.
+const HANDLER_DEFAULTS: u64 = 16
+
+/// The value of an optional parameter: a zval type, then the value. A string is an address and a length.
+const DEFAULT_SIZE: u64 = 24
+const DEFAULT_VALUE: u64 = 8
+const DEFAULT_LEN: u64 = 16
+
+@repr(C) @derive(Copy)
+struct LongOut { value: i64 }
+
+@repr(C) @derive(Copy)
+struct Zval { value: u64, type_: u32, extra: u32 }
+
+/// The functions of PHP and of the C runtime that this library uses.
+pub extern service Runtime {
+    fn calloc(n: std.ffi.CSize, size: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "calloc";
+    fn copy_in(@ptr mut dst: [u8], src: std.ffi.Ptr<u8>, n: std.ffi.CSize) = "memcpy";
+    fn copy_out(dst: std.ffi.MutPtr<u8>, @ptr src: [u8], n: std.ffi.CSize) = "memcpy";
+    fn emalloc(size: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "_emalloc";
+    fn parse_long(arg: std.ffi.Ptr<u8>, mut dest: LongOut, num: u32) -> bool = "zend_parse_arg_long_slow";
+    fn count_error(min: u32, max: u32) = "zend_wrong_parameters_count_error";
+    fn type_error(num: u32, expected: u32, arg: std.ffi.Ptr<u8>) = "zend_wrong_parameter_type_error";
+    fn new_array(size: u32) -> std.ffi.MutPtr<u8> = "_zend_new_array";
+    fn set_int(array: std.ffi.MutPtr<u8>, key: i64, mut value: Zval) -> std.ffi.MutPtr<u8> = "zend_hash_index_update";
+    fn set_string(mut array: Zval, @ptr key: [u8], len: std.ffi.CSize, mut value: Zval) = "add_assoc_zval_ex";
+    // These three are variadic in C. Use c_format() for `format`.
+    fn value_error(num: u32, @ptr format: [u8]) = "zend_argument_value_error";
+    fn argument_type_error(num: u32, @ptr format: [u8]) = "zend_argument_type_error";
+    fn throw(class: Option<std.ffi.Ptr<u8>>, @ptr format: [u8]) = "zend_throw_error";
+
+    @c_symbol("php_ext_call")
+    fn entry() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.MutPtr<u8>) -> ()>;
+    /// Through the C entry, so that a trap stops there.
+    fn run(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) = "php_ext_run";
+    fn trap_code() -> i32 = "blood_last_trap_code";
+}
+
+priv fn put_u64(base: u64, offset: u64, value: u64) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<u64>(base + offset).write(value)
+}
+
+priv fn put_u32(base: u64, offset: u64, value: u32) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<u32>(base + offset).write(value)
+}
+
+priv fn get_u64(base: u64, offset: u64) -> u64 needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<u64>(base + offset).read()
+}
+
+priv fn get_u32(base: u64, offset: u64) -> u32 needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<u32>(base + offset).read()
+}
+
+priv fn get_u8(base: u64, offset: u64) -> u8 needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<u8>(base + offset).read()
+}
+
+priv fn get_f64(base: u64, offset: u64) -> f64 needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<f64>(base + offset).read()
+}
+
+priv fn get_i64(base: u64, offset: u64) -> i64 needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<i64>(base + offset).read()
+}
+
+// Calls from PHP
+
+/// PHP calls this for each function of the module.
+@c_fn("php_ext_call")
+fn call_entry(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
+    provide { Runtime } {
+        Runtime.run(call, ret)
+        if Runtime.trap_code() != 0 {
+            let message = c_format("Blood trap")
+            Runtime.throw(.None, message.view_of())
+        }
+    }
+}
+
+@c_fn("php_ext_run")
+fn run_entry(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
+    provide { Runtime, ZendArgs, std.Unsafe } {
+        let ex = call.raw()
+        let func = get_u64(ex, CALL_FUNC)
+        let functions = get_u64(get_u64(func, FUNC_MODULE), MODULE_FUNCTIONS)
+        let count = function_count(functions)
+        let i = function_index(functions, count, get_u64(func, FUNC_NAME))
+        let entry = functions + i * FUNCTION_SIZE
+        let handler = functions + (count + 1) * FUNCTION_SIZE + i * HANDLER_SIZE
+        let .Some(args) = read_args(ex, entry, get_u64(handler, HANDLER_DEFAULTS)) else { return }
+        let run = std.ffi.Ptr.from_raw<Handler>(handler).read().run
+        give_back(ret.raw(), get_u32(get_u64(entry, 16), ARG_MASK), run(args))
+    }
+}
+
+priv fn function_count(functions: u64) -> u64 needs { std.Unsafe } {
+    let n: u64 = 0
+    while get_u64(functions, n * FUNCTION_SIZE) != 0 { n += 1 }
+    n
+}
+
+/// Position of the function with the zend_string `name`.
+priv fn function_index(functions: u64, count: u64, name: u64) -> u64 needs { std.Unsafe } {
+    let handlers = functions + (count + 1) * FUNCTION_SIZE
+    for i in 0..count {
+        if get_u64(handlers, i * HANDLER_SIZE + HANDLER_NAME) == name { return i }
+    }
+    for i in 0..count {
+        if same_text(get_u64(functions, i * FUNCTION_SIZE), name + STRING_VAL) {
+            put_u64(handlers, i * HANDLER_SIZE + HANDLER_NAME, name)
+            return i
+        }
+    }
+    assert false // php: unknown function
+    0
+}
+
+/// Compares two NUL-terminated texts.
+priv fn same_text(a: u64, b: u64) -> bool needs { std.Unsafe } {
+    let i: u64 = 0
+    while get_u8(a, i) == get_u8(b, i) {
+        if get_u8(a, i) == 0u8 { return true }
+        i += 1
+    }
+    false
+}
+
+/// Copies the arguments and adds the missing optional ones, or returns `.None` after a PHP exception.
+priv fn read_args(ex: u64, entry: u64, defaults: u64) -> Option<Args> needs { Runtime, ZendArgs, std.Unsafe } {
+    let given = get_u32(ex, NUM_ARGS)
+    let max = get_u32(entry, 24)
+    let info = get_u64(entry, 16)
+    let min = get_u64(info, 0).to_u32()
+    if given < min || given > max {
+        Runtime.count_error(min, max)
+        return .None
+    }
+    let items = Vec.new<Data>()
+    for i in 0..given {
+        let zval = ex + FIRST_ARG + i.to_u64() * ZVAL_SIZE
+        let mask = get_u32(info, (i.to_u64() + 1) * ARG_SIZE + ARG_MASK)
+        let .Some(arg) = read_arg(zval, mask, i + 1) else { return .None }
+        items.push(arg)
+    }
+    for i in given..max { items.push(default_arg(defaults + i.to_u64() * DEFAULT_SIZE)) }
+    .Some(Args { items })
+}
+
+priv fn read_arg(zval: u64, mask: u32, num: u32) -> Option<Data> needs { Runtime, ZendArgs, std.Unsafe } {
+    let maybe = mask & MAY_BE_NULL
+    if maybe != 0 && get_u8(zval, ZVAL_TYPE) == IS_NULL { return .Some(.Null) }
+    let or_null: u32 = if maybe != 0 { 1 } else { 0 }
+    let type_ = mask - maybe
+    let arg = std.ffi.Ptr.from_raw<u8>(zval)
+    let expected = EXPECTED_STRING
+    if type_ == MAY_BE_LONG {
+        if long_arg(zval, num) is .Some(v) { return .Some(.Int(v)) }
+        expected = EXPECTED_LONG
+    } else if type_ == MAY_BE_DOUBLE {
+        if get_u8(zval, ZVAL_TYPE) == IS_DOUBLE { return .Some(.Float(get_f64(zval, 0))) }
+        if parse_float(arg, num) is .Some(v) { return .Some(.Float(v)) }
+        expected = EXPECTED_DOUBLE
+    } else if type_ == MAY_BE_BOOL {
+        let t = get_u8(zval, ZVAL_TYPE)
+        if t == IS_TRUE || t == IS_FALSE { return .Some(.Bool(t == IS_TRUE)) }
+        if parse_bool(arg, num) is .Some(v) { return .Some(.Bool(v)) }
+        expected = EXPECTED_BOOL
+    } else if type_ == MAY_BE_ARRAY {
+        if get_u8(zval, ZVAL_TYPE) == IS_ARRAY {
+            match read_array(get_u64(zval, 0), 1) {
+                .Ok(a) => return .Some(.Array(a)),
+                .Err(problem) => {
+                    let format = c_format(problem.text())
+                    Runtime.argument_type_error(num, format.view_of())
+                    return .None
+                }
+            }
+        }
+        expected = EXPECTED_ARRAY
+    } else {
+        if string_arg(zval, num) is .Some(s) { return .Some(.Str(string_bytes(s))) }
+    }
+    Runtime.type_error(num, expected + or_null, arg)
+    .None
+}
+
+@derive(Copy)
+enum ArrayProblem { Element, Depth }
+
+priv fn ArrayProblem.text(p: ArrayProblem) -> str {
+    match p {
+        .Element => "must contain only null, bool, int, float, string and array values",
+        .Depth => "must not contain more than $MAX_DEPTH levels of arrays",
+    }
+}
+
+/// Copies the zend_array at `from`.
+priv fn read_array(from: u64, depth: u32) -> Result<Array, ArrayProblem> needs { Runtime, std.Unsafe } {
+    if depth > MAX_DEPTH { return .Err(.Depth) }
+    let packed = get_u32(from, ARRAY_FLAGS) & FLAG_PACKED != 0
+    let data = get_u64(from, ARRAY_DATA)
+    let out = Array { items: Vec.with_capacity<Entry>(get_u32(from, ARRAY_COUNT).to_u64()) }
+    for i in 0..get_u32(from, ARRAY_USED).to_u64() {
+        let at = data + i * if packed { ZVAL_SIZE } else { BUCKET_SIZE }
+        let zval = if get_u8(at, ZVAL_TYPE) == IS_REFERENCE { get_u64(at, 0) + REFERENCE_VAL } else { at }
+        let t = get_u8(zval, ZVAL_TYPE)
+        // A deleted slot.
+        if t == 0u8 { continue }
+        let value = if t == IS_NULL { Data.Null }
+            else if t == IS_TRUE || t == IS_FALSE { Data.Bool(t == IS_TRUE) }
+            else if t == IS_LONG { Data.Int(get_i64(zval, 0)) }
+            else if t == IS_DOUBLE { Data.Float(get_f64(zval, 0)) }
+            else if t == IS_STRING { Data.Str(string_bytes(get_u64(zval, 0))) }
+            else if t == IS_ARRAY {
+                match read_array(get_u64(zval, 0), depth + 1) {
+                    .Ok(a) => Data.Array(a),
+                    .Err(problem) => return .Err(problem),
+                }
+            } else { return .Err(.Element) }
+        if packed {
+            out.set_int(i.to_i64(), value)
+        } else if get_u64(at, BUCKET_STRING) == 0 {
+            out.set_int(get_i64(at, BUCKET_INT), value)
+        } else {
+            out.items.push(Entry { key: .Str(string_bytes(get_u64(at, BUCKET_STRING))), value })
+        }
+    }
+    .Ok(out)
+}
+
+/// The zval of `value`, which PHP owns.
+priv fn new_zval(value: Data) -> Zval needs { Runtime, std.Unsafe } {
+    match value {
+        .Null => Zval { value: 0, type_: IS_NULL.to_u32(), extra: 0 },
+        .Bool(v) => Zval { value: 0, type_: if v { IS_TRUE.to_u32() } else { IS_FALSE.to_u32() }, extra: 0 },
+        .Int(v) => Zval { value: v.cast_unsigned(), type_: IS_LONG.to_u32(), extra: 0 },
+        .Float(v) => Zval { value: v.to_bits(), type_: IS_DOUBLE.to_u32(), extra: 0 },
+        .Str(v) => Zval { value: new_string(v.view_of()), type_: IS_STRING_EX, extra: 0 },
+        .Array(v) => new_array(v),
+    }
+}
+
+priv fn new_array(a: Array) -> Zval needs { Runtime, std.Unsafe } {
+    let table = Runtime.new_array(a.items.len().to_u32())
+    let out = Zval { value: table.raw(), type_: IS_ARRAY_EX, extra: 0 }
+    for i in 0..a.items.len() {
+        let value = new_zval(a.items[i].value)
+        match a.items[i].key {
+            .Int(k) => { let _ = Runtime.set_int(table, k, mut value) }
+            .Str(k) => {
+                // C must get an address also for an empty key.
+                let text = k.clone()
+                text.push(0u8)
+                Runtime.set_string(mut out, text.view_of(), std.ffi.CSize.from_u64(k.len()), mut value)
+            }
+        }
+    }
+    out
+}
+
+priv fn default_arg(at: u64) -> Data needs { Runtime, std.Unsafe } {
+    let t = get_u8(at, 0)
+    if t == IS_LONG { return .Int(get_i64(at, DEFAULT_VALUE)) }
+    if t == IS_DOUBLE { return .Float(get_f64(at, DEFAULT_VALUE)) }
+    if t == IS_TRUE || t == IS_FALSE { return .Bool(t == IS_TRUE) }
+    if t == IS_STRING { return .Str(read_bytes(get_u64(at, DEFAULT_VALUE), get_u64(at, DEFAULT_LEN))) }
+    if t == IS_ARRAY { return .Array(Array.new()) }
+    .Null
+}
+
+/// Address of the zend_string in `zval`, or `.None` if the type is wrong.
+priv fn string_arg(zval: u64, num: u32) -> Option<u64> needs { ZendArgs, std.Unsafe } {
+    if get_u8(zval, ZVAL_TYPE) == IS_STRING { return .Some(get_u64(zval, 0)) }
+    parse_string(std.ffi.Ptr.from_raw<u8>(zval), num)
+}
+
+priv fn long_arg(zval: u64, num: u32) -> Option<i64> needs { Runtime, std.Unsafe } {
+    if get_u8(zval, ZVAL_TYPE) == IS_LONG { return .Some(get_i64(zval, 0)) }
+    let out = LongOut { value: 0 }
+    if Runtime.parse_long(std.ffi.Ptr.from_raw<u8>(zval), mut out, num) { .Some(out.value) } else { .None }
+}
+
+priv fn string_bytes(s: u64) -> Vec<u8> needs { Runtime, std.Unsafe } {
+    read_bytes(s + STRING_VAL, get_u64(s, STRING_LEN))
+}
+
+priv fn read_bytes(from: u64, len: u64) -> Vec<u8> needs { Runtime, std.Unsafe } {
+    let out = std.Vec.zeroed_u8(len)
+    if len > 0 {
+        Runtime.copy_in(mut out.items.slice_mut(0, len), std.ffi.Ptr.from_raw<u8>(from), std.ffi.CSize.from_u64(len))
+    }
+    out
+}
+
+/// Writes `value` to the result zval, or throws. `mask` is the declared result type.
+priv fn give_back(ret: u64, mask: u32, value: Value) needs { Runtime, std.Unsafe } {
+    match value {
+        .BadArg { arg, message } => {
+            let format = c_format(message)
+            Runtime.value_error(arg + 1, format.view_of())
+            return
+        }
+        .Error(message) => {
+            let format = c_format(message)
+            Runtime.throw(.None, format.view_of())
+            return
+        }
+        _ => {}
+    }
+    if value_mask(value) & mask == 0 {
+        let format = c_format("The extension function returned a value of a wrong type")
+        Runtime.throw(.None, format.view_of())
+        return
+    }
+    match value {
+        .Int(v) => {
+            std.ffi.MutPtr.from_raw<i64>(ret).write(v)
+            put_u32(ret, ZVAL_TYPE, IS_LONG.to_u32())
+        }
+        .Float(v) => {
+            std.ffi.MutPtr.from_raw<f64>(ret).write(v)
+            put_u32(ret, ZVAL_TYPE, IS_DOUBLE.to_u32())
+        }
+        .Bool(v) => put_u32(ret, ZVAL_TYPE, if v { IS_TRUE.to_u32() } else { IS_FALSE.to_u32() }),
+        .Str(bytes) => {
+            put_u64(ret, 0, new_string(bytes.view_of()))
+            put_u32(ret, ZVAL_TYPE, IS_STRING_EX)
+        }
+        .Array(a) => {
+            let zval = new_array(a)
+            put_u64(ret, 0, zval.value)
+            put_u32(ret, ZVAL_TYPE, zval.type_)
+        }
+        _ => put_u32(ret, ZVAL_TYPE, IS_NULL.to_u32()),
+    }
+}
+
+/// The declared types that `value` agrees with.
+priv fn value_mask(value: Value) -> u32 {
+    match value {
+        .Null => MAY_BE_NULL | MAY_BE_VOID,
+        .Int(_) => MAY_BE_LONG,
+        .Float(_) => MAY_BE_DOUBLE,
+        .Bool(_) => MAY_BE_BOOL,
+        .Str(_) => MAY_BE_STRING,
+        .Array(_) => MAY_BE_ARRAY,
+        _ => 0u32,
+    }
+}
+
+/// A new zend_string that PHP owns.
+priv fn new_string(bytes: [u8]) -> u64 needs { Runtime, std.Unsafe } {
+    let len = bytes.len()
+    // Header, bytes and NUL, rounded up to 8 bytes.
+    let s = Runtime.emalloc(std.ffi.CSize.from_u64((STRING_VAL + len + 8) / 8 * 8)).raw()
+    put_u32(s, 0, 1u32)
+    put_u32(s, 4, GC_STRING)
+    put_u64(s, 8, 0)
+    put_u64(s, STRING_LEN, len)
+    if len > 0 { Runtime.copy_out(std.ffi.MutPtr.from_raw<u8>(s + STRING_VAL), bytes, std.ffi.CSize.from_u64(len)) }
+    std.ffi.MutPtr.from_raw<u8>(s + STRING_VAL + len).write(0u8)
+    s
+}
+
+/// `text` as a printf format that prints it unchanged, with a NUL at the end.
+priv fn c_format(text: str) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for b in std.bytes.of_str(text) {
+        if b == 37u8 { out.push(37u8) }
+        out.push(b)
+    }
+    out.push(0u8)
+    out
+}
+
+// Module registration
+
+/// Makes the zend_module_entry that `get_module` returns. PHP calls `get_module` once per process.
+/// The tables stay allocated until the process ends.
+pub fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe } {
+    let count = m.functions.len()
+    // The zeroed entry at `count` ends the table.
+    let table = permanent((count + 1) * FUNCTION_SIZE + count * HANDLER_SIZE)
+    for i in 0..count {
+        let at = table + i * FUNCTION_SIZE
+        put_u64(at, 0, permanent_text(m.functions[i].name))
+        put_u64(at, 8, Runtime.entry().raw())
+        put_u64(at, 16, arg_table(m.functions[i].params, m.functions[i].result))
+        put_u32(at, 24, m.functions[i].params.len().to_u32())
+        let handler = table + (count + 1) * FUNCTION_SIZE + i * HANDLER_SIZE
+        std.ffi.MutPtr.from_raw<Handler>(handler).write(Handler { run: m.functions[i].run })
+        put_u64(handler, HANDLER_DEFAULTS, default_table(m.functions[i].params))
+    }
+    let module = permanent(MODULE_SIZE)
+    std.ffi.MutPtr.from_raw<u16>(module).write(MODULE_SIZE.to_u16())
+    put_u32(module, 4, ZEND_API)
+    put_u64(module, 32, permanent_text(m.name))
+    put_u64(module, MODULE_FUNCTIONS, table)
+    put_u64(module, 88, permanent_text(m.version))
+    put_u64(module, 160, build_id().as_ptr())
+    std.ffi.MutPtr.from_raw<u8>(module)
+}
+
+/// A zend_internal_arg_info table. Entry 0 holds the number of required arguments and the result type.
+priv fn arg_table(params: Vec<Param>, result: Type) -> u64 needs { Runtime, std.Unsafe } {
+    let table = permanent((params.len() + 1) * ARG_SIZE)
+    put_u64(table, 0, required_count(params))
+    put_u32(table, ARG_MASK, type_mask(result))
+    for i in 0..params.len() {
+        let at = table + (i + 1) * ARG_SIZE
+        put_u64(at, 0, permanent_text(params[i].name))
+        put_u32(at, ARG_MASK, type_mask(params[i].type_))
+        if params[i].default is .Some(v) { put_u64(at, ARG_DEFAULT, permanent_text(php_literal(v))) }
+    }
+    table
+}
+
+priv fn required_count(params: Vec<Param>) -> u64 {
+    let n = params.len()
+    while n > 0 && params[n - 1].default.is_some() { n -= 1 }
+    n
+}
+
+priv fn default_table(params: Vec<Param>) -> u64 needs { Runtime, std.Unsafe } {
+    let table = permanent((params.len() + 1) * DEFAULT_SIZE)
+    for i in 0..params.len() {
+        let at = table + i * DEFAULT_SIZE
+        let .Some(v) = params[i].default else { continue }
+        match v {
+            .Null => put_u32(at, 0, IS_NULL.to_u32()),
+            .Int(n) => {
+                put_u32(at, 0, IS_LONG.to_u32())
+                std.ffi.MutPtr.from_raw<i64>(at + DEFAULT_VALUE).write(n)
+            }
+            .Float(x) => {
+                put_u32(at, 0, IS_DOUBLE.to_u32())
+                std.ffi.MutPtr.from_raw<f64>(at + DEFAULT_VALUE).write(x)
+            }
+            .Bool(b) => put_u32(at, 0, if b { IS_TRUE.to_u32() } else { IS_FALSE.to_u32() }),
+            .Str(bytes) => {
+                put_u32(at, 0, IS_STRING.to_u32())
+                put_u64(at, DEFAULT_VALUE, permanent_bytes(bytes.view_of()))
+                put_u64(at, DEFAULT_LEN, bytes.len())
+            }
+            // Only an empty array can be a default value.
+            .Array(_) => put_u32(at, 0, IS_ARRAY.to_u32()),
+        }
+    }
+    table
+}
+
+/// `v` as a PHP expression. PHP shows it in reflection and evaluates it for a skipped argument.
+fn php_literal(v: Data) -> str {
+    match v {
+        .Null => "null",
+        .Int(n) => if n == std.i64.MIN { "PHP_INT_MIN" } else { "$n" },
+        .Bool(b) => if b { "true" } else { "false" },
+        .Float(x) => {
+            if x.is_nan() { return "NAN" }
+            if x.is_infinite() { return if x > 0.0 { "INF" } else { "-INF" } }
+            let text = "$x"
+            if text.contains(".") || text.contains("e") { text } else { "${text}.0" }
+        }
+        .Str(bytes) => string_literal(bytes.view_of()),
+        .Array(_) => "[]",
+    }
+}
+
+/// Single quotes, or double quotes if there is a NUL, because the C text ends at a NUL.
+priv fn string_literal(bytes: [u8]) -> str {
+    let nul = false
+    for b in bytes { if b == 0u8 { nul = true } }
+    let quote: u8 = if nul { 34u8 } else { 39u8 }
+    let out = Vec.new<u8>()
+    out.push(quote)
+    for b in bytes {
+        if b == 0u8 {
+            for c in std.bytes.of_str("\\x00") { out.push(c) }
+        } else {
+            // Backslash, the quote, and the dollar sign inside double quotes.
+            if b == 92u8 || b == quote || (nul && b == 36u8) { out.push(92u8) }
+            out.push(b)
+        }
+    }
+    out.push(quote)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn type_mask(t: Type) -> u32 {
+    match t {
+        .Int => MAY_BE_LONG,
+        .Float => MAY_BE_DOUBLE,
+        .Bool => MAY_BE_BOOL,
+        .Str => MAY_BE_STRING,
+        .Array => MAY_BE_ARRAY,
+        .MaybeInt => MAY_BE_LONG | MAY_BE_NULL,
+        .MaybeFloat => MAY_BE_DOUBLE | MAY_BE_NULL,
+        .MaybeBool => MAY_BE_BOOL | MAY_BE_NULL,
+        .MaybeStr => MAY_BE_STRING | MAY_BE_NULL,
+        .MaybeArray => MAY_BE_ARRAY | MAY_BE_NULL,
+        .Void => MAY_BE_VOID,
+    }
+}
+
+priv fn permanent(size: u64) -> u64 needs { Runtime } {
+    Runtime.calloc(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(size)).raw()
+}
+
+priv fn permanent_text(text: str) -> u64 needs { Runtime, std.Unsafe } { permanent_bytes(std.bytes.of_str(text).view_of()) }
+
+/// A copy of `bytes` with a NUL at the end.
+priv fn permanent_bytes(bytes: [u8]) -> u64 needs { Runtime, std.Unsafe } {
+    let out = permanent(bytes.len() + 1)
+    if bytes.len() > 0 { Runtime.copy_out(std.ffi.MutPtr.from_raw<u8>(out), bytes, std.ffi.CSize.from_u64(bytes.len())) }
+    out
+}
+
+test "default values become PHP literals" {
+    assert php_literal(.Int(-5)) == "-5"
+    assert php_literal(.Int(std.i64.MIN)) == "PHP_INT_MIN"
+    assert php_literal(.Float(2.0)) == "2.0"
+    assert php_literal(.Float(1.5)) == "1.5"
+    assert php_literal(.Float(std.f64.NEG_INFINITY)) == "-INF"
+    assert php_literal(.Str(std.bytes.of_str("it's \\"))) == "'it\\'s \\\\'"
+    assert php_literal(.Str([36u8, 0u8])) == "\"\\$$\\x00\""
+}

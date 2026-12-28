@@ -1,0 +1,67 @@
+namespace php
+
+pub enum Key { Int(i64), Str(Vec<u8>) }
+
+pub struct Entry { key: Key, value: Data }
+
+/// A PHP array: entries in order, each with an int or string key. It is a copy, so a change does not
+/// reach the caller's array. Read `items` to go through the entries.
+pub struct Array {
+    items: Vec<Entry>
+    /// The key that `push` uses. `.None` after the largest int key.
+    next: Option<i64> = .Some(0)
+    /// Whether an int key exists. Before that, any key can set `next`.
+    started: bool = false
+}
+
+pub fn Array.new() -> Array { Array { items: Vec.new<Entry>() } }
+
+pub fn Array.len(a: Array) -> u64 { a.items.len() }
+
+/// Adds `value` with the next int key, as `$a[] = value`. As in PHP, this fails after the largest key.
+pub fn Array.push(mut a: Array, move value: Data) {
+    let .Some(key) = a.next else {
+        assert false // php: no int key is left
+        return
+    }
+    a.set_int(key, value)
+}
+
+/// Adds `value` with an int key. If a key occurs more than once, PHP gets the last value.
+pub fn Array.set_int(mut a: Array, key: i64, move value: Data) {
+    let keep = if a.next is .Some(n) { a.started && key < n } else { true }
+    if !keep { a.next = if key == std.i64.MAX { .None } else { .Some(key + 1) } }
+    a.started = true
+    a.items.push(Entry { key: .Int(key), value })
+}
+
+/// Adds `value` with a string key. PHP changes a decimal key such as "12" to an int.
+/// If a key occurs more than once, PHP gets the last value.
+pub fn Array.set(mut a: Array, key: str, move value: Data) {
+    a.items.push(Entry { key: .Str(std.bytes.of_str(key)), value })
+}
+
+/// The value of string key `key`. This looks at every entry.
+pub fn Array.get(a: Array, key: str) -> Option<view Data> {
+    let want = std.bytes.of_str(key)
+    let i = a.items.len()
+    while i > 0 {
+        i -= 1
+        if a.items[i].key is .Str(k) {
+            if k.view_of() == want.view_of() { return .Some(a.items[i].value) }
+        }
+    }
+    .None
+}
+
+/// The value of int key `key`. This looks at every entry.
+pub fn Array.get_int(a: Array, key: i64) -> Option<view Data> {
+    let i = a.items.len()
+    while i > 0 {
+        i -= 1
+        if a.items[i].key is .Int(k) {
+            if k == key { return .Some(a.items[i].value) }
+        }
+    }
+    .None
+}

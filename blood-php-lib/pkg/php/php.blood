@@ -1,0 +1,153 @@
+namespace php
+
+/// Type of a parameter or a result. The `Maybe` types also accept null.
+@derive(Copy, Eq)
+pub enum Type { Int, Float, Bool, Str, Array, MaybeInt, MaybeFloat, MaybeBool, MaybeStr, MaybeArray, Void }
+
+/// A parameter. Make one with `int`, `float`, `bool`, `string`, `array` or their `_or` versions.
+pub struct Param { name: str, type_: Type, default: Option<Data> }
+
+pub fn int(name: str) -> Param { Param { name: name.clone(), type_: .Int, default: .None } }
+
+pub fn float(name: str) -> Param { Param { name: name.clone(), type_: .Float, default: .None } }
+
+pub fn bool(name: str) -> Param { Param { name: name.clone(), type_: .Bool, default: .None } }
+
+pub fn string(name: str) -> Param { Param { name: name.clone(), type_: .Str, default: .None } }
+
+pub fn array(name: str) -> Param { Param { name: name.clone(), type_: .Array, default: .None } }
+
+/// An optional parameter. Put optional parameters after the required ones; PHP requires all
+/// parameters up to the last required one.
+pub fn int_or(name: str, default: i64) -> Param {
+    Param { name: name.clone(), type_: .Int, default: .Some(.Int(default)) }
+}
+
+pub fn float_or(name: str, default: f64) -> Param {
+    Param { name: name.clone(), type_: .Float, default: .Some(.Float(default)) }
+}
+
+pub fn bool_or(name: str, default: bool) -> Param {
+    Param { name: name.clone(), type_: .Bool, default: .Some(.Bool(default)) }
+}
+
+pub fn string_or(name: str, default: str) -> Param {
+    Param { name: name.clone(), type_: .Str, default: .Some(.Str(std.bytes.of_str(default))) }
+}
+
+/// An optional array parameter with the default value `[]`.
+pub fn array_or_empty(name: str) -> Param {
+    Param { name: name.clone(), type_: .Array, default: .Some(.Array(Array.new())) }
+}
+
+/// The same parameter, which also accepts null.
+pub fn Param.nullable(move p: Param) -> Param {
+    let type_ = match p.type_ {
+        .Int => Type.MaybeInt,
+        .Float => Type.MaybeFloat,
+        .Bool => Type.MaybeBool,
+        .Str => Type.MaybeStr,
+        .Array => Type.MaybeArray,
+        _ => p.type_,
+    }
+    Param { name: p.name, type_, default: p.default }
+}
+
+/// The same parameter, which also accepts null and is null if the caller leaves it out.
+pub fn Param.or_null(move p: Param) -> Param {
+    let q = p.nullable()
+    Param { name: q.name, type_: q.type_, default: .Some(.Null) }
+}
+
+/// A PHP value: an argument, or an element of an array.
+pub enum Data { Null, Int(i64), Float(f64), Bool(bool), Str(Vec<u8>), Array(Array) }
+
+/// The arguments of one call, numbered from 0. The library checks their types before it calls your
+/// function. Optional arguments are always present.
+pub struct Args { items: Vec<Data> }
+
+/// Whether argument `i` is null. Check this before you read a parameter that accepts null.
+pub fn Args.is_null(a: Args, i: u64) -> bool { a.items[i] is .Null }
+
+/// Argument `i`. A different type is an error in the extension, and throws `Error` in PHP.
+pub fn Args.int(a: Args, i: u64) -> i64 {
+    match a.items[i] {
+        .Int(v) => v,
+        _ => {
+            assert false // php: argument is not an int
+            0
+        }
+    }
+}
+
+pub fn Args.float(a: Args, i: u64) -> f64 {
+    match a.items[i] {
+        .Float(v) => v,
+        _ => {
+            assert false // php: argument is not a float
+            0.0
+        }
+    }
+}
+
+pub fn Args.bool(a: Args, i: u64) -> bool {
+    match a.items[i] {
+        .Bool(v) => v,
+        _ => {
+            assert false // php: argument is not a bool
+            false
+        }
+    }
+}
+
+/// The bytes of string argument `i`. PHP strings can hold any bytes.
+pub fn Args.bytes(a: Args, i: u64) -> [u8] {
+    match a.items[i] {
+        .Str(v) => v.view_of(),
+        _ => {
+            assert false // php: argument is not a string
+            []
+        }
+    }
+}
+
+pub fn Args.array(a: Args, i: u64) -> view Array {
+    match a.items[i] {
+        .Array(v) => v,
+        _ => {
+            assert false // php: argument is not an array
+            a.array(i)
+        }
+    }
+}
+
+/// What a function gives back to PHP. It must agree with the declared result type.
+/// Use `BadArg` and `Error` for expected problems. A trap, such as a failed `assert` or an integer
+/// overflow, also becomes an `Error` in PHP, but the memory of that call stays in use until the
+/// process ends.
+pub enum Value {
+    /// For a `Maybe` result type and for `Void`.
+    Null
+    Int(i64)
+    Float(f64)
+    Bool(bool)
+    Str(Vec<u8>)
+    Array(Array)
+    /// Throws `ValueError` for argument `arg`, numbered from 0. PHP adds the function and argument names.
+    BadArg { arg: u32, message: str }
+    /// Throws `Error`.
+    Error(str)
+}
+
+pub struct Function { name: str, params: Vec<Param>, result: Type, run: fn(Args) -> Value }
+
+pub struct Module { name: str, version: str, functions: Vec<Function> }
+
+pub fn module(name: str, version: str) -> Module {
+    Module { name: name.clone(), version: version.clone(), functions: Vec.new<Function>() }
+}
+
+/// Adds the PHP function `name`.
+pub fn Module.function(mut m: Module, name: str, move params: Vec<Param>, result: Type, run: fn(Args) -> Value) {
+    m.functions.push(Function { name: name.clone(), params, result, run })
+}

@@ -1,0 +1,6 @@
+/// PHP extension with no C source. The Zend layouts are for PHP 8.5 and 8.6, NTS, 64-bit.
+Package {
+    name: "hello"
+    caps: []
+    ffi: .Some { value: Ffi { symbols: ["hello_*", "get_module", "calloc", "_emalloc", "zend_*", "blood_last_trap_code"] } }
+}

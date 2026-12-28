@@ -1,0 +1,7 @@
+/// Test extension for all types of the php package.
+Package {
+    name: "types"
+    caps: []
+    deps: [Dep { name: "php", allow_ffi: true }]
+    ffi: .Some { value: Ffi { symbols: ["get_module"] } }
+}

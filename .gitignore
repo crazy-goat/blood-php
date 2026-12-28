@@ -1,0 +1,6 @@
+# Build output
+out/
+# build.sh makes this file from versions/
+php_version.blood
+__pycache__/
+.DS_Store

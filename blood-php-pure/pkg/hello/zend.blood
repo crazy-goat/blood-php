@@ -1,0 +1,220 @@
+namespace hello
+
+// Offsets and constants that are the same in the PHP 8.5 and 8.6 headers (NTS, 64-bit). The values
+// that differ are in php_version.blood. PHP compares ZEND_API and build_id() with its own values and
+// refuses the module if they differ.
+const MODULE_SIZE: u64 = 168
+const ARG_SIZE: u64 = 32
+const ZVAL_SIZE: u64 = 16
+/// Position of the first argument in zend_execute_data.
+const FIRST_ARG: u64 = 80
+/// zend_execute_data.This.u2.num_args
+const NUM_ARGS: u64 = 44
+const STRING_LEN: u64 = 16
+const STRING_VAL: u64 = 24
+const IS_LONG: u8 = 4u8
+const IS_STRING: u8 = 6u8
+const IS_STRING_EX: u32 = 262u32
+const GC_STRING: u32 = 22u32
+const MAY_BE_LONG: u32 = 16u32
+const MAY_BE_STRING: u32 = 64u32
+const EXPECTED_LONG: u32 = 0u32
+const EXPECTED_STRING: u32 = 4u32
+
+@repr(C) @derive(Copy)
+struct LongOut { value: i64 }
+
+extern service Zend {
+    fn calloc(n: std.ffi.CSize, size: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "calloc";
+    fn emalloc(size: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "_emalloc";
+    fn parse_long(arg: std.ffi.Ptr<u8>, mut dest: LongOut, num: u32) -> bool = "zend_parse_arg_long_slow";
+    fn count_error(min: u32, max: u32) = "zend_wrong_parameters_count_error";
+    fn type_error(num: u32, expected: u32, arg: std.ffi.Ptr<u8>) = "zend_wrong_parameter_type_error";
+    // These two are variadic in C. `message` must not contain `%`.
+    fn value_error(num: u32, message: std.ffi.CStr) = "zend_argument_value_error";
+    fn throw(class: Option<std.ffi.Ptr<u8>>, message: std.ffi.CStr) = "zend_throw_error";
+}
+
+/// The exported functions of this package, called through their C entries. The C entry accepts raw
+/// pointers and stops a trap, so a trap becomes a PHP exception.
+extern service Core {
+    fn count_byte(data: std.ffi.Ptr<u8>, len: std.ffi.CSize, needle: u8) -> u64 = "hello_count_byte";
+    fn reverse(src: std.ffi.Ptr<u8>, src_len: std.ffi.CSize, dst: std.ffi.MutPtr<u8>, dst_len: std.ffi.CSize) -> i32 = "hello_reverse";
+    fn levenshtein(a: std.ffi.Ptr<u8>, a_len: std.ffi.CSize, b: std.ffi.Ptr<u8>, b_len: std.ffi.CSize) -> i64 = "hello_levenshtein";
+    fn trap_code() -> i32 = "blood_last_trap_code";
+}
+
+extern service Handlers {
+    @c_symbol("hello_php_count_byte")
+    fn count_byte() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.MutPtr<u8>) -> ()>;
+    @c_symbol("hello_php_reverse")
+    fn reverse() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.MutPtr<u8>) -> ()>;
+    @c_symbol("hello_php_levenshtein")
+    fn levenshtein() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.MutPtr<u8>) -> ()>;
+}
+
+priv fn put_u64(base: u64, offset: u64, value: u64) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<u64>(base + offset).write(value)
+}
+
+priv fn put_u32(base: u64, offset: u64, value: u32) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<u32>(base + offset).write(value)
+}
+
+priv fn get_u64(base: u64, offset: u64) -> u64 needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<u64>(base + offset).read()
+}
+
+// Reading arguments
+
+priv fn has_args(call: u64, want: u32) -> bool needs { Zend, std.Unsafe } {
+    if std.ffi.Ptr.from_raw<u32>(call + NUM_ARGS).read() == want { return true }
+    Zend.count_error(want, want)
+    false
+}
+
+/// Address of the zend_string in argument `num` (from 1), or `.None` after a PHP exception.
+priv fn string_arg(call: u64, num: u32) -> Option<u64> needs { Zend, ZendString, std.Unsafe } {
+    let zval = call + FIRST_ARG + (num - 1).to_u64() * ZVAL_SIZE
+    if std.ffi.Ptr.from_raw<u8>(zval + 8).read() == IS_STRING { return .Some(get_u64(zval, 0)) }
+    let arg = std.ffi.Ptr.from_raw<u8>(zval)
+    if parse_string(arg, num) is .Some(s) { return .Some(s) }
+    Zend.type_error(num, EXPECTED_STRING, arg)
+    .None
+}
+
+priv fn long_arg(call: u64, num: u32) -> Option<i64> needs { Zend, std.Unsafe } {
+    let zval = call + FIRST_ARG + (num - 1).to_u64() * ZVAL_SIZE
+    if std.ffi.Ptr.from_raw<u8>(zval + 8).read() == IS_LONG { return .Some(std.ffi.Ptr.from_raw<i64>(zval).read()) }
+    let arg = std.ffi.Ptr.from_raw<u8>(zval)
+    let out = LongOut { value: 0 }
+    if Zend.parse_long(arg, mut out, num) { return .Some(out.value) }
+    Zend.type_error(num, EXPECTED_LONG, arg)
+    .None
+}
+
+priv fn string_len(s: u64) -> std.ffi.CSize needs { std.Unsafe } { std.ffi.CSize.from_u64(get_u64(s, STRING_LEN)) }
+
+priv fn string_val(s: u64) -> std.ffi.Ptr<u8> needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(s + STRING_VAL) }
+
+/// Reports a trap of the last `Core` call as a PHP `Error`.
+priv fn trapped() -> bool needs { Core, Zend } {
+    if Core.trap_code() == 0 { return false }
+    Zend.throw(.None, c"Blood trap")
+    true
+}
+
+priv fn return_long(ret: u64, value: i64) needs { std.Unsafe } {
+    std.ffi.MutPtr.from_raw<i64>(ret).write(value)
+    put_u32(ret, 8, IS_LONG.to_u32())
+}
+
+// PHP functions
+
+@c_fn("hello_php_count_byte")
+fn php_count_byte(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
+    provide { Zend, ZendString, Core, std.Unsafe } {
+        let ex = call.raw()
+        if !has_args(ex, 2u32) { return }
+        let .Some(s) = string_arg(ex, 1u32) else { return }
+        let .Some(b) = long_arg(ex, 2u32) else { return }
+        if b < 0 || b > 255 {
+            Zend.value_error(2u32, c"must be between 0 and 255")
+            return
+        }
+        let n = Core.count_byte(string_val(s), string_len(s), b.to_u8())
+        if trapped() { return }
+        return_long(ret.raw(), n.to_i64())
+    }
+}
+
+@c_fn("hello_php_reverse")
+fn php_reverse(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
+    provide { Zend, ZendString, Core, std.Unsafe } {
+        let ex = call.raw()
+        if !has_args(ex, 1u32) { return }
+        let .Some(s) = string_arg(ex, 1u32) else { return }
+        let len = get_u64(s, STRING_LEN)
+        // Header, bytes and NUL, rounded up to 8 bytes.
+        let out = Zend.emalloc(std.ffi.CSize.from_u64((STRING_VAL + len + 8) / 8 * 8)).raw()
+        put_u32(out, 0, 1u32)
+        put_u32(out, 4, GC_STRING)
+        put_u64(out, 8, 0)
+        put_u64(out, STRING_LEN, len)
+        std.ffi.MutPtr.from_raw<u8>(out + STRING_VAL + len).write(0u8)
+        // PHP owns the string from here, also after an exception.
+        put_u64(ret.raw(), 0, out)
+        put_u32(ret.raw(), 8, IS_STRING_EX)
+        let _ = Core.reverse(string_val(s), string_len(s), std.ffi.MutPtr.from_raw<u8>(out + STRING_VAL), string_len(s))
+        let _ = trapped()
+    }
+}
+
+@c_fn("hello_php_levenshtein")
+fn php_levenshtein(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
+    provide { Zend, ZendString, Core, std.Unsafe } {
+        let ex = call.raw()
+        if !has_args(ex, 2u32) { return }
+        let .Some(a) = string_arg(ex, 1u32) else { return }
+        let .Some(b) = string_arg(ex, 2u32) else { return }
+        let d = Core.levenshtein(string_val(a), string_len(a), string_val(b), string_len(b))
+        if trapped() { return }
+        if d == -1 { Zend.value_error(1u32, c"must be valid UTF-8") }
+        if d == -2 { Zend.value_error(2u32, c"must be valid UTF-8") }
+        if d >= 0 { return_long(ret.raw(), d) }
+    }
+}
+
+// Module registration
+
+/// Zeroed memory that stays allocated until the process ends.
+priv fn permanent(size: u64) -> u64 needs { Zend } {
+    Zend.calloc(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(size)).raw()
+}
+
+/// Writes one zend_internal_arg_info. Entry 0 holds the number of required arguments and the return type.
+priv fn put_arg(table: u64, index: u64, name: u64, mask: u32) needs { std.Unsafe } {
+    put_u64(table, index * ARG_SIZE, name)
+    put_u32(table, index * ARG_SIZE + 16, mask)
+}
+
+priv fn put_function(table: u64, index: u64, name: std.ffi.CStr, handler: u64, args: u64, num_args: u32) needs { std.Unsafe } {
+    let at = table + index * FUNCTION_SIZE
+    put_u64(at, 0, name.as_ptr())
+    put_u64(at, 8, handler)
+    put_u64(at, 16, args)
+    put_u32(at, 24, num_args)
+}
+
+/// PHP calls this after it loads the library. Returns a zend_module_entry.
+@export("get_module")
+pub fn get_module() -> std.ffi.MutPtr<u8> {
+    provide { Zend, Handlers, std.Unsafe } {
+        let count_args = permanent(3 * ARG_SIZE)
+        put_arg(count_args, 0, 2, MAY_BE_LONG)
+        put_arg(count_args, 1, c"data".as_ptr(), MAY_BE_STRING)
+        put_arg(count_args, 2, c"byte".as_ptr(), MAY_BE_LONG)
+        let reverse_args = permanent(2 * ARG_SIZE)
+        put_arg(reverse_args, 0, 1, MAY_BE_STRING)
+        put_arg(reverse_args, 1, c"data".as_ptr(), MAY_BE_STRING)
+        let lev_args = permanent(3 * ARG_SIZE)
+        put_arg(lev_args, 0, 2, MAY_BE_LONG)
+        put_arg(lev_args, 1, c"a".as_ptr(), MAY_BE_STRING)
+        put_arg(lev_args, 2, c"b".as_ptr(), MAY_BE_STRING)
+
+        // The last, zeroed entry ends the table.
+        let functions = permanent(4 * FUNCTION_SIZE)
+        put_function(functions, 0, c"blood_count_byte", Handlers.count_byte().raw(), count_args, 2u32)
+        put_function(functions, 1, c"blood_reverse", Handlers.reverse().raw(), reverse_args, 1u32)
+        put_function(functions, 2, c"blood_levenshtein", Handlers.levenshtein().raw(), lev_args, 2u32)
+
+        let module = permanent(MODULE_SIZE)
+        std.ffi.MutPtr.from_raw<u16>(module).write(168u16)
+        put_u32(module, 4, ZEND_API)
+        put_u64(module, 32, c"blood_hello".as_ptr())
+        put_u64(module, 40, functions)
+        put_u64(module, 88, c"0.1.0".as_ptr())
+        put_u64(module, 160, build_id().as_ptr())
+        std.ffi.MutPtr.from_raw<u8>(module)
+    }
+}

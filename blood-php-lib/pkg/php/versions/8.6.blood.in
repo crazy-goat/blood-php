@@ -1,0 +1,32 @@
+namespace php
+
+// PHP 8.6, NTS, 64-bit. build.sh copies this file to php_version.blood.
+const ZEND_API: u32 = 20261112u32
+const FUNCTION_SIZE: u64 = 56
+
+fn build_id() -> std.ffi.CStr { c"API20261112,NTS" }
+
+extern service ZendArgs {
+    fn string(arg: std.ffi.Ptr<u8>, num: u32) -> Option<std.ffi.Ptr<u8>> = "zend_parse_arg_str_slow";
+    /// 0 is false, 1 is true, 2 is a wrong type.
+    fn bool(arg: std.ffi.Ptr<u8>, num: u32) -> u32 = "zend_parse_arg_bool_slow";
+    /// NaN is a wrong type.
+    fn float(arg: std.ffi.Ptr<u8>, num: u32) -> f64 = "zend_parse_arg_double_slow";
+}
+
+// Each function converts `arg` by the rules of PHP, or returns `.None` if the type is wrong.
+
+/// Address of the zend_string.
+fn parse_string(arg: std.ffi.Ptr<u8>, num: u32) -> Option<u64> needs { ZendArgs } {
+    if ZendArgs.string(arg, num) is .Some(s) { .Some(s.raw()) } else { .None }
+}
+
+fn parse_bool(arg: std.ffi.Ptr<u8>, num: u32) -> Option<bool> needs { ZendArgs } {
+    let status = ZendArgs.bool(arg, num)
+    if status == 2u32 { .None } else { .Some(status == 1u32) }
+}
+
+fn parse_float(arg: std.ffi.Ptr<u8>, num: u32) -> Option<f64> needs { ZendArgs } {
+    let v = ZendArgs.float(arg, num)
+    if v.is_nan() { .None } else { .Some(v) }
+}
