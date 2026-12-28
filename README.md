@@ -16,7 +16,7 @@ fn describe() -> php.Module {
     m
 }
 
-fn double(args: php.Args) -> php.Value { .Int(args.int(0) * 2) }
+fn double(mut args: php.Args) -> php.Value { .Int(args.int(0) * 2) }
 ```
 
 ```bash

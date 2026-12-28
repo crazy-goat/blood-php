@@ -3,7 +3,7 @@ namespace php
 // Reads signatures in the syntax of PHP. A `$` before a name is optional, because Blood needs `$$` for it.
 
 /// A parameter or a property. `types` is a set of MAY_BE bits.
-pub struct Param { name: str, types: u32, default: Option<Data> }
+pub struct Param { name: str, types: u32, default: Option<Data>, by_ref: bool, variadic: bool }
 
 struct Signature { name: str, params: Vec<Param>, result: u32 }
 
@@ -26,7 +26,10 @@ fn read_signature(text: str, namespaces: bool) -> Result<Signature, str> {
         for q in out.params {
             if q.name == p.name { r.fail("two parameters have the name ${p.name}") }
         }
-        if p.default is .None && out.params.len() > 0 && out.params[out.params.len() - 1].default.is_some() {
+        if out.params.len() > 0 && out.params[out.params.len() - 1].variadic {
+            r.fail("the parameter ${p.name} is after a variadic one")
+        }
+        if p.default is .None && !p.variadic && out.params.len() > 0 && out.params[out.params.len() - 1].default.is_some() {
             r.fail("the required parameter ${p.name} is after an optional one")
         }
         out.params.push(p)
@@ -54,6 +57,7 @@ fn read_property(text: str) -> Result<PropertySignature, str> {
     let private = is_name(first, "private")
     if !private && !is_name(first, "public") { r.at = start }
     let param = r.param()
+    if param.by_ref || param.variadic { r.fail("a property cannot be by reference or variadic") }
     if r.end() is .Some(problem) { return .Err(problem) }
     .Ok(PropertySignature { param, private })
 }
@@ -145,14 +149,18 @@ priv fn is_name(text: str, lower: str) -> bool {
     std.bytes.eq_ignore_ascii_case(bytes.view_of(), 0, bytes.len(), lower)
 }
 
-/// A type, a name and an optional default value.
+/// A type, "&" for a reference, "..." for a variadic parameter, a name and an optional default value.
 priv fn Reader.param(mut r: Reader) -> Param {
     let types = r.type_set(false)
+    let by_ref = r.take(38u8)
+    let variadic = r.take(46u8)
+    if variadic && (r.next() != 46u8 || r.next() != 46u8) { r.fail("a variadic parameter has three dots") }
     if r.take(36u8) && !is_name_byte(r.peek(), true) { r.fail("a name is missing after the dollar sign") }
     let name = r.word()
     if name == "" { r.fail("a name is missing after a type") } else { r.check_name(name, false) }
-    let out = Param { name, types, default: .None }
+    let out = Param { name, types, default: .None, by_ref, variadic }
     if r.take(61u8) {
+        if variadic { r.fail("the variadic parameter ${out.name} cannot have a default value") }
         let value = r.value()
         // PHP also changes an int to a float here.
         if value is .Int(n) && types & (MAY_BE_LONG | MAY_BE_DOUBLE) == MAY_BE_DOUBLE { value = .Float(n.to_f64()) }
@@ -162,19 +170,46 @@ priv fn Reader.param(mut r: Reader) -> Param {
     out
 }
 
-/// A type as MAY_BE bits. Only a result can be `void`.
+/// A type as MAY_BE bits. It can be a union. Only a result can be `void` or `never`.
 priv fn Reader.type_set(mut r: Reader, result: bool) -> u32 {
     let nullable = r.take(63u8)
-    let name = r.word()
-    let bits = if is_name(name, "int") { MAY_BE_LONG }
-        else if is_name(name, "float") { MAY_BE_DOUBLE }
-        else if is_name(name, "bool") { MAY_BE_BOOL }
-        else if is_name(name, "string") { MAY_BE_STRING }
-        else if is_name(name, "array") { MAY_BE_ARRAY }
-        else if result && !nullable && is_name(name, "void") { MAY_BE_VOID }
-        else { 0u32 }
-    if bits == 0 { r.fail(if name == "" { "a type is missing" } else { "the package does not know the type $name here" }) }
-    if nullable { bits | MAY_BE_NULL } else { bits }
+    let types: u32 = 0
+    loop {
+        let name = r.word()
+        let bits = type_bits(name, result)
+        let alone = bits == MAY_BE_ANY || bits == MAY_BE_VOID || bits == MAY_BE_NEVER
+        if bits == 0 {
+            r.fail(if name == "" { "a type is missing" } else { "the package does not know the type $name here" })
+        } else if types & bits != 0 {
+            r.fail("the type $name is redundant")
+        } else if bits != MAY_BE_BOOL && (types | bits) & MAY_BE_BOOL == MAY_BE_BOOL && bits & MAY_BE_BOOL != 0 && !alone {
+            r.fail("write bool in place of true|false")
+        }
+        types = types | bits
+        let more = r.take(124u8)
+        if alone && (more || nullable || types != bits) { r.fail("the type $name cannot be in a union or have a question mark") }
+        if nullable && more { r.fail("write |null in place of the question mark in a union") }
+        if !more { break }
+    }
+    if !nullable { return types }
+    if types & MAY_BE_NULL != 0 { r.fail("the type null cannot have a question mark") }
+    types | MAY_BE_NULL
+}
+
+/// The MAY_BE bits of one type, or 0.
+priv fn type_bits(name: str, result: bool) -> u32 {
+    if is_name(name, "int") { MAY_BE_LONG }
+    else if is_name(name, "float") { MAY_BE_DOUBLE }
+    else if is_name(name, "bool") { MAY_BE_BOOL }
+    else if is_name(name, "string") { MAY_BE_STRING }
+    else if is_name(name, "array") { MAY_BE_ARRAY }
+    else if is_name(name, "null") { MAY_BE_NULL }
+    else if is_name(name, "false") { MAY_BE_FALSE }
+    else if is_name(name, "true") { MAY_BE_TRUE }
+    else if is_name(name, "mixed") { MAY_BE_ANY }
+    else if result && is_name(name, "void") { MAY_BE_VOID }
+    else if result && is_name(name, "never") { MAY_BE_NEVER }
+    else { 0u32 }
 }
 
 /// A default value.
@@ -358,7 +393,25 @@ test "a wrong signature gives a problem" {
     assert problem_of("f()") == "the result type is missing; write \": void\" for no result"
     assert problem_of("f(strin a): int") == "the package does not know the type strin here"
     assert problem_of("f(void a): int") == "the package does not know the type void here"
-    assert problem_of("f(): ?void") == "the package does not know the type void here"
+    let alone = "cannot be in a union or have a question mark"
+    assert problem_of("f(): ?void") == "the type void $alone"
+    assert problem_of("f(): int|never") == "the type never $alone"
+    assert problem_of("f(?mixed a): int") == "the type mixed $alone"
+    assert problem_of("f(mixed|int a): int") == "the type mixed $alone"
+    assert problem_of("f(int|INT a): int") == "the type INT is redundant"
+    assert problem_of("f(bool|false a): int") == "the type false is redundant"
+    assert problem_of("f(true|false a): int") == "write bool in place of true|false"
+    assert problem_of("f(?int|string a): int") == "write |null in place of the question mark in a union"
+    assert problem_of("f(?null a): int") == "the type null cannot have a question mark"
+    assert problem_of("f(int| a): int") == "the package does not know the type a here"
+    assert problem_of("f(int|string|null a, null b, true c, mixed d): never") == "none"
+    assert problem_of("f(int ..a): int") == "a variadic parameter has three dots"
+    assert problem_of("f(int ...a, int b): int") == "the parameter b is after a variadic one"
+    assert problem_of("f(int ...a = 1): int") == "the variadic parameter a cannot have a default value"
+    assert problem_of("f(int b = 1, int & ... $$a): int") == "none"
+    assert read_property("int &a") is .Err(_)
+    assert read_property("int ...a") is .Err(_)
+    assert read_property("never a") is .Err(_)
     assert problem_of("f(a): int") == "the package does not know the type a here"
     assert problem_of("f(int): int") == "a name is missing after a type"
     assert problem_of("f(int a int b): int") == "\",\" or \")\" is missing after a parameter"

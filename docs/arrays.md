@@ -3,7 +3,7 @@
 `php.Array` is a copy of a PHP array. A change does not reach the array of the caller.
 
 ```blood
-fn squares(args: php.Args) -> php.Value {
+fn squares(mut args: php.Args) -> php.Value {
     let out = php.Array.new()
     for e in args.array(0).items { out.push(.Int(e.value.int() * e.value.int())) }
     .Array(out)

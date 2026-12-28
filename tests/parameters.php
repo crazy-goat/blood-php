@@ -1,0 +1,119 @@
+<?php
+// Compares union types, references and variadic parameters with the same functions in PHP.
+// The list is the same as in pkg/types/types.blood.
+$types = ['int|string', 'int|float', 'float|string', 'int|bool', 'string|bool', 'float|bool', 'int|float|bool', 'int|float|string|bool',
+    'int|false', 'string|false', 'true', 'false', 'null', 'mixed', 'array|string', 'array|int|null', 'int|string|null', '?float', 'array|bool'];
+final class Text { function __toString(): string { return 'text'; } }
+$values = [null, true, false, 0, 7, -1, PHP_INT_MAX, 0.0, 1.0, 1.5, 1e20, NAN, INF, '', '5', ' 5', '5 ', '5.5', '1e3', '1e30', 'abc', '5abc', [], [1], new Text, new stdClass];
+set_error_handler(function ($level, $message) { global $warnings; $warnings[] = [$level, $message]; return true; });
+
+function fail(string $what, mixed $got, mixed $want): never { echo "FAIL $what\n"; var_dump($got, $want); exit(1); }
+function same(string $what, mixed $got, mixed $want): void { if (serialize($got) !== serialize($want)) fail($what, $got, $want); }
+/** The result or the error, and the warnings. */
+function attempt(callable $call): array {
+    global $warnings;
+    $warnings = [];
+    try { $result = $call(); } catch (Throwable $e) {
+        $message = preg_replace('/^[^(]*\(\): |, called in .*$/s', '', $e->getMessage());
+        $result = [get_class($e), $message];
+    }
+    return [$result, $warnings];
+}
+function signature(string $function): array {
+    $f = new ReflectionFunction($function);
+    return [(string) $f->getReturnType(), $f->getNumberOfRequiredParameters(), $f->isVariadic(), array_map(fn($p) => [$p->getName(), (string) $p->getType(),
+        $p->isOptional(), $p->isVariadic(), $p->isPassedByReference(), $p->allowsNull()], $f->getParameters())];
+}
+// Calls from a file with and without strict types.
+foreach (['', 'declare(strict_types=1);'] as $i => $strict) eval("$strict
+    function call$i(\$f, \$v) { return \$f(\$v); }
+    function change$i(\$f, &\$v, \$new) { return \$f(\$v, \$new); }");
+
+foreach ($types as $i => $type) {
+    eval("function union$i($type \$v): mixed { return \$v; }
+        function ref$i($type &\$v, mixed \$new): mixed { \$old = \$v; \$v = \$new; return \$old; }");
+    // A function of an extension uses the strict types of its caller, also for a typed property.
+    eval("declare(strict_types=1); function strict_ref$i($type &\$v, mixed \$new): mixed { \$old = \$v; \$v = \$new; return \$old; }");
+    foreach (['union', 'ref'] as $kind) same("signature of $kind $type", signature("Types\\$kind$i"), signature("$kind$i"));
+    foreach ($values as $value) foreach (['call0', 'call1'] as $strict => $call) {
+        $what = "$type, strict $strict, " . print_r($value, true);
+        // Objects have their own step in the roadmap.
+        if ($type === 'mixed' && is_object($value)) continue;
+        // For null, PHP has a different rule for its own functions: it is deprecated for a scalar type.
+        $deprecated = $value === null && !$strict && preg_match('/\b(int|float|string|bool)\b/', $type) && !preg_match('/null|\?|mixed/', $type);
+        if (!$deprecated) same($what, attempt(fn() => $call("Types\\union$i", $value)), attempt(fn() => $call("union$i", $value)));
+        foreach ([null, 3, 'new', [2]] as $new) {
+            if ($deprecated) continue;
+            [$a, $b] = [$value, $value];
+            $change = "change$strict";
+            same("reference $what", attempt(function () use (&$a, $change, $i, $new) { return $change("Types\\ref$i", $a, $new); }),
+                attempt(function () use (&$b, $change, $i, $new) { return $change("ref$i", $b, $new); }));
+            same("variable after $what", $a, $b);
+        }
+    }
+}
+$message = 'Types\union0(): Passing null to parameter #1 ($v) of type string|int is deprecated';
+same('null', attempt(fn() => Types\union0(null)), [0, [[E_DEPRECATED, $message]]]);
+foreach ([new stdClass, STDOUT] as $v) {
+    same('object for mixed', attempt(fn() => Types\union13($v))[0], ['TypeError', 'Argument #1 ($v) must be of type array|string|int|float|bool|null']);
+}
+
+// A typed property that uses the variable.
+final class Typed { public int $number = 1; public ?string $text = 'a'; public float $float = 1.5; }
+foreach ([['number', 5, 1], ['number', '6', 1], ['number', 'x', 1], ['text', 'b', 14], ['text', 3, 14], ['text', [1], 13], ['float', 2, 13], ['number', 3, 14], ['number', null, 13]] as [$name, $new, $i]) {
+    [$a, $b] = [new Typed, new Typed];
+    foreach ([0, 1] as $strict) {
+        $change = "change$strict";
+        $got = attempt(function () use ($a, $change, $name, $new, $i) { return $change("Types\\ref$i", $a->$name, $new); });
+        $want = attempt(function () use ($b, $change, $name, $new, $i, $strict) { return $change(($strict ? "strict_ref" : "ref") . $i, $b->$name, $new); });
+        same("property $name, strict $strict", $got, $want);
+        same("property $name after the change, strict $strict", $a, $b);
+    }
+}
+
+// Variadic parameters.
+function rest(string $first, int ...$rest): string { return values(func_get_args()); }
+function rest_optional(string $first = 'x', ?int $second = 2, int|string ...$rest): string { return values([$first, $second, ...$rest]); }
+function rest_refs(mixed $new, mixed &...$vars): int { foreach ($vars as &$v) $v = $new; return count($vars); }
+function values(array $values): string {
+    return implode('', array_map(fn($v) => match (gettype($v)) { 'NULL' => 'null;', 'integer' => "int $v;", 'string' => 'string ' . strlen($v) . " $v;" }, $values));
+}
+foreach (['rest', 'rest_optional', 'rest_refs'] as $f) same("signature of $f", signature("Types\\$f"), signature($f));
+foreach ([['a'], ['a', 1], ['a', 1, 2, '3', 4], ['a', 1, 'x'], ['a', 1, 2, 3, []], range(1, 200)] as $arguments) {
+    // PHP gives the name of the parameter only for its own functions.
+    $clean = fn($r) => str_replace(' ($rest)', '', serialize($r));
+    same('rest', $clean(attempt(fn() => Types\rest(...$arguments))), $clean(attempt(fn() => rest(...$arguments))));
+    same('rest_optional', $clean(attempt(fn() => Types\rest_optional(...$arguments))), $clean(attempt(fn() => rest_optional(...$arguments))));
+}
+same('no arguments', Types\rest_optional(), rest_optional());
+same('named argument', Types\rest_optional(second: 9), rest_optional(second: 9));
+same('too few', attempt(fn() => Types\rest())[0], ['ArgumentCountError', 'Types\rest() expects at least 1 argument, 0 given']);
+// The text depends on the PHP version.
+$want = attempt(fn() => max(1, other: 1))[0];
+same('unknown named argument', attempt(fn() => Types\rest('a', other: 1))[0], [$want[0], str_replace('max()', 'Types\rest()', $want[1])]);
+$a = 1; $list = ['k' => 2, 'other' => 3];
+same('rest_refs', Types\rest_refs([1], $a, $list['k'], $list['new'], $missing), 4);
+same('rest_refs', [$a, $list, $missing], [[1], ['k' => [1], 'other' => 3, 'new' => [1]], [1]]);
+
+// Optional references.
+same('output', [Types\output('a'), Types\output('a', last: 1), Types\output('a', $parts, 7), $parts], [2, 2, 2, ['a', 7]]);
+$parts = ['old'];
+same('error after a change', [attempt(fn() => Types\output('', $parts))[0], $parts], [['ValueError', 'Argument #1 ($text) must not be empty'], ['old']]);
+$copy = $parts; Types\output('b', $parts); same('copy of the variable', $copy, ['old']);
+same('call_user_func', attempt(fn() => call_user_func('Types\output', 'a', [])), [2, [[E_WARNING, 'Types\output(): Argument #2 ($parts) must be passed by reference, value given']]]);
+$arguments = ['z', &$parts]; call_user_func_array('Types\output', $arguments); same('call_user_func_array', $parts, ['z', 5]);
+
+// Results.
+same('true', Types\is_even(2), true);
+$wrong = fn($f) => ['Error', 'The extension returned a value of a wrong type'];
+same('false for true|string', attempt(fn() => Types\is_even(1))[0], $wrong('is_even'));
+same('never', attempt(fn() => Types\stop())[0], $wrong('stop'));
+same('type never', (string) (new ReflectionFunction('Types\stop'))->getReturnType(), 'never');
+$error = attempt(fn() => Types\not_a_reference(5))[0];
+if ($error[0] !== 'Error' || !str_contains($error[1], 'assertion_failed in php:php.Args.set')) fail('set without a reference', $error, null);
+
+// Memory: the values of the variables have the correct reference counts.
+$run = function () { for ($i = 0; $i < 2000; $i++) { $v = str_repeat('x', 100); $p = [$v]; Types\ref13($v, $p); Types\output($v[0][0], $p); Types\rest_refs('y', $v, $p); } };
+$run(); $before = memory_get_usage(); $run();
+if (memory_get_usage() - $before > 1000) fail('memory', memory_get_usage() - $before, 0);
+echo "parameters OK\n";

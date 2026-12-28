@@ -10,12 +10,12 @@ fn counter() -> php.Class {
     c
 }
 
-fn construct(mut this: php.Object, args: php.Args) -> php.Value {
+fn construct(mut this: php.Object, mut args: php.Args) -> php.Value {
     this.set(0, .Int(args.int(0)))
     .Null
 }
 
-fn add(mut this: php.Object, _args: php.Args) -> php.Value {
+fn add(mut this: php.Object, mut _args: php.Args) -> php.Value {
     this.set(0, .Int(this.int(0) + this.int(1)))
     .Int(this.int(0))
 }

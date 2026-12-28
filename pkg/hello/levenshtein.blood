@@ -1,7 +1,7 @@
 namespace hello
 
 /// Edit distance in Unicode code points.
-fn levenshtein(args: php.Args) -> php.Value {
+fn levenshtein(mut args: php.Args) -> php.Value {
     let a = args.bytes(0)
     let b = args.bytes(1)
     if !std.bytes.is_valid_utf8(a) { return .BadArg { arg: 0u32, message: "must be valid UTF-8" } }
@@ -40,11 +40,11 @@ priv fn distance(long: [std.text.Char], short: [std.text.Char]) -> u64 {
 }
 
 test "distance counts code points" {
-    let args = php.Args { items: [.Str(std.bytes.of_str("zażółć")), .Str(std.bytes.of_str("zazolc"))] }
-    assert levenshtein(args) is .Int(4)
+    let args = php.args([.Str(std.bytes.of_str("zażółć")), .Str(std.bytes.of_str("zazolc"))])
+    assert levenshtein(mut args) is .Int(4)
 }
 
 test "invalid utf-8 is reported per argument" {
-    let args = php.Args { items: [.Str(std.bytes.of_str("a")), .Str([255u8])] }
-    assert levenshtein(args) is .BadArg { arg: 1u32, .. }
+    let args = php.args([.Str(std.bytes.of_str("a")), .Str([255u8])])
+    assert levenshtein(mut args) is .BadArg { arg: 1u32, .. }
 }

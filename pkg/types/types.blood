@@ -33,6 +33,23 @@ fn types_module() -> php.Module {
     m.function("Types\\words(BOOL a = TRUE, ?bool $$b = Null, string c = '', string d = 'a\\nb\\'\\\\', ): string", describe)
     m.function("Types\\escapes(string a = \"\\n\\t\\r\\v\\e\\f\\\\\\$$\\\"\", string b = \"\\101\\x41\\x4a!\\q\\60\", string c = \"żółć\"): string", describe)
     m.function("Types\\bytes(string a = \"\\xff\\x80\\377\\0\\X41\\$$\", float b = 9223372036854775808): string", same)
+    // tests/parameters.php has the same list.
+    let number: u64 = 0
+    for t in [
+        "int|string", "int|float", "float|string", "int|bool", "string|bool", "float|bool", "int|float|bool", "int|float|string|bool",
+        "int|false", "string|false", "true", "false", "null", "mixed", "array|string", "array|int|null", "int|string|null", "?float", "array|bool",
+    ] {
+        m.function("Types\\union$number($t v): mixed", same)
+        m.function("Types\\ref$number($t &v, mixed new): mixed", replace)
+        number += 1
+    }
+    m.function("Types\\rest(string first, int ...rest): string", describe)
+    m.function("Types\\rest_optional(string first = 'x', ?int second = 2, int|string ...rest): string", describe)
+    m.function("Types\\rest_refs(mixed new, mixed &...vars): int", fill)
+    m.function("Types\\output(string text, ?array &parts = null, int last = 5): int", output)
+    m.function("Types\\stop(): never", nothing)
+    m.function("Types\\is_even(int v): true|string", is_even)
+    m.function("Types\\not_a_reference(int v): void", not_a_reference)
     m.constant("TYPES_INT", .Int(std.i64.MIN))
     m.constant("TYPES_FLOAT", .Float(-0.5))
     m.constant("TYPES_TRUE", .Bool(true))
@@ -47,7 +64,7 @@ fn types_module() -> php.Module {
 }
 
 /// All arguments as text. A float shows as its bits.
-fn describe(args: php.Args) -> php.Value {
+fn describe(mut args: php.Args) -> php.Value {
     let out = ""
     for a in args.items {
         match a {
@@ -62,7 +79,7 @@ fn describe(args: php.Args) -> php.Value {
     .Str(std.bytes.of_str(out))
 }
 
-fn same(args: php.Args) -> php.Value {
+fn same(mut args: php.Args) -> php.Value {
     match args.items[0] {
         .Null => .Null,
         .Int(_) => .Int(args.int(0)),
@@ -73,10 +90,55 @@ fn same(args: php.Args) -> php.Value {
     }
 }
 
-fn nothing(_args: php.Args) -> php.Value { .Null }
+/// Gives back the old value of a variable.
+fn replace(mut args: php.Args) -> php.Value {
+    let old = same(mut args)
+    let new = copy(args.items[1])
+    args.set(0, new)
+    old
+}
+
+fn copy(v: php.Data) -> php.Data {
+    match v {
+        .Null => .Null,
+        .Int(n) => .Int(n),
+        .Float(x) => .Float(x),
+        .Bool(b) => .Bool(b),
+        .Str(bytes) => .Str(bytes.clone()),
+        .Array(a) => .Array(a.clone()),
+    }
+}
+
+fn fill(mut args: php.Args) -> php.Value {
+    for i in 1..args.len() {
+        let new = copy(args.items[0])
+        args.set(i, new)
+    }
+    .Int(args.len().to_i64() - 1)
+}
+
+/// Sets `parts` to a list with the text and `last`. An empty text is an error, after the change.
+fn output(mut args: php.Args) -> php.Value {
+    let parts = php.Array.new()
+    parts.push(copy(args.items[0]))
+    parts.push(.Int(args.int(2)))
+    args.set(1, .Array(parts))
+    if args.bytes(0).len() == 0 { return .BadArg { arg: 0u32, message: "must not be empty" } }
+    .Int(2)
+}
+
+/// Gives `false` for an odd number, which is not in the result type.
+fn is_even(mut args: php.Args) -> php.Value { .Bool(args.int(0) % 2 == 0) }
+
+fn not_a_reference(mut args: php.Args) -> php.Value {
+    args.set(0, .Int(1))
+    .Null
+}
+
+fn nothing(mut _args: php.Args) -> php.Value { .Null }
 
 /// Count, sum and the even values of a list of ints.
-fn summary(args: php.Args) -> php.Value {
+fn summary(mut args: php.Args) -> php.Value {
     let sum: i64 = 0
     let even = php.Array.new()
     for e in args.array(0).items {
@@ -92,7 +154,7 @@ fn summary(args: php.Args) -> php.Value {
 }
 
 /// The string at `key`, or null.
-fn find(args: php.Args) -> php.Value {
+fn find(mut args: php.Args) -> php.Value {
     let key = std.text.from_utf8_lossy(args.bytes(1))
     if args.array(0).get(key) is .Some(v) {
         if v is .Str(text) { return .Str(text.clone()) }
@@ -101,7 +163,7 @@ fn find(args: php.Args) -> php.Value {
 }
 
 /// Sets `key` to null and adds two elements.
-fn push(args: php.Args) -> php.Value {
+fn push(mut args: php.Args) -> php.Value {
     let a = args.array(0).to_owned()
     a.set(std.text.from_utf8_lossy(args.bytes(1)), .Null)
     a.push(.Int(1))
@@ -110,7 +172,7 @@ fn push(args: php.Args) -> php.Value {
 }
 
 /// Different ways to set keys.
-fn keys(_args: php.Args) -> php.Value {
+fn keys(mut _args: php.Args) -> php.Value {
     let a = php.Array.new()
     a.set_int(-5, .Str(std.bytes.of_str("negative")))
     a.push(.Bool(true))
