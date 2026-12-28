@@ -18,8 +18,21 @@ The message of the PHP `Error` shows the PHP function, the cause, the Blood func
 types_summary(): Blood trap: integer_overflow in types:types.summary at pkg/types/types.blood:66
 ```
 
-If the place is in `php.blood`, your code read a value with the wrong type. For example, it used `args.int(0)` for a string.
+If the place is in `php.blood`, your code used the package in a wrong way. The cause shows the problem:
+
+- `assertion_failed`: your code read a value with the wrong type. For example, it used `args.int(0)` for a string.
+- `bounds_check`: the argument does not exist. For example, your code used `args.int(5)` in a function with one parameter.
 
 A trap does not stop PHP. PHP gets an `Error` that it can catch, and then continues. But the memory of that call stays in use until the process ends. In the tests, one trap costs about 0.5 KB.
 
 For PHP-FPM, set `pm.max_requests`, so that PHP-FPM starts new workers from time to time.
+
+## Wrong values from the extension
+
+The package compares the values from your code with the types that you declared. If they are different, PHP gets an `Error`:
+
+| Defect | Message |
+| --- | --- |
+| The function returns a value of a different type | `types_wrong_result(): The extension returned a value of a wrong type` |
+| The method sets a property to a value of a different type | `BloodBag::break_type(): The extension set property $open to a value of a wrong type` |
+| A property contains a value that the package cannot read, for example an object | `BloodBag::put(): Property $items must contain only null, bool, int, float, string and array values` |
