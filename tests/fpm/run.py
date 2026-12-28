@@ -171,18 +171,18 @@ MEMORY = (
 )
 
 
-def memory_growth(used):
-    """The growth in KB in the second half of the rounds."""
-    steps = [b - a for a, b in zip(used[len(used) // 2 :], used[len(used) // 2 + 1 :], strict=False)]
-    # The C library sometimes takes or gives back about 30 MB in one round. In many rounds, two such changes are not a leak.
-    jumps = [s for s in steps if abs(s) > 16384]
-    return sum(steps) - (sum(jumps) if len(steps) > 50 and len(jumps) <= 2 else 0)
+def flat_blocks(lows):
+    """Counts the blocks of rounds in which the memory did not grow. `lows` has the lowest memory of each block, in KB."""
+    return sum(b - a <= 4096 for a, b in zip(lows, lows[1:], strict=False))
 
 
-# The check must find a leak in each round, a leak in blocks and a leak in few rounds, but not a single jump.
-for leak in ([n * 200 for n in range(200)], [n // 20 * 2048 for n in range(200)], [0, 102400, 204800]):
-    assert memory_growth(leak) > 4096, leak
-assert memory_growth([0] * 150 + [30720] * 50) == 0
+# The C library takes and gives back 10 to 35 MB at once or in some rounds, so one block can grow without a leak.
+# A leak grows in all blocks.
+FLAT = 2
+BLOCKS = 8
+assert flat_blocks([n * 100 * 200 for n in range(BLOCKS)]) == 0, "200 KB in each round"
+assert flat_blocks([n * 5 * 2048 for n in range(BLOCKS)]) == 0, "2 MB in each 20 rounds"
+assert flat_blocks([40000, 75000, 75100, 40100]) == FLAT, "a new level, and back"
 
 
 def test_interrupted(actions):
@@ -190,19 +190,22 @@ def test_interrupted(actions):
     f = Fpm(1, True)
     for action, want in actions:
         pid = request("action=work")
-        rounds = 3 if action == "timeout" else 200
+        # A call to `timeout` takes more than a second.
+        size = 1 if action == "timeout" else 100
         bodies = []
-        used = []
-        for _ in range(rounds):
-            bodies.append(request(f"action={action}"))
-            again = request("action=work")
-            if again != pid:
-                bodies.append(f"then: {again}, before: {pid}")
-            used.append(sum(f.memory().values()))
+        lows = []
+        while len(lows) < BLOCKS and flat_blocks(lows) < FLAT:
+            used = []
+            for _ in range(size):
+                bodies.append(request(f"action={action}"))
+                again = request("action=work")
+                if again != pid:
+                    bodies.append(f"then: {again}, before: {pid}")
+                used.append(sum(f.memory().values()))
+            lows.append(min(used))
         bad = [b for b in bodies if not b or want not in b]
-        check(not bad, f"{action}: {rounds} times, the same worker continues {[str(b)[:200] for b in bad[:2]]}")
-        growth = memory_growth(used)
-        check(growth <= 4096, f"{action}: memory growth in the last {rounds - rounds // 2} rounds: {growth} KB")
+        check(not bad, f"{action}: {len(lows) * size} times, the same worker continues {[str(b)[:200] for b in bad[:2]]}")
+        check(flat_blocks(lows) >= FLAT, f"{action}: lowest memory in each block of {size}: {lows} KB")
     before = f.memory()
     answer = request("action=trap&n=10000")
     after = f.memory()
