@@ -156,7 +156,14 @@ const MAY_BE_NEVER: u32 = 131072u32
 const MAY_BE_ANY: u32 = 1022u32
 /// Flags of zend_type: a zend_string with a class name, or a zend_type_list with one zend_type for each class.
 const TYPE_NAME: u32 = 16777216u32
+const TYPE_ARENA: u32 = 1048576u32
+/// IS_STR_INTERNED in the type_info of a zend_string.
+const GC_INTERNED: u32 = 64u32
+const API_82: u32 = 20220829u32
 const TYPE_UNION: u32 = 4456448u32
+const TYPE_INTERSECTION: u32 = 4718592u32
+/// In ARG_HIDDEN: the last bytes have the types, also if there are none.
+const HIDDEN: u32 = 2147483648u32
 /// zend_type_list.types
 const TYPE_LIST: u64 = 8
 const TYPE_SIZE: u64 = 16
@@ -752,7 +759,7 @@ priv fn read_named(ex: u64, info: u64, given: u32, strict: bool, direct: bool, m
 /// The types that the parameter or the result accepts.
 priv fn type_mask(info: u64) -> u32 needs { std.Unsafe } {
     let hidden = get_u32(info, ARG_HIDDEN)
-    if hidden != 0 { hidden } else { get_u32(info, ARG_MASK) & ARG_TYPES }
+    if hidden != 0 { hidden & ARG_TYPES } else { get_u32(info, ARG_MASK) & ARG_TYPES }
 }
 
 /// `info` describes the parameter of the argument.
@@ -854,12 +861,22 @@ priv fn object_fits(ex: u64, object: u64, mask: u32, classes: u64) -> bool needs
     }
     if classes == 0 { return false }
     let start = classes
+    // False after a class of an intersection type that the object does not have.
+    let all = true
     loop {
         let len: u64 = 0
-        while get_u8(start, len) != 0u8 && get_u8(start, len) != 124u8 { len += 1 }
-        let name = read_bytes(start, len)
-        let target = if std.bytes.eq_ignore_ascii_case(name.view_of(), 0, len, "self") { own } else { find_class(name.view_of(), NO_AUTOLOAD) }
-        if target != 0 && is_a(class, target) { return true }
+        while get_u8(start, len) != 0u8 && get_u8(start, len) != 124u8 && get_u8(start, len) != 38u8 { len += 1 }
+        if all {
+            let name = read_bytes(start, len)
+            let target = if std.bytes.eq_ignore_ascii_case(name.view_of(), 0, len, "self") { own }
+            else if own != 0 && std.bytes.eq_ignore_ascii_case(name.view_of(), 0, len, "parent") { get_u64(own, CLASS_PARENT) }
+            else { find_class(name.view_of(), NO_AUTOLOAD) }
+            all = target != 0 && is_a(class, target)
+        }
+        if get_u8(start, len) != 38u8 {
+            if all { return true }
+            all = true
+        }
         if get_u8(start, len) == 0u8 { return false }
         start += len + 1
     }
@@ -889,7 +906,10 @@ priv fn type_text(mask: u32, classes: u64) -> str needs { Runtime, std.Unsafe } 
     // As in PHP, which has no `?resource`.
     if mask == MAY_BE_RESOURCE | MAY_BE_NULL { return "resource or null" }
     let names = Vec.new<str>()
-    if classes != 0 { names.push(c_text(classes)) }
+    if classes != 0 {
+        let types = std.text.split(c_text(classes), "|")
+        for text in types { names.push(if std.text.contains(text, "&") && (mask != 0 || types.len() > 1) { "($text)" } else { text.clone() }) }
+    }
     if mask & MAY_BE_STATIC != 0 { names.push("static") }
     if mask & MAY_BE_CALLABLE != 0 { names.push("callable") }
     if mask & MAY_BE_OBJECT != 0 { names.push("object") }
@@ -902,7 +922,7 @@ priv fn type_text(mask: u32, classes: u64) -> str needs { Runtime, std.Unsafe } 
     else if mask & MAY_BE_FALSE != 0 { names.push("false") }
     else if mask & MAY_BE_TRUE != 0 { names.push("true") }
     let null = mask & MAY_BE_NULL != 0
-    if null && names.len() == 1 && !std.text.contains(names[0], "|") { return "?${names[0]}" }
+    if null && names.len() == 1 && !std.text.contains(names[0], "&") { return "?${names[0]}" }
     if null { names.push("null") }
     let out = ""
     for name in names {
@@ -1341,6 +1361,7 @@ fn register_entry(number: i32) -> i32 {
                 report_start(E_CORE_ERROR, problem)
                 return 2
             }
+            complete_types(header + HEADER_SIZE, get_u64(compiler_globals(), GLOBALS_FUNCTIONS))
             add_function_attributes(header + HEADER_SIZE, get_u64(compiler_globals(), GLOBALS_FUNCTIONS))
         }
         if get_u64(header, HEADER_HOOKS) & HOOK_START != 0 && Runtime.describe(CALL_HOOK, HOOK_START) == 0 {
@@ -1472,6 +1493,8 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, 
     let .Some(parent) = parent_class(record) else { return false }
     let interface = get_u64(record, CLASS_RECORD_KIND) == IS_INTERFACE
     let class = new_class_entry(record, parent)
+    // Before the interfaces, because PHP compares their methods with these.
+    complete_types(get_u64(record, CLASS_RECORD_FUNCTIONS), class.raw() + CLASS_METHODS)
     // PHP needs the constants of the class first if a parent and an interface have the same one.
     if !declare_constants(record, class) { return false }
     let interfaces = c_text(get_u64(record, CLASS_RECORD_INTERFACES))
@@ -1547,10 +1570,22 @@ priv fn type_names(address: u64, mask: u32, class: u64) -> Vec<str> needs { Runt
     let list = mask & TYPE_LIST_BIT != 0
     for i in 0..if list { get_u32(address, 0).to_u64() } else { 1 } {
         let text = if list { get_u64(address, TYPE_LIST + i * TYPE_SIZE) } else { address }
+        if list && get_u32(address, TYPE_LIST + i * TYPE_SIZE + TYPE_MASK) & TYPE_LIST_BIT != 0 {
+            out.push(intersection_name(type_names(text, TYPE_LIST_BIT, class)))
+            continue
+        }
         let name = std.text.ascii_lower_str(std.text.from_utf8_lossy(string_bytes(text).view_of()))
-        out.push(if name == "self" { std.text.ascii_lower_str(class_name(class)) } else { name })
+        let parent = get_u64(class, CLASS_PARENT)
+        out.push(if name == "self" { std.text.ascii_lower_str(class_name(class)) } else if name == "parent" && parent != 0 { std.text.ascii_lower_str(class_name(parent)) } else { name })
     }
-    out
+    if mask & TYPE_INTERSECTION == TYPE_INTERSECTION { [intersection_name(out)] } else { out }
+}
+
+/// `A&B` and `B&A` are the same type.
+priv fn intersection_name(names: Vec<str>) -> str {
+    let sorted = names.clone()
+    std.slice.sort(mut sorted)
+    std.text.join(sorted, "&")
 }
 
 /// Gives false after a message about a problem.
@@ -1590,15 +1625,59 @@ priv fn declare_properties(record: u64, class: std.ffi.Ptr<u8>) -> bool needs { 
 /// The type of a property, with the class names in the text at `classes`.
 priv fn property_type(mask: u32, classes: u64) -> ZendType needs { Runtime, Pointers, std.Unsafe } {
     if mask & TYPE_NAME == 0 { return ZendType { class: 0, mask, extra: 0 } }
-    let names = std.text.split(c_text(classes), "|")
-    if names.len() == 1 { return ZendType { class: class_text(names[0]), mask, extra: 0 } }
-    let list = permanent(TYPE_LIST + names.len() * TYPE_SIZE)
-    set_u32(list, 0, names.len().to_u32())
-    for i in 0..names.len() {
-        set_u64(list, TYPE_LIST + i * TYPE_SIZE, class_text(names[i]))
-        set_u32(list, TYPE_LIST + i * TYPE_SIZE + 8, TYPE_NAME)
+    let types = std.text.split(c_text(classes), "|")
+    let rest = mask ^ TYPE_NAME
+    // PHP has a type such as `(A&B)|null` as a union with one entry.
+    if types.len() == 1 && (rest & ARG_TYPES == 0 || !std.text.contains(types[0], "&")) {
+        let only = class_type(types[0])
+        return ZendType { class: only.class, mask: rest | only.mask, extra: 0 }
     }
-    ZendType { class: list, mask: (mask ^ TYPE_NAME) | TYPE_UNION, extra: 0 }
+    ZendType { class: type_list(types), mask: rest | TYPE_UNION, extra: 0 }
+}
+
+/// A class name, or an intersection type such as `A&B`.
+priv fn class_type(text: str) -> ZendType needs { Runtime, Pointers, std.Unsafe } {
+    let names = std.text.split(text, "&")
+    if names.len() == 1 { ZendType { class: class_text(text), mask: TYPE_NAME, extra: 0 } } else { ZendType { class: type_list(names), mask: TYPE_INTERSECTION, extra: 0 } }
+}
+
+/// A zend_type_list. PHP frees it.
+priv fn type_list(types: Vec<str>) -> u64 needs { Runtime, Pointers, std.Unsafe } {
+    let list = permanent(TYPE_LIST + types.len() * TYPE_SIZE)
+    set_u32(list, 0, types.len().to_u32())
+    for i in 0..types.len() {
+        let one = class_type(types[i])
+        set_u64(list, TYPE_LIST + i * TYPE_SIZE, one.class)
+        set_u32(list, TYPE_LIST + i * TYPE_SIZE + TYPE_MASK, one.mask)
+        if ZEND_API == API_82 && one.mask & TYPE_LIST_BIT != 0 {
+            // For each thread, PHP 8.2 copies a list inside a list as if it was a string. So the list looks like an interned
+            // string, which PHP does not copy, and has the flag of a list that PHP does not free.
+            set_u32(one.class, 4, GC_INTERNED)
+            set_u32(list, TYPE_LIST + i * TYPE_SIZE + TYPE_MASK, one.mask | TYPE_ARENA)
+        }
+    }
+    list
+}
+
+/// PHP reads only a union of classes from the table of an extension. So `set_type` gives it a different type first, and
+/// this function writes the intersection types to the functions that PHP made.
+fn complete_types(functions: u64, table: u64) needs { Runtime, Pointers, std.Unsafe } {
+    for i in 0..function_count(functions) {
+        let entry = functions + i * FUNCTION_SIZE
+        let infos = get_u64(entry, 16)
+        let function: u64 = 0
+        // Entry 0 is the result.
+        for k in 0..get_u32(entry, 24).to_u64() + 1 {
+            let info = infos + k * ARG_SIZE
+            let classes = get_u64(info, ARG_CLASSES)
+            if classes == 0 || !std.text.contains(c_text(classes), "&") { continue }
+            if function == 0 { function = entry_of(table, std.text.ascii_lower_str(c_text(get_u64(entry, 0)))) }
+            let type_ = property_type(type_mask(info) | TYPE_NAME, classes)
+            let at = get_u64(function, FUNC_ARGS) - FUNC_ARG_SIZE + k * FUNC_ARG_SIZE + ARG_CLASSES
+            set_u64(at, 0, type_.class)
+            set_u32(at, TYPE_MASK, type_.mask | get_u32(info, ARG_MASK) & (ARG_BY_REF | ARG_VARIADIC))
+        }
+    }
 }
 
 fn class_text(name: str) -> u64 needs { Runtime, Pointers, std.Unsafe } {
@@ -1619,12 +1698,19 @@ fn interned_string(from: u64, len: u64) -> u64 needs { Runtime, Pointers, std.Un
     Pointers.intern(get_u64(Runtime.intern_pointer().raw(), 0), std.ffi.Ptr.from_raw<u8>(from), std.ffi.CSize.from_u64(len), true).raw()
 }
 
-/// PHP makes a class name for reflection from the text of the names.
-priv fn set_type(info: u64, mask: u32, classes: str) needs { Runtime, std.Unsafe } {
+/// PHP makes a class name for reflection from the text of the names. `result` is for the type of a result.
+priv fn set_type(info: u64, mask: u32, classes: str, result: bool) needs { Runtime, std.Unsafe } {
     let types = mask & ARG_TYPES
     if types & MAY_BE_RESOURCE != 0 && types != MAY_BE_ANY {
-        set_u32(info, ARG_HIDDEN, types)
+        set_u32(info, ARG_HIDDEN, HIDDEN | types)
         set_u32(info, ARG_MASK, mask ^ types)
+        return
+    }
+    if std.text.contains(classes, "&") {
+        // For `complete_types`. PHP compares a method with its parent before that, and these types fit all others.
+        set_u64(info, ARG_CLASSES, permanent_text(classes))
+        set_u32(info, ARG_HIDDEN, HIDDEN | types)
+        set_u32(info, ARG_MASK, (mask ^ types) | if result { MAY_BE_NEVER } else { MAY_BE_ANY })
         return
     }
     if classes != "" { set_u64(info, ARG_CLASSES, permanent_text(classes)) }
@@ -1635,13 +1721,13 @@ priv fn set_type(info: u64, mask: u32, classes: str) needs { Runtime, std.Unsafe
 priv fn arg_table(params: Vec<Param>, result: Types) -> u64 needs { Runtime, std.Unsafe } {
     let table = permanent((params.len() + 1) * ARG_SIZE)
     set_u64(table, 0, required_count(params))
-    set_type(table, result.bits, result.classes)
+    set_type(table, result.bits, result.classes, true)
     for i in 0..params.len() {
         let at = table + (i + 1) * ARG_SIZE
         set_u64(at, 0, permanent_text(params[i].name))
         let by_ref = if params[i].by_ref { ARG_BY_REF } else { 0u32 }
         let variadic = if params[i].variadic { ARG_VARIADIC } else { 0u32 }
-        set_type(at, params[i].types | by_ref | variadic, params[i].classes)
+        set_type(at, params[i].types | by_ref | variadic, params[i].classes, false)
         if params[i].default is .Some(v) { set_u64(at, ARG_DEFAULT, permanent_text(php_literal(v))) }
     }
     table

@@ -3,7 +3,7 @@ namespace php
 // Reads signatures in the syntax of PHP. A `$` before a name is optional, because Blood needs `$$` for it.
 
 /// A parameter or a property. `types` is a set of MAY_BE bits. `classes` has the class names, with "|"
-/// between them.
+/// between them. An intersection type is one of them, with "&" between its names.
 pub struct Param { name: str, types: u32, classes: str, default: Option<Data>, by_ref: bool, variadic: bool, attributes: Vec<Attribute> }
 
 struct Signature { attributes: Vec<Attribute>, access: u32, name: str, params: Vec<Param>, result: Types }
@@ -287,8 +287,20 @@ priv fn Reader.param(mut r: Reader) -> Param {
 priv fn Reader.type_set(mut r: Reader, result: bool) -> Types {
     let nullable = r.take(63u8)
     let out = Types { bits: 0, classes: "" }
+    // PHP accepts `object|iterable`, but not `object|Traversable`.
+    let iterable = false
     loop {
+        let group = r.take(40u8)
         let name = r.word()
+        if group || r.has_and(result) {
+            r.intersection(name, group, result, mut out)
+            let more = r.take(124u8)
+            if nullable { r.fail("write |null in place of the question mark for an intersection type") }
+            if !group && (more || out.bits != 0 || std.text.contains(out.classes, "|")) { r.fail("an intersection type in a union needs parentheses") }
+            if group && !more && out.bits == 0 && !std.text.contains(out.classes, "|") { r.fail("only an intersection type in a union can have parentheses") }
+            if !more { break }
+            continue
+        }
         let bits = type_bits(name)
         let alone = bits == MAY_BE_ANY || bits == MAY_BE_VOID || bits == MAY_BE_NEVER
         if name == "" { r.fail("a type is missing") }
@@ -297,12 +309,15 @@ priv fn Reader.type_set(mut r: Reader, result: bool) -> Types {
         else if bits != MAY_BE_BOOL && (out.bits | bits) & MAY_BE_BOOL == MAY_BE_BOOL && bits & MAY_BE_BOOL != 0 && !alone {
             r.fail("write bool in place of true|false")
         }
-        else if bits == MAY_BE_OBJECT && (out.classes != "" || out.bits & MAY_BE_STATIC != 0) { r.fail("the type $name is redundant with a class") }
+        else if bits == MAY_BE_OBJECT && (out.classes != "" && !(iterable && out.classes == "Traversable") || out.bits & MAY_BE_STATIC != 0) { r.fail("the type $name is redundant with a class") }
         else if bits == MAY_BE_STATIC && out.bits & MAY_BE_OBJECT != 0 { r.fail("the type $name is redundant with object") }
         else if !result && bits & (MAY_BE_VOID | MAY_BE_NEVER | MAY_BE_STATIC) != 0 { r.fail("only a result can have the type $name") }
         else if bits == MAY_BE_STATIC && !r.in_class { r.fail("the type static is possible only in a class") }
         // As in PHP, `iterable` is a short form of Traversable|array.
-        if is_name(name, "iterable") { r.class_type("Traversable", mut out) }
+        if is_name(name, "iterable") {
+            iterable = true
+            if out.bits & MAY_BE_OBJECT != 0 { out.classes = "Traversable" } else { r.class_type("Traversable", mut out) }
+        }
         out.bits = out.bits | bits
         let more = r.take(124u8)
         if alone && (more || nullable || out.bits != bits || out.classes != "") {
@@ -318,9 +333,72 @@ priv fn Reader.type_set(mut r: Reader, result: bool) -> Types {
     out
 }
 
-/// Adds the class `text` to `out`. A name with a small first letter needs a backslash, so that a wrong
+/// Whether an "&" for an intersection type comes next, and not one for a reference, as in "A &name".
+priv fn Reader.has_and(mut r: Reader, result: bool) -> bool {
+    let start = r.at
+    let found = r.take(38u8)
+    if found && !result {
+        // A reference has only a name after the "&", and then for example a comma.
+        let name = r.word()
+        r.space()
+        let next = r.peek()
+        found = name != "" && (next == 36u8 || next == 38u8 || next == 46u8 || next == 124u8 || is_name_byte(next, true))
+    }
+    r.at = start
+    found
+}
+
+/// Reads the other names of an intersection type. `first` is its first name.
+priv fn Reader.intersection(mut r: Reader, first: str, group: bool, result: bool, mut out: Types) {
+    let names = Vec.new<str>()
+    let next = first.clone()
+    loop {
+        if next == "" { r.fail("a type is missing") }
+        else if type_bits(next) != 0 && !is_name(next, "resource") { r.fail("the type $next is not possible in an intersection type") }
+        else {
+            let name = r.class_name(next)
+            for other in names {
+                if std.text.eq_ignore_ascii_case(other, name) { r.fail("the type $name is redundant") }
+            }
+            names.push(name)
+        }
+        if r.problem is .Some(_) { return () }
+        if !(group || r.has_and(result)) || !r.take(38u8) { break }
+        next = r.word()
+    }
+    if group { r.expect(41u8, "\")\" is missing after an intersection type") }
+    if names.len() < 2 { r.fail("only an intersection type can have parentheses") }
+    r.add_class(std.text.join(names, "&"), mut out)
+}
+
+/// Adds the class `text` to `out`.
+priv fn Reader.class_type(mut r: Reader, text: str, mut out: Types) { r.add_class(r.class_name(text), mut out) }
+
+priv fn Reader.add_class(mut r: Reader, name: str, mut out: Types) {
+    if out.bits & MAY_BE_OBJECT != 0 { r.fail("the type $name is redundant with object") }
+    let all = if out.classes == "" { name.clone() } else { "${out.classes}|$name" }
+    if is_redundant(all) { r.fail("the type $name is redundant") }
+    out.classes = all
+}
+
+/// Whether one of the types accepts all objects of another one, only by the names. For example, `A` accepts `A&B`.
+fn is_redundant(classes: str) -> bool {
+    let types = std.text.split(std.text.ascii_lower_str(classes), "|")
+    for i in 0..types.len() {
+        for k in 0..types.len() {
+            if i == k { continue }
+            let small = std.text.split(types[k], "&")
+            let all = true
+            for name in std.text.split(types[i], "&") { if !small.contains(name) { all = false } }
+            if all { return true }
+        }
+    }
+    false
+}
+
+/// The class name `text` without a backslash before it. A name with a small first letter needs a backslash, so that a wrong
 /// name such as `strin` is not a class.
-priv fn Reader.class_type(mut r: Reader, text: str, mut out: Types) {
+priv fn Reader.class_name(mut r: Reader, text: str) -> str {
     let bytes = std.bytes.of_str(text)
     let full = bytes[0] == 92u8
     let plain = Vec.new<u8>()
@@ -329,20 +407,13 @@ priv fn Reader.class_type(mut r: Reader, text: str, mut out: Types) {
     let spaced = plain.contains(92u8)
     // `resource` is not a type in PHP code, so a class can have this name.
     if full && (type_bits(name) != 0 && !is_name(name, "resource") || is_name(name, "self") || is_name(name, "parent")) { r.fail("write $name without a backslash") }
-    if is_name(text, "parent") { r.fail("a class has no parent") }
-    if is_name(text, "self") {
-        if !r.in_class { r.fail("the type self is possible only in a class") }
+    if is_name(text, "self") || is_name(text, "parent") {
+        if !r.in_class { r.fail("the type $name is possible only in a class") }
     } else if !full && !spaced && bytes[0] >= 97u8 && bytes[0] <= 122u8 {
         r.fail("the package does not know the type $name here; for a class, write \\$name")
     }
     r.check_name(name, true)
-    if out.bits & MAY_BE_OBJECT != 0 { r.fail("the type $name is redundant with object") }
-    for other in std.text.split(out.classes, "|") {
-        let old = std.bytes.of_str(other)
-        if old.len() == plain.len() && std.bytes.eq_ignore_ascii_case(old.view_of(), 0, old.len(), name) { r.fail("the type $name is redundant") }
-    }
-    if out.classes != "" { out.classes.push("|") }
-    out.classes.push(name)
+    name
 }
 
 /// The MAY_BE bits of one type, or 0.
@@ -567,6 +638,27 @@ test "a wrong signature gives a problem" {
     assert problem_of("f(A|object b): int") == "the type object is redundant with a class"
     assert problem_of("f(object|A b): int") == "the type A is redundant with object"
     assert problem_of("f(array|iterable b): int") == "the type iterable is redundant"
+    assert problem_of("f(object|iterable b): iterable|object") == "none"
+    assert problem_of("f(object|Traversable b): int") == "the type Traversable is redundant with object"
+    assert problem_of("f(iterable|A|object b): int") == "the type object is redundant with a class"
+    assert problem_of("f(A&B &b, A &c, A&\\b ...$$d): A&B") == "none"
+    assert problem_of("f(A &b = null, int &...c): (A&B)|(A&C)|null") == "the default value of b has a different type"
+    assert problem_of("f(A&B|null b): int") == "an intersection type in a union needs parentheses"
+    assert problem_of("f(null|A&B b): int") == "an intersection type in a union needs parentheses"
+    assert problem_of("f(?A&B b): int") == "write |null in place of the question mark for an intersection type"
+    assert problem_of("f((A&B) b): int") == "only an intersection type in a union can have parentheses"
+    assert problem_of("f((A)|null b): int") == "only an intersection type can have parentheses"
+    assert problem_of("f((A&B|null b): int") == "\")\" is missing after an intersection type"
+    assert problem_of("f(A&int b): int") == "the type int is not possible in an intersection type"
+    assert problem_of("f(): static&B") == "the type static is not possible in an intersection type"
+    assert problem_of("f(A&iterable b): int") == "the type iterable is not possible in an intersection type"
+    assert problem_of("f(A&\\a b): int") == "the type a is redundant"
+    assert problem_of("f((A&B)|a b): int") == "the package does not know the type a here; for a class, write \\a"
+    assert problem_of("f(A|(A&B) b): int") == "the type A&B is redundant"
+    assert problem_of("f((A&B)|(B&A) b): int") == "the type B&A is redundant"
+    assert problem_of("f((A&B)|(A&B&C) b): int") == "the type A&B&C is redundant"
+    assert problem_of("f(object|(A&B) b): int") == "the type A&B is redundant with object"
+    assert problem_of("f(): A&") == "a type is missing"
     assert problem_of("f(A\\ b): int") == "the name A\\ is not correct"
     assert problem_of("f(self b): int") == "the type self is possible only in a class"
     assert problem_of("f(): static") == "the type static is possible only in a class"
@@ -584,7 +676,7 @@ test "a wrong signature gives a problem" {
         return
     }
     assert second == "the type static is redundant with object"
-    assert problem_of("f(parent b): int") == "a class has no parent"
+    assert problem_of("f(parent b): int") == "the type parent is possible only in a class"
     assert problem_of("f(A b = 1): int") == "the default value of b has a different type"
     assert problem_of("f(?A b = null): int") == "none"
     assert read_signature("f(self b, static|int c): int", false, 0u32) is .Err(_)

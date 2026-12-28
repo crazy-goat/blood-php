@@ -225,7 +225,7 @@ priv fn add_attributes(list: u64, field: u64) needs { Runtime, Pointers, std.Uns
 }
 
 /// Finds the entry with the name `key`, which has no zero byte, in a HashTable of pointers.
-priv fn entry_of(table: u64, key: str) -> u64 needs { Runtime, std.Unsafe } {
+fn entry_of(table: u64, key: str) -> u64 needs { Runtime, std.Unsafe } {
     let text = with_nul(key)
     let .Some(at) = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(table), text.view_of(), std.ffi.CSize.from_u64(key.len())) else {
         assert false // php: PHP does not have what the extension registered

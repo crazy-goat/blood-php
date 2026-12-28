@@ -121,6 +121,10 @@ for member, cause in {
     'constant("final private A", .Null)': '"final private A": a private constant cannot be final',
     'constant("Class", .Null)': '"Class": a constant cannot have the name class',
     'constant("A", .Array(php.Array.new()))': '"A": a constant must be null, a bool, a number or a string',
+    'method("f(self|Bad a): int", add)': '"f": a type in self|Bad is redundant',
+    'method("f((self&Countable)|\\\\bad a): int", add)': '"f": a type in self&Countable|bad is redundant',
+    'method("f(): self&Bad", add)': '"f": the type Bad is redundant',
+    'property("?parent a")': '"a": the class has no parent',
     'extends("")': '"extends": the name of the parent is missing',
 }.items():
     broken_starts[f'm.class("Bad") {{ c => c.{member} }}'] = f"class Bad: {cause}"

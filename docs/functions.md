@@ -60,7 +60,7 @@ fn kind(mut args: php.Args) -> php.Value {
 }
 ```
 
-An [object](objects.md) or a resource is a `.Ref`. Intersection types, such as `A&B`, are not possible yet.
+An [object](objects.md) or a resource is a `.Ref`. An intersection type, such as `\Countable&\Traversable`, accepts only an object that has all of the classes. In a union, write it in parentheses, as in PHP: `(\Countable&\Traversable)|null`.
 
 ## Strings are bytes
 

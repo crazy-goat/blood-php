@@ -1,0 +1,37 @@
+namespace types
+
+/// For tests/intersections.php, which has the same types, functions and classes in PHP.
+fn intersections(mut m: php.Module) {
+    let types: Vec<str> = [
+        "\\Countable&\\Traversable", "(\\Countable&\\Traversable)|null", "(\\Countable&\\Traversable)|\\Stringable|int", "object|iterable",
+        "iterable|object|null", "(\\Countable&\\Traversable)|(\\Countable&\\Stringable)|false", "(\\Countable&\\Traversable)|string",
+        "\\Countable&\\Traversable&\\ArrayAccess",
+    ]
+    for i in 0..types.len() {
+        m.function("Types\\typed$i(${types[i]} value): int") { _args => .Int(1) }
+        m.direct_function("Types\\direct_typed$i(${types[i]} value): int") { _args => .Int(1) }
+        m.function("Types\\typed_result$i(mixed value): ${types[i]}") { args => result(.Some(copy(args.items[0]))) }
+    }
+    m.function("Types\\typed_rest(\\Countable&\\Traversable ...rest): int") { args => .Int(args.items.len().to_i64()) }
+    m.function("Types\\typed_reference((\\Countable&\\Traversable)|null &value, \\Countable &other): void") { args =>
+        args.set(0, .Null)
+        .Null
+    }
+    m.interface("Types\\Pairs") { c => c.abstract_method("both(\\Countable&\\Traversable value): \\Countable") }
+    m.class("Types\\TypedBase") { c =>
+        c.property("(\\Countable&\\Traversable)|null both = null")
+        c.property("self|int|null me = 1")
+        c.method("take(\\Countable&\\Traversable value): \\Countable") { _this, args => result(.Some(copy(args.items[0]))) }
+        c.method("near(self&\\Countable value): bool") { _this, _args => .Bool(true) }
+    }
+    m.class("Types\\TypedChild") { c =>
+        c.extends("Types\\TypedBase")
+        c.implements("Types\\Pairs")
+        c.property("(\\Traversable&\\Countable)|null both = null")
+        c.property("?parent up = null")
+        c.static_property("(self&\\Countable)|false last = false")
+        c.method("both(\\Traversable&\\Countable value): \\Countable&\\Traversable") { _this, args => result(.Some(copy(args.items[0]))) }
+        c.method("take(\\Countable value): \\Countable&\\Traversable") { _this, args => result(.Some(copy(args.items[0]))) }
+        c.method("up(parent value): parent") { _this, args => result(.Some(copy(args.items[0]))) }
+    }
+}
