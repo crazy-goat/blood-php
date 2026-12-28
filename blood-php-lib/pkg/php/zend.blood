@@ -5,6 +5,8 @@ namespace php
 // refuses the module if they differ.
 const MODULE_SIZE: u64 = 168
 const MODULE_FUNCTIONS: u64 = 40
+const MODULE_STARTUP: u64 = 48
+const MODULE_NUMBER: u64 = 152
 const ARG_SIZE: u64 = 32
 const ARG_MASK: u64 = 16
 const ARG_DEFAULT: u64 = 24
@@ -15,7 +17,11 @@ const FIRST_ARG: u64 = 80
 /// zend_execute_data.This.u2.num_args
 const NUM_ARGS: u64 = 44
 const CALL_FUNC: u64 = 24
+const CALL_THIS: u64 = 32
+const CLASS_NAME: u64 = 8
+const OBJECT_PROPERTIES: u64 = 40
 const FUNC_NAME: u64 = 8
+const FUNC_SCOPE: u64 = 16
 const FUNC_MODULE: u64 = 96
 const STRING_LEN: u64 = 16
 const STRING_VAL: u64 = 24
@@ -45,6 +51,12 @@ const BUCKET_STRING: u64 = 24
 /// The library refuses deeper arrays. This also stops an array that contains itself.
 const MAX_DEPTH: u32 = 256
 const GC_STRING: u32 = 22u32
+const GC_PERSISTENT: u32 = 128u32
+const ACC_PUBLIC: u32 = 1u32
+const ACC_PRIVATE: u32 = 4u32
+const ACC_STATIC: u32 = 16u32
+const ACC_FINAL: u32 = 32u32
+const ACC_NO_DYNAMIC_PROPERTIES: u32 = 8192u32
 const MAY_BE_NULL: u32 = 2u32
 const MAY_BE_BOOL: u32 = 12u32
 const MAY_BE_LONG: u32 = 16u32
@@ -62,12 +74,34 @@ const EXPECTED_DOUBLE: u32 = 20u32
 @derive(Copy)
 struct Handler { run: fn(Args) -> Value }
 
+@derive(Copy)
+struct MethodHandler { run: fn(mut Object, Args) -> Value }
+
+/// Before the zend_function_entry table: for a class, its Property records, their number and their
+/// Default records. For the module, its Class records and their number.
+const HEADER_SIZE: u64 = 32
+const HEADER_COUNT: u64 = 8
+const HEADER_DEFAULTS: u64 = 16
+
+/// A property: address and length of the name, type and access flags.
+const PROPERTY_SIZE: u64 = 24
+const PROPERTY_LEN: u64 = 8
+const PROPERTY_MASK: u64 = 16
+const PROPERTY_ACCESS: u64 = 20
+
+/// A class: address and length of the name, and its function table.
+const CLASS_RECORD_SIZE: u64 = 24
+const CLASS_RECORD_LEN: u64 = 8
+const CLASS_RECORD_FUNCTIONS: u64 = 16
+
 /// One Handler and one name per function follow the zend_function_entry table.
-const HANDLER_SIZE: u64 = 24
+const HANDLER_SIZE: u64 = 32
 /// The zend_string of the function name, or 0 before the first call.
 const HANDLER_NAME: u64 = 8
 /// Address of one Default per parameter.
 const HANDLER_DEFAULTS: u64 = 16
+/// 1 for a MethodHandler, which gets an Object.
+const HANDLER_METHOD: u64 = 24
 
 /// The value of an optional parameter: a zval type, then the value. A string is an address and a length.
 const DEFAULT_SIZE: u64 = 24
@@ -79,6 +113,9 @@ struct LongOut { value: i64 }
 
 @repr(C) @derive(Copy)
 struct Zval { value: u64, type_: u32, extra: u32 }
+
+@repr(C) @derive(Copy)
+struct ZendType { class: u64, mask: u32, extra: u32 }
 
 /// The functions of PHP and of the C runtime that this library uses.
 pub extern service Runtime {
@@ -92,6 +129,14 @@ pub extern service Runtime {
     fn new_array(size: u32) -> std.ffi.MutPtr<u8> = "_zend_new_array";
     fn set_int(array: std.ffi.MutPtr<u8>, key: i64, mut value: Zval) -> std.ffi.MutPtr<u8> = "zend_hash_index_update";
     fn set_string(mut array: Zval, @ptr key: [u8], len: std.ffi.CSize, mut value: Zval) = "add_assoc_zval_ex";
+    fn register_class(class: std.ffi.Ptr<u8>, parent: Option<std.ffi.Ptr<u8>>, flags: u32) -> std.ffi.Ptr<u8> = "zend_register_internal_class_with_flags";
+    fn declare_property(class: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mut default: Zval, access: i32, doc: Option<std.ffi.Ptr<u8>>, move type_: ZendType) -> std.ffi.Ptr<u8> = "zend_declare_typed_property";
+    fn update_property(scope: std.ffi.Ptr<u8>, object: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, len: std.ffi.CSize, mut value: Zval) = "zend_update_property";
+    fn release(mut value: Zval) = "zval_ptr_dtor";
+    @c_symbol("module_registry")
+    fn module_registry() -> std.ffi.Ptr<u8>;
+    @c_symbol("zend_empty_array")
+    fn empty_array() -> std.ffi.Ptr<u8>;
     // These three are variadic in C. Use c_format() for `format`.
     fn value_error(num: u32, @ptr format: [u8]) = "zend_argument_value_error";
     fn argument_type_error(num: u32, @ptr format: [u8]) = "zend_argument_type_error";
@@ -101,6 +146,10 @@ pub extern service Runtime {
     fn entry() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.MutPtr<u8>) -> ()>;
     /// Through the C entry, so that a trap stops there.
     fn run(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) = "php_ext_run";
+    @c_symbol("php_ext_startup")
+    fn startup() -> std.ffi.CFn<fn(i32, i32) -> i32>;
+    /// Returns 1, or 0 after a trap.
+    fn register_classes(number: i32) -> i32 = "php_ext_register_classes";
     fn trap_code() -> i32 = "blood_last_trap_code";
 }
 
@@ -140,8 +189,7 @@ fn call_entry(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
     provide { Runtime } {
         Runtime.run(call, ret)
         if Runtime.trap_code() != 0 {
-            let message = c_format("Blood trap")
-            Runtime.throw(.None, message.view_of())
+            throw_error("Blood trap")
         }
     }
 }
@@ -151,15 +199,80 @@ fn run_entry(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
     provide { Runtime, ZendArgs, std.Unsafe } {
         let ex = call.raw()
         let func = get_u64(ex, CALL_FUNC)
-        let functions = get_u64(get_u64(func, FUNC_MODULE), MODULE_FUNCTIONS)
+        let class = get_u64(func, FUNC_SCOPE)
+        let functions = if class == 0 { get_u64(get_u64(func, FUNC_MODULE), MODULE_FUNCTIONS) } else { get_u64(class, CLASS_FUNCTIONS) }
         let count = function_count(functions)
         let i = function_index(functions, count, get_u64(func, FUNC_NAME))
         let entry = functions + i * FUNCTION_SIZE
         let handler = functions + (count + 1) * FUNCTION_SIZE + i * HANDLER_SIZE
         let .Some(args) = read_args(ex, entry, get_u64(handler, HANDLER_DEFAULTS)) else { return }
-        let run = std.ffi.Ptr.from_raw<Handler>(handler).read().run
-        give_back(ret.raw(), get_u32(get_u64(entry, 16), ARG_MASK), run(args))
+        // A constructor has no declared result type.
+        let declared = get_u32(get_u64(entry, 16), ARG_MASK)
+        let mask = if declared == 0 { MAY_BE_VOID } else { declared }
+        if get_u64(handler, HANDLER_METHOD) == 0 {
+            let run = std.ffi.Ptr.from_raw<Handler>(handler).read().run
+            give_back(ret.raw(), mask, run(args))
+            return
+        }
+        let this = get_u64(ex, CALL_THIS)
+        // No PHP code runs between this read and the write below.
+        let .Some(object) = read_object(this, functions - HEADER_SIZE) else { return }
+        let run = std.ffi.Ptr.from_raw<MethodHandler>(handler).read().run
+        let value = run(mut object, args)
+        if value_mask(value) & mask != 0 && !write_object(class, this, functions - HEADER_SIZE, object) { return }
+        give_back(ret.raw(), mask, value)
     }
+}
+
+/// Copies the properties, or returns `.None` after a PHP exception. The class is final, so its
+/// properties are the first slots of the object.
+priv fn read_object(object: u64, header: u64) -> Option<Object> needs { Runtime, std.Unsafe } {
+    let properties = get_u64(header, 0)
+    let out = Object { items: Vec.new<Data>(), ready: Vec.new<bool>(), changed: Vec.new<bool>() }
+    for i in 0..get_u64(header, HEADER_COUNT) {
+        let slot = object + OBJECT_PROPERTIES + i * ZVAL_SIZE
+        let zval = if get_u8(slot, ZVAL_TYPE) == IS_REFERENCE { get_u64(slot, 0) + REFERENCE_VAL } else { slot }
+        out.ready.push(get_u8(zval, ZVAL_TYPE) != 0u8)
+        out.changed.push(false)
+        match read_data(zval, 0) {
+            .Ok(v) => out.items.push(v),
+            .Err(problem) => {
+                let name = property_name(properties + i * PROPERTY_SIZE)
+                throw_error("Property $$${name} ${problem.text()}")
+                return .None
+            }
+        }
+    }
+    .Some(out)
+}
+
+/// Writes the changed properties to PHP. Returns false after a PHP exception.
+priv fn write_object(class: u64, object: u64, header: u64, from: Object) -> bool needs { Runtime, std.Unsafe } {
+    let properties = get_u64(header, 0)
+    for i in 0..from.items.len() {
+        if from.changed[i] && value_mask_of(from.items[i]) & get_u32(properties, i * PROPERTY_SIZE + PROPERTY_MASK) == 0 {
+            let name = property_name(properties + i * PROPERTY_SIZE)
+            throw_error("The extension method set property $$${name} to a value of a wrong type")
+            return false
+        }
+    }
+    for i in 0..from.items.len() {
+        if !from.changed[i] { continue }
+        let at = properties + i * PROPERTY_SIZE
+        let value = new_zval(from.items[i])
+        Runtime.update_property(std.ffi.Ptr.from_raw<u8>(class), std.ffi.Ptr.from_raw<u8>(object), std.ffi.Ptr.from_raw<u8>(get_u64(at, 0)), std.ffi.CSize.from_u64(get_u64(at, PROPERTY_LEN)), mut value)
+        Runtime.release(mut value)
+    }
+    true
+}
+
+priv fn property_name(at: u64) -> str needs { Runtime, std.Unsafe } {
+    std.text.from_utf8_lossy(read_bytes(get_u64(at, 0), get_u64(at, PROPERTY_LEN)).view_of())
+}
+
+priv fn throw_error(message: str) needs { Runtime } {
+    let format = c_format(message)
+    Runtime.throw(.None, format.view_of())
 }
 
 priv fn function_count(functions: u64) -> u64 needs { std.Unsafe } {
@@ -272,20 +385,12 @@ priv fn read_array(from: u64, depth: u32) -> Result<Array, ArrayProblem> needs {
     for i in 0..get_u32(from, ARRAY_USED).to_u64() {
         let at = data + i * if packed { ZVAL_SIZE } else { BUCKET_SIZE }
         let zval = if get_u8(at, ZVAL_TYPE) == IS_REFERENCE { get_u64(at, 0) + REFERENCE_VAL } else { at }
-        let t = get_u8(zval, ZVAL_TYPE)
         // A deleted slot.
-        if t == 0u8 { continue }
-        let value = if t == IS_NULL { Data.Null }
-            else if t == IS_TRUE || t == IS_FALSE { Data.Bool(t == IS_TRUE) }
-            else if t == IS_LONG { Data.Int(get_i64(zval, 0)) }
-            else if t == IS_DOUBLE { Data.Float(get_f64(zval, 0)) }
-            else if t == IS_STRING { Data.Str(string_bytes(get_u64(zval, 0))) }
-            else if t == IS_ARRAY {
-                match read_array(get_u64(zval, 0), depth + 1) {
-                    .Ok(a) => Data.Array(a),
-                    .Err(problem) => return .Err(problem),
-                }
-            } else { return .Err(.Element) }
+        if get_u8(zval, ZVAL_TYPE) == 0u8 { continue }
+        let value = match read_data(zval, depth) {
+            .Ok(v) => v,
+            .Err(problem) => return .Err(problem),
+        }
         if packed {
             out.set_int(i.to_i64(), value)
         } else if get_u64(at, BUCKET_STRING) == 0 {
@@ -295,6 +400,21 @@ priv fn read_array(from: u64, depth: u32) -> Result<Array, ArrayProblem> needs {
         }
     }
     .Ok(out)
+}
+
+/// Copies the value at `zval`, which is inside `depth` arrays. A slot with no value gives `.Null`.
+priv fn read_data(zval: u64, depth: u32) -> Result<Data, ArrayProblem> needs { Runtime, std.Unsafe } {
+    let t = get_u8(zval, ZVAL_TYPE)
+    if t <= IS_NULL { return .Ok(.Null) }
+    if t == IS_TRUE || t == IS_FALSE { return .Ok(.Bool(t == IS_TRUE)) }
+    if t == IS_LONG { return .Ok(.Int(get_i64(zval, 0))) }
+    if t == IS_DOUBLE { return .Ok(.Float(get_f64(zval, 0))) }
+    if t == IS_STRING { return .Ok(.Str(string_bytes(get_u64(zval, 0)))) }
+    if t != IS_ARRAY { return .Err(.Element) }
+    match read_array(get_u64(zval, 0), depth + 1) {
+        .Ok(a) => .Ok(.Array(a)),
+        .Err(problem) => .Err(problem),
+    }
 }
 
 /// The zval of `value`, which PHP owns.
@@ -370,15 +490,13 @@ priv fn give_back(ret: u64, mask: u32, value: Value) needs { Runtime, std.Unsafe
             return
         }
         .Error(message) => {
-            let format = c_format(message)
-            Runtime.throw(.None, format.view_of())
+            throw_error(message)
             return
         }
         _ => {}
     }
     if value_mask(value) & mask == 0 {
-        let format = c_format("The extension function returned a value of a wrong type")
-        Runtime.throw(.None, format.view_of())
+        throw_error("The extension function returned a value of a wrong type")
         return
     }
     match value {
@@ -401,6 +519,17 @@ priv fn give_back(ret: u64, mask: u32, value: Value) needs { Runtime, std.Unsafe
             put_u32(ret, ZVAL_TYPE, zval.type_)
         }
         _ => put_u32(ret, ZVAL_TYPE, IS_NULL.to_u32()),
+    }
+}
+
+priv fn value_mask_of(value: Data) -> u32 {
+    match value {
+        .Null => MAY_BE_NULL,
+        .Int(_) => MAY_BE_LONG,
+        .Float(_) => MAY_BE_DOUBLE,
+        .Bool(_) => MAY_BE_BOOL,
+        .Str(_) => MAY_BE_STRING,
+        .Array(_) => MAY_BE_ARRAY,
     }
 }
 
@@ -447,34 +576,153 @@ priv fn c_format(text: str) -> Vec<u8> {
 /// Makes the zend_module_entry that `get_module` returns. PHP calls `get_module` once per process.
 /// The tables stay allocated until the process ends.
 pub fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe } {
-    let count = m.functions.len()
-    // The zeroed entry at `count` ends the table.
-    let table = permanent((count + 1) * FUNCTION_SIZE + count * HANDLER_SIZE)
-    for i in 0..count {
-        let at = table + i * FUNCTION_SIZE
-        put_u64(at, 0, permanent_text(m.functions[i].name))
-        put_u64(at, 8, Runtime.entry().raw())
-        put_u64(at, 16, arg_table(m.functions[i].params, m.functions[i].result))
-        put_u32(at, 24, m.functions[i].params.len().to_u32())
-        let handler = table + (count + 1) * FUNCTION_SIZE + i * HANDLER_SIZE
-        std.ffi.MutPtr.from_raw<Handler>(handler).write(Handler { run: m.functions[i].run })
-        put_u64(handler, HANDLER_DEFAULTS, default_table(m.functions[i].params))
+    let table = function_table(m.functions)
+    let classes = permanent((m.classes.len() + 1) * CLASS_RECORD_SIZE)
+    put_u64(table - HEADER_SIZE, 0, classes)
+    put_u64(table - HEADER_SIZE, HEADER_COUNT, m.classes.len())
+    for i in 0..m.classes.len() {
+        let at = classes + i * CLASS_RECORD_SIZE
+        put_u64(at, 0, permanent_text(m.classes[i].name))
+        put_u64(at, CLASS_RECORD_LEN, m.classes[i].name.len())
+        put_u64(at, CLASS_RECORD_FUNCTIONS, class_table(m.classes[i]))
     }
     let module = permanent(MODULE_SIZE)
     std.ffi.MutPtr.from_raw<u16>(module).write(MODULE_SIZE.to_u16())
     put_u32(module, 4, ZEND_API)
     put_u64(module, 32, permanent_text(m.name))
     put_u64(module, MODULE_FUNCTIONS, table)
+    if m.classes.len() > 0 { put_u64(module, MODULE_STARTUP, Runtime.startup().raw()) }
     put_u64(module, 88, permanent_text(m.version))
     put_u64(module, 160, build_id().as_ptr())
     std.ffi.MutPtr.from_raw<u8>(module)
 }
 
+/// The function table of a class, with its properties in the header.
+priv fn class_table(c: Class) -> u64 needs { Runtime, std.Unsafe } {
+    let table = function_table(c.methods)
+    let properties = permanent((c.properties.len() + 1) * PROPERTY_SIZE)
+    let defaults = permanent((c.properties.len() + 1) * DEFAULT_SIZE)
+    for i in 0..c.properties.len() {
+        let at = properties + i * PROPERTY_SIZE
+        put_u64(at, 0, permanent_text(c.properties[i].param.name))
+        put_u64(at, PROPERTY_LEN, c.properties[i].param.name.len())
+        put_u32(at, PROPERTY_MASK, type_mask(c.properties[i].param.type_))
+        put_u32(at, PROPERTY_ACCESS, if c.properties[i].private { ACC_PRIVATE } else { ACC_PUBLIC })
+        put_default(defaults + i * DEFAULT_SIZE, c.properties[i].param)
+    }
+    put_u64(table - HEADER_SIZE, 0, properties)
+    put_u64(table - HEADER_SIZE, HEADER_COUNT, c.properties.len())
+    put_u64(table - HEADER_SIZE, HEADER_DEFAULTS, defaults)
+    table
+}
+
+/// Address of a zend_function_entry table with a header before it and the handlers after it.
+priv fn function_table(functions: Vec<Function>) -> u64 needs { Runtime, std.Unsafe } {
+    let count = functions.len()
+    // The zeroed entry at `count` ends the table.
+    let table = permanent(HEADER_SIZE + (count + 1) * FUNCTION_SIZE + count * HANDLER_SIZE) + HEADER_SIZE
+    for i in 0..count {
+        let at = table + i * FUNCTION_SIZE
+        let handler = table + (count + 1) * FUNCTION_SIZE + i * HANDLER_SIZE
+        put_u64(at, 0, permanent_text(functions[i].name))
+        put_u64(at, 8, Runtime.entry().raw())
+        put_u32(at, 24, functions[i].params.len().to_u32())
+        let result = type_mask(functions[i].result)
+        match functions[i].run {
+            .Plain(run) => std.ffi.MutPtr.from_raw<Handler>(handler).write(Handler { run }),
+            .Static(run) => {
+                std.ffi.MutPtr.from_raw<Handler>(handler).write(Handler { run })
+                put_u32(at, FUNCTION_FLAGS, ACC_PUBLIC | ACC_STATIC)
+            }
+            .Method(run) => {
+                std.ffi.MutPtr.from_raw<MethodHandler>(handler).write(MethodHandler { run })
+                put_u64(handler, HANDLER_METHOD, 1)
+                put_u32(at, FUNCTION_FLAGS, ACC_PUBLIC)
+            }
+            .Constructor(run) => {
+                std.ffi.MutPtr.from_raw<MethodHandler>(handler).write(MethodHandler { run })
+                put_u64(handler, HANDLER_METHOD, 1)
+                put_u32(at, FUNCTION_FLAGS, ACC_PUBLIC)
+                // PHP refuses a constructor with a result type.
+                result = 0u32
+            }
+        }
+        put_u64(at, 16, arg_table(functions[i].params, result))
+        put_u64(handler, HANDLER_DEFAULTS, default_table(functions[i].params))
+    }
+    table
+}
+
+/// PHP calls this once, after it has the module and before the first request.
+@c_fn("php_ext_startup")
+fn startup_entry(_type: i32, number: i32) -> i32 {
+    provide { Runtime } { if Runtime.register_classes(number) == 1 { 0 } else { -1 } }
+}
+
+@c_fn("php_ext_register_classes")
+fn register_classes_entry(number: i32) -> i32 {
+    provide { Runtime, std.Unsafe } {
+        let header = get_u64(module_with_number(number), MODULE_FUNCTIONS) - HEADER_SIZE
+        for i in 0..get_u64(header, HEADER_COUNT) { register_class(get_u64(header, 0) + i * CLASS_RECORD_SIZE) }
+        1
+    }
+}
+
+/// Address of the zend_module_entry that has `number` in the module registry.
+priv fn module_with_number(number: i32) -> u64 needs { Runtime, std.Unsafe } {
+    let registry = Runtime.module_registry().raw()
+    let data = get_u64(registry, ARRAY_DATA)
+    for i in 0..get_u32(registry, ARRAY_USED).to_u64() {
+        let bucket = data + i * BUCKET_SIZE
+        if get_u8(bucket, ZVAL_TYPE) == 0u8 { continue }
+        let module = get_u64(bucket, 0)
+        if std.ffi.Ptr.from_raw<i32>(module + MODULE_NUMBER).read() == number { return module }
+    }
+    assert false // php: the module is not in the registry
+    0
+}
+
+priv fn register_class(record: u64) needs { Runtime, std.Unsafe } {
+    let table = get_u64(record, CLASS_RECORD_FUNCTIONS)
+    let template = permanent(CLASS_SIZE)
+    put_u64(template, CLASS_NAME, persistent_string(get_u64(record, 0), get_u64(record, CLASS_RECORD_LEN)))
+    put_u64(template, CLASS_FUNCTIONS, table)
+    let class = Runtime.register_class(std.ffi.Ptr.from_raw<u8>(template), .None, ACC_FINAL | ACC_NO_DYNAMIC_PROPERTIES)
+    let header = table - HEADER_SIZE
+    for i in 0..get_u64(header, HEADER_COUNT) {
+        let at = get_u64(header, 0) + i * PROPERTY_SIZE
+        let name = persistent_string(get_u64(at, 0), get_u64(at, PROPERTY_LEN))
+        let default = default_zval(get_u64(header, HEADER_DEFAULTS) + i * DEFAULT_SIZE)
+        let type_ = ZendType { class: 0, mask: get_u32(at, PROPERTY_MASK), extra: 0 }
+        let access = get_u32(at, PROPERTY_ACCESS).to_i32()
+        let _ = Runtime.declare_property(class, std.ffi.Ptr.from_raw<u8>(name), mut default, access, .None, move type_)
+    }
+}
+
+/// The zval of a Default record, for a class. A property without a default value gets no value.
+priv fn default_zval(at: u64) -> Zval needs { Runtime, std.Unsafe } {
+    let t = get_u8(at, 0)
+    if t == IS_STRING { return Zval { value: persistent_string(get_u64(at, DEFAULT_VALUE), get_u64(at, DEFAULT_LEN)), type_: IS_STRING_EX, extra: 0 } }
+    // The shared empty array of PHP, which has no reference count.
+    if t == IS_ARRAY { return Zval { value: Runtime.empty_array().raw(), type_: IS_ARRAY.to_u32(), extra: 0 } }
+    Zval { value: get_u64(at, DEFAULT_VALUE), type_: t.to_u32(), extra: 0 }
+}
+
+/// A new zend_string outside the memory of a request.
+priv fn persistent_string(from: u64, len: u64) -> u64 needs { Runtime, std.Unsafe } {
+    let s = permanent((STRING_VAL + len + 8) / 8 * 8)
+    put_u32(s, 0, 1u32)
+    put_u32(s, 4, GC_STRING | GC_PERSISTENT)
+    put_u64(s, STRING_LEN, len)
+    if len > 0 { Runtime.copy_out(std.ffi.MutPtr.from_raw<u8>(s + STRING_VAL), read_bytes(from, len).view_of(), std.ffi.CSize.from_u64(len)) }
+    s
+}
+
 /// A zend_internal_arg_info table. Entry 0 holds the number of required arguments and the result type.
-priv fn arg_table(params: Vec<Param>, result: Type) -> u64 needs { Runtime, std.Unsafe } {
+priv fn arg_table(params: Vec<Param>, result: u32) -> u64 needs { Runtime, std.Unsafe } {
     let table = permanent((params.len() + 1) * ARG_SIZE)
     put_u64(table, 0, required_count(params))
-    put_u32(table, ARG_MASK, type_mask(result))
+    put_u32(table, ARG_MASK, result)
     for i in 0..params.len() {
         let at = table + (i + 1) * ARG_SIZE
         put_u64(at, 0, permanent_text(params[i].name))
@@ -492,30 +740,32 @@ priv fn required_count(params: Vec<Param>) -> u64 {
 
 priv fn default_table(params: Vec<Param>) -> u64 needs { Runtime, std.Unsafe } {
     let table = permanent((params.len() + 1) * DEFAULT_SIZE)
-    for i in 0..params.len() {
-        let at = table + i * DEFAULT_SIZE
-        let .Some(v) = params[i].default else { continue }
-        match v {
-            .Null => put_u32(at, 0, IS_NULL.to_u32()),
-            .Int(n) => {
-                put_u32(at, 0, IS_LONG.to_u32())
-                std.ffi.MutPtr.from_raw<i64>(at + DEFAULT_VALUE).write(n)
-            }
-            .Float(x) => {
-                put_u32(at, 0, IS_DOUBLE.to_u32())
-                std.ffi.MutPtr.from_raw<f64>(at + DEFAULT_VALUE).write(x)
-            }
-            .Bool(b) => put_u32(at, 0, if b { IS_TRUE.to_u32() } else { IS_FALSE.to_u32() }),
-            .Str(bytes) => {
-                put_u32(at, 0, IS_STRING.to_u32())
-                put_u64(at, DEFAULT_VALUE, permanent_bytes(bytes.view_of()))
-                put_u64(at, DEFAULT_LEN, bytes.len())
-            }
-            // Only an empty array can be a default value.
-            .Array(_) => put_u32(at, 0, IS_ARRAY.to_u32()),
-        }
-    }
+    for i in 0..params.len() { put_default(table + i * DEFAULT_SIZE, params[i]) }
     table
+}
+
+/// Writes the Default record at `at`. It stays zeroed if there is no default value.
+priv fn put_default(at: u64, p: Param) needs { Runtime, std.Unsafe } {
+    let .Some(v) = p.default else { return }
+    match v {
+        .Null => put_u32(at, 0, IS_NULL.to_u32()),
+        .Int(n) => {
+            put_u32(at, 0, IS_LONG.to_u32())
+            std.ffi.MutPtr.from_raw<i64>(at + DEFAULT_VALUE).write(n)
+        }
+        .Float(x) => {
+            put_u32(at, 0, IS_DOUBLE.to_u32())
+            std.ffi.MutPtr.from_raw<f64>(at + DEFAULT_VALUE).write(x)
+        }
+        .Bool(b) => put_u32(at, 0, if b { IS_TRUE.to_u32() } else { IS_FALSE.to_u32() }),
+        .Str(bytes) => {
+            put_u32(at, 0, IS_STRING.to_u32())
+            put_u64(at, DEFAULT_VALUE, permanent_bytes(bytes.view_of()))
+            put_u64(at, DEFAULT_LEN, bytes.len())
+        }
+        // Only an empty array can be a default value.
+        .Array(_) => put_u32(at, 0, IS_ARRAY.to_u32()),
+    }
 }
 
 /// `v` as a PHP expression. PHP shows it in reflection and evaluates it for a skipped argument.

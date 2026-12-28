@@ -3,6 +3,10 @@ namespace php
 // PHP 8.6, NTS, 64-bit. build.sh copies this file to php_version.blood.
 const ZEND_API: u32 = 20261112u32
 const FUNCTION_SIZE: u64 = 56
+const FUNCTION_FLAGS: u64 = 32
+const CLASS_SIZE: u64 = 528
+/// zend_class_entry.info.internal.builtin_functions
+const CLASS_FUNCTIONS: u64 = 512
 
 fn build_id() -> std.ffi.CStr { c"API20261112,NTS" }
 

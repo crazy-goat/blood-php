@@ -9,6 +9,9 @@ function work(): void {
     $a = ["k$i" => [$i, 1.5, null, ["x$i" => true]], 7 => "v$i", 'long' => str_repeat("$i", 100)];
     need(types_array($a) === $a, 'array');
     need(types_optional("s$i", m: $i) === 'string ' . strlen("s$i") . " s$i;int -5;float 4611686018427387904;bool true;null;string 9 it's \\ ok;int $i;", 'optional');
+    $o = new Blood\Counter($i, "l$i"); $o->add(2); $p = clone $o; $p->add();
+    need((string) $o === "l$i: " . ($i + 2) && $p->history() === [$i, $i + 2] && unserialize(serialize($p)) == $p, 'class');
+    need((new BloodBag)->items === [] && (new Blood\Counter)->label === 'none', 'class defaults');
     try { types_int("x$i"); need(false, 'no TypeError'); } catch (TypeError) {}
     try { types_array([new stdClass]); need(false, 'no TypeError'); } catch (TypeError) {}
 }
@@ -24,6 +27,9 @@ switch ($_GET['action']) {
     case 'memory_array':
         $a = []; for ($i = 0; $i < 200000; $i++) $a[] = ["s$i"]; ini_set('memory_limit', (string) (memory_get_usage(true) + (4 << 20)));
         types_array($a); need(false, 'no memory error');
+    case 'memory_object':
+        $o = new BloodBag; $o->items = array_fill(0, 200000, 'x'); $o->limit = null; ini_set('memory_limit', (string) (memory_get_usage(true) + (4 << 20)));
+        $o->put('y'); need(false, 'no memory error');
     case 'reenter':
         set_error_handler(function () { work(); return true; });
         need(blood_reverse(null) === '', 'null'); need(blood_reverse(new Text(function () { work(); return 'ab'; })) === 'ba', 'object');

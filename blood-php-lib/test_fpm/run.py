@@ -2,7 +2,7 @@
 """Runs blood_hello and blood_types in PHP-FPM.
 
 usage: run.py PHP_FPM WORK_DIR PART [REQUESTS]
-PART is load, load-opcache or interrupted. The parts can run at the same time with different WORK_DIRs.
+PART is load, load-opcache, interrupted or memory. The parts can run at the same time with different WORK_DIRs.
 WORK_DIR gets the socket, the configuration and the log. Its path must be short.
 """
 import os, re, signal, socket, struct, subprocess, sys, threading, time
@@ -120,10 +120,14 @@ def test_load(opcache):
     f.stop()
 
 
-def test_interrupted():
+INTERRUPTED = (("reenter", "OK "), ("trap", "OK "), ("exit", "exited"), ("timeout", "Maximum execution time"))
+MEMORY = (("memory_string", "Allowed memory size"), ("memory_array", "Allowed memory size"), ("memory_object", "Allowed memory size"), ("fatal", "Allowed memory size"))
+
+
+def test_interrupted(actions):
     print("--- interrupted calls, 1 worker")
     f = Fpm(1, True)
-    for action, want in (("reenter", "OK "), ("trap", "OK "), ("exit", "exited"), ("memory_string", "Allowed memory size"), ("memory_array", "Allowed memory size"), ("fatal", "Allowed memory size"), ("timeout", "Maximum execution time")):
+    for action, want in actions:
         pid = request("action=work")
         rounds = 1 if action == "timeout" else 200
         bodies = []
@@ -143,5 +147,5 @@ def test_interrupted():
     f.stop()
 
 
-{"load": lambda: test_load(False), "load-opcache": lambda: test_load(True), "interrupted": test_interrupted}[part]()
+{"load": lambda: test_load(False), "load-opcache": lambda: test_load(True), "interrupted": lambda: test_interrupted(INTERRUPTED), "memory": lambda: test_interrupted(MEMORY)}[part]()
 sys.exit(failed)

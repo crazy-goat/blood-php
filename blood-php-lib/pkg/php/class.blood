@@ -1,0 +1,75 @@
+namespace php
+
+/// A PHP class. It is final, has no parent and allows no dynamic properties. The state of an object
+/// is in its PHP properties, so `clone`, `serialize` and `var_dump` work.
+pub struct Class { name: str, properties: Vec<Property>, methods: Vec<Function> }
+
+pub struct Property { param: Param, private: bool }
+
+/// Starts a class. Write a namespace as "Name\\Class".
+pub fn class(name: str) -> Class {
+    Class { name: name.clone(), properties: Vec.new<Property>(), methods: Vec.new<Function>() }
+}
+
+/// Adds a public property. Describe it as a parameter: `php.int_or("count", 0)` is
+/// `public int $count = 0`. Properties have numbers from 0, in the order of the calls.
+pub fn Class.property(mut c: Class, move p: Param) { c.properties.push(Property { param: p, private: false }) }
+
+pub fn Class.private_property(mut c: Class, move p: Param) { c.properties.push(Property { param: p, private: true }) }
+
+/// Adds `__construct`. `run` returns `.Null`, or an error.
+pub fn Class.constructor(mut c: Class, move params: Vec<Param>, run: fn(mut Object, Args) -> Value) {
+    c.methods.push(Function { name: "__construct", params, result: .Void, run: .Constructor(run) })
+}
+
+/// Adds a public method.
+pub fn Class.method(mut c: Class, name: str, move params: Vec<Param>, result: Type, run: fn(mut Object, Args) -> Value) {
+    c.methods.push(Function { name: name.clone(), params, result, run: .Method(run) })
+}
+
+pub fn Class.static_method(mut c: Class, name: str, move params: Vec<Param>, result: Type, run: fn(Args) -> Value) {
+    c.methods.push(Function { name: name.clone(), params, result, run: .Static(run) })
+}
+
+/// The properties of `$this` during one method call. It is a copy: the library writes the properties
+/// that `set` changed back to PHP after the method, but only if the method gives no error.
+pub struct Object {
+    items: Vec<Data>
+    /// False for a property that has no value yet.
+    ready: Vec<bool>
+    changed: Vec<bool>
+}
+
+/// An object for tests, with `items` as its properties.
+pub fn object(move items: Vec<Data>) -> Object {
+    let n = items.len()
+    Object { items, ready: Vec.filled<bool>(n, true), changed: Vec.filled<bool>(n, false) }
+}
+
+/// Whether property `i` has a value. A property without a default value has none before the first `set`.
+pub fn Object.is_set(o: Object, i: u64) -> bool { o.ready[i] }
+
+/// Property `i`. This traps if the property has no value.
+pub fn Object.get(o: Object, i: u64) -> view Data {
+    assert o.ready[i]
+    o.items[i]
+}
+
+pub fn Object.is_null(o: Object, i: u64) -> bool { o.get(i) is .Null }
+
+pub fn Object.int(o: Object, i: u64) -> i64 { o.get(i).int() }
+
+pub fn Object.float(o: Object, i: u64) -> f64 { o.get(i).float() }
+
+pub fn Object.bool(o: Object, i: u64) -> bool { o.get(i).bool() }
+
+pub fn Object.bytes(o: Object, i: u64) -> [u8] { o.get(i).bytes() }
+
+pub fn Object.array(o: Object, i: u64) -> view Array { o.get(i).array() }
+
+/// Changes property `i`. The value must agree with the type of the property.
+pub fn Object.set(mut o: Object, i: u64, move value: Data) {
+    o.items[i] = value
+    o.ready[i] = true
+    o.changed[i] = true
+}

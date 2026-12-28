@@ -70,53 +70,64 @@ pub struct Args { items: Vec<Data> }
 pub fn Args.is_null(a: Args, i: u64) -> bool { a.items[i] is .Null }
 
 /// Argument `i`. A different type is an error in the extension, and throws `Error` in PHP.
-pub fn Args.int(a: Args, i: u64) -> i64 {
-    match a.items[i] {
+pub fn Args.int(a: Args, i: u64) -> i64 { a.items[i].int() }
+
+pub fn Args.float(a: Args, i: u64) -> f64 { a.items[i].float() }
+
+pub fn Args.bool(a: Args, i: u64) -> bool { a.items[i].bool() }
+
+/// The bytes of string argument `i`. PHP strings can hold any bytes.
+pub fn Args.bytes(a: Args, i: u64) -> [u8] { a.items[i].bytes() }
+
+pub fn Args.array(a: Args, i: u64) -> view Array { a.items[i].array() }
+
+/// The int in `d`. A different type traps, which throws `Error` in PHP.
+pub fn Data.int(d: Data) -> i64 {
+    match d {
         .Int(v) => v,
         _ => {
-            assert false // php: argument is not an int
+            assert false // php: the value is not an int
             0
         }
     }
 }
 
-pub fn Args.float(a: Args, i: u64) -> f64 {
-    match a.items[i] {
+pub fn Data.float(d: Data) -> f64 {
+    match d {
         .Float(v) => v,
         _ => {
-            assert false // php: argument is not a float
+            assert false // php: the value is not a float
             0.0
         }
     }
 }
 
-pub fn Args.bool(a: Args, i: u64) -> bool {
-    match a.items[i] {
+pub fn Data.bool(d: Data) -> bool {
+    match d {
         .Bool(v) => v,
         _ => {
-            assert false // php: argument is not a bool
+            assert false // php: the value is not a bool
             false
         }
     }
 }
 
-/// The bytes of string argument `i`. PHP strings can hold any bytes.
-pub fn Args.bytes(a: Args, i: u64) -> [u8] {
-    match a.items[i] {
+pub fn Data.bytes(d: Data) -> [u8] {
+    match d {
         .Str(v) => v.view_of(),
         _ => {
-            assert false // php: argument is not a string
+            assert false // php: the value is not a string
             []
         }
     }
 }
 
-pub fn Args.array(a: Args, i: u64) -> view Array {
-    match a.items[i] {
+pub fn Data.array(d: Data) -> view Array {
+    match d {
         .Array(v) => v,
         _ => {
-            assert false // php: argument is not an array
-            a.array(i)
+            assert false // php: the value is not an array
+            d.array()
         }
     }
 }
@@ -139,15 +150,25 @@ pub enum Value {
     Error(str)
 }
 
-pub struct Function { name: str, params: Vec<Param>, result: Type, run: fn(Args) -> Value }
+@derive(Copy)
+pub enum Run {
+    Plain(fn(Args) -> Value)
+    Method(fn(mut Object, Args) -> Value)
+    Constructor(fn(mut Object, Args) -> Value)
+    Static(fn(Args) -> Value)
+}
 
-pub struct Module { name: str, version: str, functions: Vec<Function> }
+pub struct Function { name: str, params: Vec<Param>, result: Type, run: Run }
+
+pub struct Module { name: str, version: str, functions: Vec<Function>, classes: Vec<Class> }
 
 pub fn module(name: str, version: str) -> Module {
-    Module { name: name.clone(), version: version.clone(), functions: Vec.new<Function>() }
+    Module { name: name.clone(), version: version.clone(), functions: Vec.new<Function>(), classes: Vec.new<Class>() }
 }
 
 /// Adds the PHP function `name`.
 pub fn Module.function(mut m: Module, name: str, move params: Vec<Param>, result: Type, run: fn(Args) -> Value) {
-    m.functions.push(Function { name: name.clone(), params, result, run })
+    m.functions.push(Function { name: name.clone(), params, result, run: .Plain(run) })
 }
+
+pub fn Module.class(mut m: Module, move c: Class) { m.classes.push(c) }
