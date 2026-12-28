@@ -13,7 +13,9 @@ function work(): void {
     need((string) $o === "l$i: " . ($i + 2) && $p->history() === [$i, $i + 2] && unserialize(serialize($p)) == $p, 'class');
     need((new BloodBag)->items === [] && (new Blood\Counter)->label === 'none', 'class defaults');
     try { types_int("x$i"); need(false, 'no TypeError'); } catch (TypeError) {}
-    need(!file_exists('types-mem://page') && file_put_contents('types-mem://page', "$i") === strlen("$i") && file_get_contents('types-mem://page') === "$i", 'stream');
+    // The file of the last request is gone. One request can call this function more than one time.
+    static $first = true; need(!$first || !file_exists('types-mem://page'), 'stream of a different request'); $first = false;
+    need(file_put_contents('types-mem://page', "$i") === strlen("$i") && file_get_contents('types-mem://page') === "$i", 'stream');
     $o = new stdClass; need(types_array([$o]) === [$o] && Types\create('ArrayObject', [$i])[0] === $i, 'objects');
     try { Types\object2($o); need(false, 'no TypeError'); } catch (TypeError) {}
 }
