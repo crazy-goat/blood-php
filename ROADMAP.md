@@ -26,7 +26,7 @@ The steps go from the easiest to the most difficult. Each step is one change. A 
 | 14 | INI settings and `phpinfo()` | done |
 | 15 | Start and end of the process and of a request, state for one request | done |
 | 16 | Native data in an object, with cleanup | done |
-| 17 | Object handlers: operators, comparison, casts, `clone` | |
+| 17 | Object handlers: operators, comparison, casts, `clone` | done |
 | 18 | Attributes, resources and streams | |
 | 19 | Release: packages, long tests, version 1.0 | |
 

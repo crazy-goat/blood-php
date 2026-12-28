@@ -4,6 +4,7 @@
 #include "php.h"
 #include "zend_smart_str.h"
 #include "ext/standard/info.h"
+#include "zend_exceptions.h"
 #include <inttypes.h>
 
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(ai_count_byte, 0, 2, IS_LONG, 0)
@@ -170,7 +171,94 @@ PHP_INI_BEGIN()
     PHP_INI_ENTRY("blood_types.hooks", "", PHP_INI_ALL, any)
 PHP_INI_END()
 
-PHP_MINIT_FUNCTION(oracle) { REGISTER_INI_ENTRIES(); return SUCCESS; }
+/* Types\Amount: a number with operators, compare and casts. pkg/types/handlers.blood has the same class. */
+static zend_class_entry *amount_ce;
+static zend_object_handlers amount_handlers;
+
+static zend_long amount_of(zend_object *o) { zval space; return Z_LVAL_P(zend_read_property(amount_ce, o, "n", 1, 1, &space)); }
+
+PHP_METHOD(Amount, __construct) {
+    zend_long n;
+    if (zend_parse_parameters(ZEND_NUM_ARGS(), "l", &n) == FAILURE) RETURN_THROWS();
+    zend_update_property_long(amount_ce, Z_OBJ_P(ZEND_THIS), "n", 1, n);
+}
+ZEND_BEGIN_ARG_INFO_EX(amount_args, 0, 0, 1) ZEND_ARG_TYPE_INFO(0, n, IS_LONG, 0) ZEND_END_ARG_INFO()
+static const zend_function_entry amount_methods[] = { PHP_ME(Amount, __construct, amount_args, ZEND_ACC_PUBLIC) PHP_FE_END };
+
+static bool amount_side(zval *v, zend_long *out) {
+    if (Z_TYPE_P(v) == IS_LONG) { *out = Z_LVAL_P(v); return true; }
+    if (Z_TYPE_P(v) == IS_OBJECT && instanceof_function(Z_OBJCE_P(v), amount_ce)) { *out = amount_of(Z_OBJ_P(v)); return true; }
+    return false;
+}
+static zend_result amount_operation(uint8_t op, zval *result, zval *a, zval *b) {
+    zend_long x, y = 0, r;
+    zval out, old;
+    if (!amount_side(a, &x) || (op != ZEND_BW_NOT && !amount_side(b, &y))) return FAILURE;
+    switch (op) {
+        case ZEND_ADD: r = x + y; break;
+        case ZEND_SUB: r = x - y; break;
+        case ZEND_MUL: r = x * y; break;
+        case ZEND_DIV: return FAILURE;
+        case ZEND_MOD:
+            if (y == 0) { zend_throw_exception(zend_ce_division_by_zero_error, "no zero", 0); if (result != a) ZVAL_UNDEF(result); return SUCCESS; }
+            r = x % y; break;
+        case ZEND_SL: r = x * 2 + y; break;
+        case ZEND_SR: r = x / 2 - y; break;
+        case ZEND_BW_OR: r = x | y; break;
+        case ZEND_BW_AND: r = x & y; break;
+        case ZEND_BW_XOR: r = x ^ y; break;
+        case ZEND_POW: r = x * 100 + y; break;
+        case ZEND_BW_NOT: r = -x - 1; break;
+        case ZEND_CONCAT: ZVAL_STR(&out, strpprintf(0, "%lld~%lld", (long long) x, (long long) y)); goto done;
+        case ZEND_BOOL_XOR: ZVAL_BOOL(&out, (x != 0) != (y != 0)); goto done;
+        default: return FAILURE;
+    }
+    object_init_ex(&out, amount_ce);
+    zend_update_property_long(amount_ce, Z_OBJ(out), "n", 1, r);
+done:
+    ZVAL_COPY_VALUE(&old, a);
+    ZVAL_COPY_VALUE(result, &out);
+    if (result == a) zval_ptr_dtor(&old);
+    return SUCCESS;
+}
+static int amount_compare(zval *a, zval *b) {
+    zend_long x, y;
+    if (Z_TYPE_P(a) == IS_NULL || Z_TYPE_P(b) == IS_NULL) return ZEND_UNCOMPARABLE;
+    if (!amount_side(a, &x) || !amount_side(b, &y)) return zend_std_compare_objects(a, b);
+    return x < y ? -1 : x > y;
+}
+static zend_result amount_cast(zend_object *o, zval *out, int type) {
+    zend_long n = amount_of(o);
+    switch (type) {
+        case IS_LONG: case _IS_NUMBER: ZVAL_LONG(out, n); return SUCCESS;
+        case IS_DOUBLE: ZVAL_DOUBLE(out, n + 0.5); return SUCCESS;
+        case _IS_BOOL: ZVAL_BOOL(out, n > 0); return SUCCESS;
+        case IS_STRING: if (n < 0) return zend_std_cast_object_tostring(o, out, type); ZVAL_STR(out, strpprintf(0, "#%lld", (long long) n)); return SUCCESS;
+    }
+    return FAILURE;
+}
+static zend_object *amount_create(zend_class_entry *ce) {
+    zend_object *o = zend_objects_new(ce);
+    object_properties_init(o, ce);
+    o->handlers = &amount_handlers;
+    return o;
+}
+static void amount_register(void) {
+    zend_class_entry ce;
+    zval zero;
+    INIT_CLASS_ENTRY(ce, "Types\\Amount", amount_methods);
+    amount_ce = zend_register_internal_class(&ce);
+    amount_ce->ce_flags |= ZEND_ACC_NO_DYNAMIC_PROPERTIES;
+    amount_ce->create_object = amount_create;
+    ZVAL_LONG(&zero, 0);
+    zend_declare_typed_property(amount_ce, zend_string_init_interned("n", 1, 1), &zero, ZEND_ACC_PUBLIC, NULL, (zend_type) ZEND_TYPE_INIT_CODE(IS_LONG, 0, 0));
+    memcpy(&amount_handlers, &std_object_handlers, sizeof(zend_object_handlers));
+    amount_handlers.do_operation = amount_operation;
+    amount_handlers.compare = amount_compare;
+    amount_handlers.cast_object = amount_cast;
+}
+
+PHP_MINIT_FUNCTION(oracle) { REGISTER_INI_ENTRIES(); amount_register(); return SUCCESS; }
 PHP_MSHUTDOWN_FUNCTION(oracle) { UNREGISTER_INI_ENTRIES(); return SUCCESS; }
 PHP_MINFO_FUNCTION(oracle)
 {
