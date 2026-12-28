@@ -151,6 +151,8 @@ pub extern service Runtime {
     /// Returns 1, or 0 after a trap.
     fn register_classes(number: i32) -> i32 = "php_ext_register_classes";
     fn trap_code() -> i32 = "blood_last_trap_code";
+    /// For example "trap: division_by_zero in demo:demo.run at demo.blood:8".
+    fn trap_message() -> std.ffi.Ptr<u8> = "blood_last_trap_msg";
 }
 
 priv fn put_u64(base: u64, offset: u64, value: u64) needs { std.Unsafe } {
@@ -186,10 +188,11 @@ priv fn get_i64(base: u64, offset: u64) -> i64 needs { std.Unsafe } {
 /// PHP calls this for each function of the module.
 @c_fn("php_ext_call")
 fn call_entry(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
-    provide { Runtime } {
+    provide { Runtime, std.Unsafe } {
         Runtime.run(call, ret)
         if Runtime.trap_code() != 0 {
-            throw_error("Blood trap")
+            let cause = c_text(Runtime.trap_message().raw())
+            throw_error("${function_name(call.raw())}(): Blood $cause")
         }
     }
 }
@@ -211,22 +214,22 @@ fn run_entry(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
         let mask = if declared == 0 { MAY_BE_VOID } else { declared }
         if get_u64(handler, HANDLER_METHOD) == 0 {
             let run = std.ffi.Ptr.from_raw<Handler>(handler).read().run
-            give_back(ret.raw(), mask, run(args))
+            give_back(ex, ret.raw(), mask, run(args))
             return
         }
         let this = get_u64(ex, CALL_THIS)
         // No PHP code runs between this read and the write below.
-        let .Some(object) = read_object(this, functions - HEADER_SIZE) else { return }
+        let .Some(object) = read_object(ex, this, functions - HEADER_SIZE) else { return }
         let run = std.ffi.Ptr.from_raw<MethodHandler>(handler).read().run
         let value = run(mut object, args)
-        if value_mask(value) & mask != 0 && !write_object(class, this, functions - HEADER_SIZE, object) { return }
-        give_back(ret.raw(), mask, value)
+        if value_mask(value) & mask != 0 && !write_object(ex, class, this, functions - HEADER_SIZE, object) { return }
+        give_back(ex, ret.raw(), mask, value)
     }
 }
 
 /// Copies the properties, or returns `.None` after a PHP exception. The class is final, so its
 /// properties are the first slots of the object.
-priv fn read_object(object: u64, header: u64) -> Option<Object> needs { Runtime, std.Unsafe } {
+priv fn read_object(ex: u64, object: u64, header: u64) -> Option<Object> needs { Runtime, std.Unsafe } {
     let properties = get_u64(header, 0)
     let out = Object { items: Vec.new<Data>(), ready: Vec.new<bool>(), changed: Vec.new<bool>() }
     for i in 0..get_u64(header, HEADER_COUNT) {
@@ -238,7 +241,7 @@ priv fn read_object(object: u64, header: u64) -> Option<Object> needs { Runtime,
             .Ok(v) => out.items.push(v),
             .Err(problem) => {
                 let name = property_name(properties + i * PROPERTY_SIZE)
-                throw_error("Property $$${name} ${problem.text()}")
+                throw_error("${function_name(ex)}(): Property $$${name} ${problem.text()}")
                 return .None
             }
         }
@@ -247,12 +250,12 @@ priv fn read_object(object: u64, header: u64) -> Option<Object> needs { Runtime,
 }
 
 /// Writes the changed properties to PHP. Returns false after a PHP exception.
-priv fn write_object(class: u64, object: u64, header: u64, from: Object) -> bool needs { Runtime, std.Unsafe } {
+priv fn write_object(ex: u64, class: u64, object: u64, header: u64, from: Object) -> bool needs { Runtime, std.Unsafe } {
     let properties = get_u64(header, 0)
     for i in 0..from.items.len() {
         if from.changed[i] && value_mask_of(from.items[i]) & get_u32(properties, i * PROPERTY_SIZE + PROPERTY_MASK) == 0 {
             let name = property_name(properties + i * PROPERTY_SIZE)
-            throw_error("The extension method set property $$${name} to a value of a wrong type")
+            throw_error("${function_name(ex)}(): The extension set property $$${name} to a value of a wrong type")
             return false
         }
     }
@@ -507,7 +510,7 @@ priv fn read_bytes(from: u64, len: u64) -> Vec<u8> needs { Runtime, std.Unsafe }
 }
 
 /// Writes `value` to the result zval, or throws. `mask` is the declared result type.
-priv fn give_back(ret: u64, mask: u32, value: Value) needs { Runtime, std.Unsafe } {
+priv fn give_back(ex: u64, ret: u64, mask: u32, value: Value) needs { Runtime, std.Unsafe } {
     match value {
         .BadArg { arg, message } => {
             let format = c_format(message)
@@ -521,7 +524,7 @@ priv fn give_back(ret: u64, mask: u32, value: Value) needs { Runtime, std.Unsafe
         _ => {}
     }
     if value_mask(value) & mask == 0 {
-        throw_error("The extension function returned a value of a wrong type")
+        throw_error("${function_name(ex)}(): The extension returned a value of a wrong type")
         return
     }
     match value {

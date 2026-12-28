@@ -19,7 +19,7 @@ class Text { function __construct(public Closure $f) {} function __toString(): s
 $n = (int) ($_GET['n'] ?? 1);
 switch ($_GET['action']) {
     case 'trap':
-        for ($i = 0; $i < $n; $i++) try { types_summary([PHP_INT_MAX, 1]); need(false, 'no trap'); } catch (Error $e) { need($e->getMessage() === 'Blood trap', 'trap'); }
+        for ($i = 0; $i < $n; $i++) try { types_summary([PHP_INT_MAX, 1]); need(false, 'no trap'); } catch (Error $e) { need(preg_match('/^types_summary\(\): Blood trap: integer_overflow in .* at \S+\.blood:\d+$/', $e->getMessage()) === 1, 'trap'); }
         break;
     case 'memory_string':
         $s = str_repeat('x', 8 << 20); ini_set('memory_limit', (string) (memory_get_usage(true) + (4 << 20)));

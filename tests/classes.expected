@@ -27,11 +27,11 @@ object(BloodBag)#27 (5) {
   ["limit"]=>
   NULL
 }
-type: Error: The extension method set property $open to a value of a wrong type
-trap: Error: Blood trap
-object in array: Error: Property $items must contain only null, bool, int, float, string and array values
+type: Error: BloodBag::break_type(): The extension set property $open to a value of a wrong type
+trap: Error: BloodBag::break_trap(): Blood trap: assertion_failed in php:php.Data.int at FILE:LINE
+object in array: Error: BloodBag::put(): Property $items must contain only null, bool, int, float, string and array values
 extra argument: ArgumentCountError: BloodBag::put() expects exactly 1 argument, 0 given
-object(BloodBag)#19 (4) {
+object(BloodBag)#18 (4) {
   ["items"]=>
   array(0) {
   }
@@ -48,5 +48,5 @@ dynamic property: Error: Cannot create dynamic property BloodBag::$other
 bool(true)
 float(2.5)
 string(2) "me"
-unset: Blood trap
+unset: BloodBag::put(): Blood trap: assertion_failed in php:php.Object.get at FILE:LINE
 memory growth: 0 bytes
