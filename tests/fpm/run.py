@@ -171,6 +171,20 @@ MEMORY = (
 )
 
 
+def memory_growth(used):
+    """The growth in KB in the second half of the rounds."""
+    steps = [b - a for a, b in zip(used[len(used) // 2 :], used[len(used) // 2 + 1 :], strict=False)]
+    # The C library sometimes takes or gives back about 30 MB in one round. In many rounds, two such changes are not a leak.
+    jumps = [s for s in steps if abs(s) > 16384]
+    return sum(steps) - (sum(jumps) if len(steps) > 50 and len(jumps) <= 2 else 0)
+
+
+# The check must find a leak in each round, a leak in blocks and a leak in few rounds, but not a single jump.
+for leak in ([n * 200 for n in range(200)], [n // 20 * 2048 for n in range(200)], [0, 102400, 204800]):
+    assert memory_growth(leak) > 4096, leak
+assert memory_growth([0] * 150 + [30720] * 50) == 0
+
+
 def test_interrupted(actions):
     print("--- interrupted calls, 1 worker")
     f = Fpm(1, True)
@@ -187,10 +201,7 @@ def test_interrupted(actions):
             used.append(sum(f.memory().values()))
         bad = [b for b in bodies if not b or want not in b]
         check(not bad, f"{action}: {rounds} times, the same worker continues {[str(b)[:200] for b in bad[:2]]}")
-        # A leak adds memory in each round. The C library sometimes takes or gives back about 30 MB in one round, so the
-        # five largest changes in each direction do not count.
-        steps = sorted(b - a for a, b in zip(used[rounds // 2 :], used[rounds // 2 + 1 :], strict=False))
-        growth = sum(steps[5:-5])
+        growth = memory_growth(used)
         check(growth <= 4096, f"{action}: memory growth in the last {rounds - rounds // 2} rounds: {growth} KB")
     before = f.memory()
     answer = request("action=trap&n=10000")
