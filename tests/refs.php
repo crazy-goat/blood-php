@@ -26,6 +26,10 @@ foreach ($arrays as $i => $a) {
 same('info', Types\direct_info('abc', [1, 2], 5, null, new \stdClass, ''), 'string 3;array 2;scalar;scalar;other;string 0;');
 same('defaults', [Types\direct_defaults(), Types\direct_defaults('x', [1], 'yz')], ['string 2;array 0;scalar;', 'string 1;array 1;string 2;']);
 same('no conversion of the variable', [Types\direct_defaults($x), $x], ['string 1;array 0;scalar;', 5]);
+set_error_handler(function ($level, $message) use (&$warning) { $warning = $message; return true; });
+same('null for a string', [Types\direct_part(null, 0, 0), $warning], ['', 'Types\direct_part(): Passing null to parameter #1 ($s) of type string is deprecated']);
+same('null for variadic strings', [Types\direct_bytes('ab', null, 'c'), Types\direct_bytes(null, x: null, y: 'abc'), Types\direct_bytes(12, 3.5)], [3, 3, 5]);
+restore_error_handler();
 same('wrong type', attempt(fn() => Types\direct_rebuild('a')), 'TypeError: Types\direct_rebuild(): Argument #1 ($a) must be of type array, string given');
 same('named', Types\direct_named(1, b: [2], c: 'x'), ['b' => [2], 'c' => 'x']);
 

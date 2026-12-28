@@ -448,14 +448,7 @@ priv fn read_args(ex: u64, entry: u64, defaults: u64, direct: bool) -> Option<Ar
     let named = if variadic { params - 1 } else { params }
     for i in given..named {
         let value = default_arg(defaults + i.to_u64() * DEFAULT_SIZE)
-        if direct {
-            let zval = new_zval(value)
-            if zval.type_ & TYPE_REFCOUNTED != 0 {
-                hold(ex, zval)
-                value = .Ref(Ref { value: zval.value, type_: zval.type_, own: false })
-            }
-        }
-        out.add(value, info + (i.to_u64() + 1) * ARG_SIZE)
+        out.add(if direct { held_data(ex, value) } else { value }, info + (i.to_u64() + 1) * ARG_SIZE)
     }
     if named_arguments && !read_named(ex, info + params.to_u64() * ARG_SIZE, given, strict, direct, mut out.named) { return .None }
     .Some(out)
@@ -491,7 +484,10 @@ priv fn read_arg(ex: u64, slot: u64, info: u64, num: u32, strict: bool, direct: 
     let arg = std.ffi.Ptr.from_raw<u8>(zval)
     let t = get_u8(zval, ZVAL_TYPE)
     let accepted = mask & (1u32 << t.to_u32()) != 0
-    if t == IS_NULL && !accepted && !strict && null_becomes_scalar(mask) { return null_arg(ex, info, mask, num) }
+    if t == IS_NULL && !accepted && !strict && null_becomes_scalar(mask) {
+        let .Some(value) = null_arg(ex, info, mask, num) else { return .None }
+        return .Some(if direct { held_data(ex, value) } else { value })
+    }
     if !accepted && mask & MAY_BE_CALLABLE != 0 && t != IS_NULL {
         let error: u64 = 0
         let valid = Runtime.is_callable(arg, .None, CALLABLE_SILENT, .None, .None, mut error)

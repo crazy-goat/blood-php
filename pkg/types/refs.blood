@@ -5,6 +5,7 @@ fn refs(mut m: php.Module) needs { php.Php } {
     m.direct_function("Types\\direct(mixed v): mixed", same)
     m.direct_function("Types\\direct_info(mixed ...v): string", info)
     m.direct_function("Types\\direct_defaults(string a = 'ab', array b = [], ?string c = null): string", info)
+    m.direct_function("Types\\direct_bytes(string ...v): int", direct_bytes)
     m.direct_function("Types\\direct_find(array a, int|string key): mixed", direct_find)
     m.direct_function("Types\\direct_part(string s, int from, int to): string", part)
     m.direct_function("Types\\direct_copy(mixed v): mixed", direct_copy)
@@ -39,6 +40,14 @@ fn info(mut args: php.Args) -> php.Value needs { php.Php } {
         }
     }
     .Str(std.bytes.of_str(out))
+}
+
+/// The number of bytes in all arguments, also the named ones.
+fn direct_bytes(mut args: php.Args) -> php.Value needs { php.Php } {
+    let sum: u64 = 0
+    for v in args.items { sum += v.ref().len() }
+    for e in args.named.items { sum += e.value.ref().len() }
+    .Int(sum.to_i64())
 }
 
 fn direct_find(mut args: php.Args) -> php.Value needs { php.Php } {

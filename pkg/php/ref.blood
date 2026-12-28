@@ -83,6 +83,18 @@ fn hold(frame: u64, value: Zval) needs { Runtime, std.Unsafe } {
     let _ = Runtime.append(std.ffi.Ptr.from_raw<u8>(get_u64(frame, CALL_HELD)), mut zval)
 }
 
+/// The same value for a direct function: a string or an array becomes a `Ref` until the call `frame` ends.
+fn held_data(frame: u64, move value: Data) -> Data needs { Runtime, Threads, std.Unsafe } {
+    match value {
+        .Str(_) => {}
+        .Array(_) => {}
+        _ => { return value }
+    }
+    let zval = new_zval(value)
+    if zval.type_ & TYPE_REFCOUNTED != 0 { hold(frame, zval) }
+    .Ref(Ref { value: zval.value, type_: zval.type_, own: false })
+}
+
 fn own_ref(array: u64, frame: u64) -> Ref needs { Runtime, std.Unsafe } {
     hold(frame, Zval { value: array, type_: IS_ARRAY_EX, extra: 0 })
     Ref { value: array, type_: IS_ARRAY_EX, own: true }
