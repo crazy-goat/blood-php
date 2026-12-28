@@ -78,7 +78,6 @@ all
 # One after the other, because the tests use much CPU.
 jit tracing
 jit function
-flags='' label=''
 if [ -n "$fpm" ]; then for p in load load-opcache interrupted memory; do fpm $p & done; fi
 wait
 [ ! -f "$OUT/test/failed" ]

@@ -1606,7 +1606,10 @@ priv fn declare_constants(record: u64, class: std.ffi.Ptr<u8>) -> bool needs { R
         }
         let name = interned_string(get_u64(at, 0), get_u64(at, CONSTANT_LEN))
         let value = default_zval(at + CONSTANT_VALUE)
-        let _ = Version.declare_constant(class, std.ffi.Ptr.from_raw<u8>(name), mut value, access.to_i32(), .None, property_type(get_u32(at, CLASS_CONSTANT_MASK), get_u64(at, CLASS_CONSTANT_CLASSES)))
+        let type_ = property_type(get_u32(at, CLASS_CONSTANT_MASK), get_u64(at, CLASS_CONSTANT_CLASSES))
+        // If a class in PHP code inherits the constant, opcache frees the lists of its type before PHP 8.3.8.
+        if PHP_VERSION < 80400u32 { type_.mask = keep_lists(type_) }
+        let _ = Version.declare_constant(class, std.ffi.Ptr.from_raw<u8>(name), mut value, access.to_i32(), .None, type_)
     }
     true
 }
@@ -1757,6 +1760,17 @@ priv fn type_list(types: Vec<str>) -> u64 needs { Runtime, Pointers, std.Unsafe 
         }
     }
     list
+}
+
+/// The type_mask with the flag of a list that PHP does not free. Also sets the flag of each list in the list.
+priv fn keep_lists(type_: ZendType) -> u32 needs { std.Unsafe } {
+    if type_.mask & TYPE_LIST_BIT == 0 { return type_.mask }
+    for i in 0..get_u32(type_.class, 0).to_u64() {
+        let at = TYPE_LIST + i * TYPE_SIZE + TYPE_MASK
+        let mask = get_u32(type_.class, at)
+        if mask & TYPE_LIST_BIT != 0 { set_u32(type_.class, at, mask | TYPE_ARENA) }
+    }
+    type_.mask | TYPE_ARENA
 }
 
 /// PHP reads only a union of classes from the table of an extension. So `set_type` gives it a different type first, and
