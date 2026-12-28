@@ -6,6 +6,7 @@ PART is load, load-opcache, interrupted or memory. The parts can run at the same
 WORK_DIR gets the socket, the configuration and the log. Its path must be short.
 """
 
+import ctypes
 import os
 import re
 import signal
@@ -56,6 +57,16 @@ def request(query):
     return out.partition(b"\r\n\r\n")[2].decode(errors="replace") if ended else None
 
 
+def memory(pid, rss):
+    """Memory of a process in KB. macOS compresses pages, and then the RSS is smaller, so a leak can hide."""
+    if sys.platform != "darwin":
+        return rss
+    info = (ctypes.c_uint64 * 64)()
+    if ctypes.CDLL("/usr/lib/libproc.dylib").proc_pid_rusage(pid, 0, info) != 0:
+        return rss
+    return info[9] // 1024  # rusage_info_v0.ri_phys_footprint
+
+
 def check(ok, what):
     global failed
     failed |= not ok
@@ -87,11 +98,11 @@ class Fpm:
         self.stop()
         sys.exit("PHP-FPM does not answer:\n" + open(log).read())
 
-    def rss(self):
-        """RSS in KB for each worker."""
+    def memory(self):
+        """Memory in KB for each worker."""
         rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True).stdout.split("\n")
         rows = [list(map(int, r.split())) for r in rows if r]
-        return {pid: rss for pid, parent, rss in rows if parent == self.p.pid}
+        return {pid: memory(pid, rss) for pid, parent, rss in rows if parent == self.p.pid}
 
     def crashes(self):
         return re.findall(r"exited on signal.*", open(log).read())
@@ -126,15 +137,15 @@ def test_load(opcache):
     print(f"--- load, 4 workers, opcache {'on' if opcache else 'off'}")
     f = Fpm(4, opcache)
     wrong = load(requests // 4)
-    before = f.rss()
+    before = f.memory()
     start = time.time()
     wrong += load(requests)
     seconds = time.time() - start
-    after = f.rss()
+    after = f.memory()
     check(not wrong, f"{requests + requests // 4} requests, {len(wrong)} wrong {wrong[:2]}, {requests / seconds:.0f} per second")
     check(before.keys() == after.keys() and not f.crashes(), "no worker stopped")
     growth = max((after.get(p, 0) - before[p] for p in before), default=0)
-    check(growth < 1024, f"largest RSS growth {growth} KB")
+    check(growth < 1024, f"largest memory growth {growth} KB")
     f.p.send_signal(signal.SIGUSR2)
     time.sleep(2)
     f.wait()
@@ -167,21 +178,23 @@ def test_interrupted(actions):
         pid = request("action=work")
         rounds = 3 if action == "timeout" else 200
         bodies = []
-        rss = []
-        for i in range(rounds):
+        used = []
+        for _ in range(rounds):
             bodies.append(request(f"action={action}"))
             again = request("action=work")
             if again != pid:
                 bodies.append(f"then: {again}, before: {pid}")
-            if i in (rounds // 2, rounds - 1):
-                rss.append(sum(f.rss().values()))
+            used.append(sum(f.memory().values()))
         bad = [b for b in bodies if not b or want not in b]
         check(not bad, f"{action}: {rounds} times, the same worker continues {[str(b)[:200] for b in bad[:2]]}")
-        growth = rss[-1] - rss[0]
-        check(growth <= 4096, f"{action}: RSS growth in the last {rounds - rounds // 2} rounds: {growth} KB")
-    before = f.rss()
+        # A leak adds memory in each round. The C library sometimes takes or gives back about 30 MB in one round, so the
+        # five largest changes in each direction do not count.
+        steps = sorted(b - a for a, b in zip(used[rounds // 2 :], used[rounds // 2 + 1 :], strict=False))
+        growth = sum(steps[5:-5])
+        check(growth <= 4096, f"{action}: memory growth in the last {rounds - rounds // 2} rounds: {growth} KB")
+    before = f.memory()
     answer = request("action=trap&n=10000")
-    after = f.rss()
+    after = f.memory()
     check(str(answer).startswith("OK ") and before.keys() == after.keys(), f"10000 traps in one request: {str(answer)[:200]}")
     growth = sum(after.values()) - sum(before.values())
     check(growth <= 10240, f"10000 traps: {growth} KB")
