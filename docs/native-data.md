@@ -18,13 +18,13 @@ fn dictionary_start(mut this: php.Object, mut args: php.Args) -> php.Value needs
     .Null
 }
 
-fn dictionary_add(mut this: php.Object, mut args: php.Args) -> php.Value {
+fn dictionary_add(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
     let word = std.text.from_utf8_lossy(args.bytes(0))
     this.with_native { (mut words: Words) -> () => words.list.push(word.clone()) }
     .Null
 }
 
-fn dictionary_size(mut this: php.Object, mut _args: php.Args) -> php.Value {
+fn dictionary_size(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } {
     .Int(this.with_native { (mut words: Words) -> i64 => words.list.len().to_i64() })
 }
 ```
@@ -41,7 +41,7 @@ m.class("Demo\\Dictionary", dictionary)
 
 ## Objects without a value
 
-An object has no value if its constructor did not call `set_native`. This also occurs if a child class does not call `parent::__construct`. Then each method except the constructor and `__unserialize` throws an `Error`, and your code does not run.
+An object has no value if its constructor did not call `set_native`. This also occurs if a child class does not call `parent::__construct`. Then a method throws an `Error`, and your code does not run. The exceptions are the constructor and `__unserialize`, which can set the value, and `__destruct`, which PHP skips.
 
 ## One use at a time
 
@@ -74,7 +74,7 @@ m.function("demo_dictionary_total(\\Demo\\Dictionary ...$$all): int", dictionary
 
 ## `clone`, `serialize` and `==`
 
-- PHP cannot clone the object. To permit it, use `c.native_with_clone` in place of `c.native`, and make the value of the new object. This code cannot call PHP.
+- PHP cannot clone the object. To permit it, use `c.native_with_clone` in place of `c.native`, and make the value of the new object. This code cannot call PHP. If it traps, PHP gets an `Error`, and the old object also loses its value. So check for problems before `clone`, and do not trap in this code.
 
   ```blood
   c.native_with_clone { (words: Words) -> Words => Words { list: words.list.clone() } }

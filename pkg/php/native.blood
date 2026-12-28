@@ -14,6 +14,7 @@ pub fn Class.native<T: std.Storable>(mut c: Class) {
 }
 
 /// The same, but PHP can clone the object. `copy_value` makes the value of the new object. It cannot call PHP.
+/// If it traps, the old object loses its value.
 pub fn Class.native_with_clone<T: std.Storable>(mut c: Class, copy_value: (T) -> T) {
     if c.task.running {
         c.free_native<T>()
@@ -78,19 +79,21 @@ pub fn Object.set_native<T: std.Storable>(mut o: Object, move value: T) needs { 
 
 /// Runs `use_value` with the Blood value of the object, without a copy. During this time, nothing else can use
 /// the value: a second `with_native` for the same object traps. If `use_value` traps, the object loses the value.
-pub fn Object.with_native<T: std.Storable, R>(o: Object, use_value: (mut T) -> R) -> R {
-    assert o.native != 0 // php: the object has no native value
-    match std.hot.try_box_claim<T>(o.native) {
+pub fn Object.with_native<T: std.Storable, R>(o: Object, use_value: (mut T) -> R) -> R needs { Php } {
+    // A nested call, such as the constructor of the parent, can set the value after this call started.
+    let raw = if o.native != 0 { o.native } else { Php.native(o.itself) }
+    assert raw != 0 // php: the object has no native value
+    match std.hot.try_box_claim<T>(raw) {
         .Claimed { value } => {
             let out = use_value(mut value)
-            std.hot.box_put(o.native, value)
+            std.hot.box_put(raw, value)
             return out
         }
         .Busy => { assert false } // php: a different call uses the value, or it was lost after a trap
         .Invalid => { assert native_has_the_type_of_the_class() }
     }
     // The code does not get here. The function needs a result.
-    use_value(mut std.hot.box_take<T>(o.native))
+    use_value(mut std.hot.box_take<T>(raw))
 }
 
 /// Sets the Blood value of an object of this extension, as `Object.set_native`. Gives false after an exception.

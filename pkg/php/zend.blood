@@ -485,7 +485,7 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
             let name = c_text(get_u64(entry, 0))
             if object.native == 0 && !needs_no_native(name) {
                 // As in PHP, an incomplete object has nothing to clean.
-                if !is_name(name, "__destruct") { throw_error("${function_name(ex)}(): The object has no native value, because its constructor did not run") }
+                if !is_name(name, "__destruct") { throw_error("${function_name(ex)}(): The object has no native value, because no constructor set it") }
                 return 1
             }
         }

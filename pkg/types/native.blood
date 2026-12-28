@@ -14,6 +14,15 @@ fn native(mut m: php.Module) needs { php.Php } {
         c.method("title(): string") { this, _args => .Str(this.bytes(0).to_vec()) }
         c.method("words_here(): int") { this, _args => .Int(this.with_native { (mut w: Words) -> i64 => w.list.len().to_i64() }) }
     }
+    m.class("Types\\Kid") { c =>
+        c.extends("Types\\Document")
+        c.method("__construct(string text)") { this, args =>
+            if this.call_parent("__construct", [.Str(args.bytes(0).to_vec())]) is .None { return .Thrown }
+            // The constructor of the parent has set the value.
+            this.with_native { (mut w: Words) -> () => w.list.push("kid") }
+            .Null
+        }
+    }
     m.class("Types\\Buffer", buffer)
     m.class("Types\\Number") { c =>
         c.native<Other>()

@@ -17,7 +17,7 @@ $d->id = 9; check([$d->id(), $d->text()], [9, 'second time'], 'property');
 check(print_r($d, true), "Types\\Document Object\n(\n    [id] => 9\n)\n", 'print_r');
 
 // Objects without a value.
-$no = 'Error: Types\Document::text(): The object has no native value, because its constructor did not run';
+$no = 'Error: Types\Document::text(): The object has no native value, because no constructor set it';
 $empty = (new ReflectionClass(Document::class))->newInstanceWithoutConstructor();
 check([error(fn() => $empty->text()), error(fn() => (new Document('', 'nothing'))->text())], [$no, $no], 'no constructor');
 check(error(fn() => Types\count_words($empty)), 'Error: The object has no native value', 'no value in a function');
@@ -65,9 +65,13 @@ check([(new ReflectionClass(Document::class))->isCloneable(), (new ReflectionCla
 $b = new Buffer('a b'); $b->extra = new ArrayObject([1]);
 $c = clone $b; $c->push('c'); check([$b->text(), $c->text(), $b->extra === $c->extra, $b == $c], ['a b', 'a b c', true, true], 'clone');
 $empty = (new ReflectionClass(Buffer::class))->newInstanceWithoutConstructor();
-check(error(fn() => (clone $empty)->text()), 'Error: Types\Buffer::text(): The object has no native value, because its constructor did not run', 'clone without a value');
+check(error(fn() => (clone $empty)->text()), 'Error: Types\Buffer::text(): The object has no native value, because no constructor set it', 'clone without a value');
 check(error(fn() => $b->during(fn() => clone $b)), 'Error: Cannot clone Types\Buffer: A different call uses the native value of the object', 'clone during a use');
 foreach (['trap', 'php'] as $mode) starts(fn() => clone new Buffer($mode), 'Error: Cannot clone Types\Buffer: Blood trap: assertion_failed', "clone with $mode");
+// The documentation says that the old object loses its value after a trap in the clone code. It must not crash.
+$b2 = new Buffer('trap'); error(fn() => clone $b2);
+check(error(fn() => clone $b2), 'Error: Cannot clone Types\Buffer: A different call uses the native value of the object', 'second clone after a trap');
+starts(fn() => $b2->text(), 'Error: Types\Buffer::text(): Blood trap', 'the old object after a trap in clone'); unset($b2);
 class Watched extends Buffer {
     public array $log = [];
     public function __clone() { $this->log[] = 'clone ' . $this->text(); $this->push('after'); }
@@ -96,6 +100,7 @@ class Child extends Report {
     public function __construct(bool $call = true) { if ($call) parent::__construct('from child'); }
     public function text(): string { return '[' . parent::text() . ']'; }
 }
+check((new Types\Kid('a b'))->text(), 'a b kid', 'child in Blood that calls the parent constructor');
 $k = new Child; check([$k->text(), $k->words_here(), $k->more, $k->x, $k->title()], ['[from child]', 2, [1, 2], 'x', 'none'], 'child in PHP');
 check([error(fn() => (new Child(false))->text()), error(fn() => clone $k)], [$no, $uncloneable . 'Child'], 'child without the parent constructor');
 $anonymous = new class('one two') extends Document { public int $z = 3; }; check([$anonymous->text(), $anonymous->z], ['one two', 3], 'anonymous class');
@@ -109,6 +114,7 @@ $cases = [
     'clone' => function () use ($b) { clone $b; },
     'serialize' => function () use ($b) { unserialize(serialize($b)); },
     'error in the constructor' => function () { try { new Document('a', 'error'); } catch (Error) {} },
+    'trap in the constructor' => function () { try { new Document('a', 'trap'); } catch (Error) {} },
     'set again' => function () use ($d) { Types\fill_document($d, 'a'); $d->__construct('b'); },
     'use' => function () use ($d) { $d->text(); $d->each(fn() => null); },
 ];
