@@ -1,0 +1,16 @@
+
+// Thread-safe PHP (ZTS). build.sh adds this file to php_version.blood.
+const ZTS: bool = true
+
+extern service Threads {
+    fn thread_globals() -> std.ffi.Ptr<u8> = "tsrm_get_ls_cache";
+    @c_symbol("executor_globals_offset")
+    fn executor_globals_offset() -> std.ffi.Ptr<u8>;
+}
+
+/// Address of the zend_executor_globals of this thread.
+fn executor_globals() -> u64 needs { Threads, std.Unsafe } {
+    let offset = std.ffi.Ptr.from_raw<u64>(Threads.executor_globals_offset().raw()).read()
+    // Since PHP 8.6 the offset is negative.
+    Threads.thread_globals().raw().wrapping_add(offset)
+}

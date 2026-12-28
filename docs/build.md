@@ -1,0 +1,52 @@
+# Build
+
+Run this command in the workspace folder. `demo` is the name of the package that exports `get_module`:
+
+```bash
+sh pkg/php/build.sh demo
+```
+
+The result is `out/demo.so`. Blood compiles the code. The C compiler only links it.
+
+To use a different PHP, set `PHP_CONFIG`:
+
+```bash
+PHP_CONFIG=/opt/homebrew/opt/php@8.4/bin/php-config sh pkg/php/build.sh demo
+```
+
+## Load the extension
+
+Add this line to `php.ini`, with the full path:
+
+```ini
+extension=/path/to/demo.so
+```
+
+If PHP does not find the function, look at the startup messages:
+
+```bash
+php -d display_startup_errors=1 -d extension=/path/to/demo.so -m
+```
+
+## Build for a different machine
+
+Blood can compile for Linux on macOS. The last step needs a linker on Linux.
+
+1. Compile. Give the PHP version and the target. Add `-zts` to the version for a thread-safe PHP:
+
+   ```bash
+   sh pkg/php/build.sh demo 8.4 linux-x86_64
+   ```
+
+   The targets are `linux-x86_64` and `linux-arm64`, both with glibc.
+
+2. Copy the project folder, with `out/libdemo.a`, to the Linux machine.
+3. Link there:
+
+   ```bash
+   sh pkg/php/build.sh demo link
+   ```
+
+## Processors
+
+On x86-64, Blood uses the instructions of the level `x86-64-v3` (AVX2). The extension does not work on an older processor. To support all processors, set `BLOOD_CPU=generic` when you build.

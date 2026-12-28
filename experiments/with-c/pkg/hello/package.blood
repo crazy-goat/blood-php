@@ -1,6 +1,0 @@
-/// Logic of the PHP extension.
-Package {
-    name: "hello"
-    caps: []
-    ffi: .Some { value: Ffi { symbols: ["hello_*"] } }
-}

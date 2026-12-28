@@ -1,0 +1,18 @@
+# Tests
+
+| Command | What it does |
+| --- | --- |
+| `tests/run.sh` | Builds the extensions and runs all tests with your PHP |
+| `tests/run.sh /path/to/php-fpm` | The same, and the PHP-FPM tests. They need Python 3. |
+| `tests/matrix.sh` | Runs the tests on all PHP versions, NTS and ZTS. It needs Docker. |
+| `tests/matrix.sh 8.3-cli` | The same for one version |
+| `tools/abi/generate.sh --check` | Compares the version files with the header files of PHP. It needs Docker. |
+
+In a new clone, `blood lint` and `blood test` need the file `pkg/php/php_version.blood`. `pkg/php/build.sh` makes it.
+
+## What the tests compare
+
+- `tests/oracle` is the same extension in C, with the macros of PHP. `arguments` and `types` must give the same output in Blood and in C.
+- `tests/docs.py` builds the examples from this documentation.
+- `arrays`, `classes` and `levenshtein` compare Blood with plain PHP code, also with random data.
+- The PHP-FPM tests send many requests. They also stop calls in the middle, with a memory limit, a time limit, `exit` and a trap.

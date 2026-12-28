@@ -1,0 +1,13 @@
+# Limits
+
+- A class cannot have a parent or an interface.
+- An object cannot be an argument or a result.
+- Windows and macOS on Intel are not supported.
+- PHP cannot interrupt a call to an extension. If a call continues for more than 2 seconds after `max_execution_time`, PHP stops the process. The setting `hard_timeout` changes these 2 seconds. This is also true for extensions in C.
+- The memory that Blood uses does not count for `memory_limit`.
+
+## Speed
+
+A call to an extension in Blood costs more than a call to an extension in C, because the package copies the arguments. For a method, it also copies all properties of the object. On an Apple silicon Mac, a small function call takes about 75 ns and a method call about 130 ns.
+
+Use an extension for work that takes much longer than the call itself.

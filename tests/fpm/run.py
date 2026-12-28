@@ -5,7 +5,16 @@ usage: run.py PHP_FPM WORK_DIR PART [REQUESTS]
 PART is load, load-opcache, interrupted or memory. The parts can run at the same time with different WORK_DIRs.
 WORK_DIR gets the socket, the configuration and the log. Its path must be short.
 """
-import os, re, signal, socket, struct, subprocess, sys, threading, time
+
+import os
+import re
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
 
 fpm, work, part = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3]
 requests = int(sys.argv[4]) if len(sys.argv) > 4 else 20000
@@ -40,9 +49,10 @@ def request(query):
     ended = False
     while len(buf) >= 8:
         _, kind, _, size, pad, _ = struct.unpack("!BBHHBB", buf[:8])
-        if kind == 6: out += buf[8:8 + size]
+        if kind == 6:
+            out += buf[8 : 8 + size]
         ended |= kind == 3
-        buf = buf[8 + size + pad:]
+        buf = buf[8 + size + pad :]
     return out.partition(b"\r\n\r\n")[2].decode(errors="replace") if ended else None
 
 
@@ -56,17 +66,22 @@ class Fpm:
     def __init__(self, children, opcache):
         open(log, "w").close()
         with open(f"{work}/fpm.conf", "w") as f:
-            f.write(f"[global]\nerror_log={log}\ndaemonize=no\n[www]\nlisten={sock}\npm=static\npm.max_children={children}\ncatch_workers_output=yes\n")
+            f.write(
+                f"[global]\nerror_log={log}\ndaemonize=no\n[www]\nlisten={sock}\npm=static\npm.max_children={children}\ncatch_workers_output=yes\n"
+            )
         args = [fpm, "-n", "-F", "-y", f"{work}/fpm.conf"]
-        if os.geteuid() == 0: args.append("-R")
-        for e in ("hello", "types"): args += ["-d", f"extension={os.path.dirname(os.path.dirname(here))}/out/{e}.so"]
+        if os.geteuid() == 0:
+            args.append("-R")
+        for e in ("hello", "types"):
+            args += ["-d", f"extension={os.path.abspath(os.environ.get('OUT', 'out'))}/{e}.so"]
         args += ["-d", f"opcache.enable={int(opcache)}", "-d", "display_errors=1", "-d", "html_errors=0"]
         self.p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.wait()
 
     def wait(self):
         for _ in range(100):
-            if request("action=work"): return
+            if request("action=work"):
+                return
             time.sleep(0.1)
         self.stop()
         sys.exit("PHP-FPM does not answer:\n" + open(log).read())
@@ -88,15 +103,21 @@ class Fpm:
 def load(count, clients=8):
     """Sends `count` work requests. Returns the wrong answers."""
     wrong, lock, left = [], threading.Lock(), iter(range(count))
+
     def client():
         while True:
             with lock:
-                if next(left, None) is None: return
+                if next(left, None) is None:
+                    return
             body = request("action=work")
-            if not body or not body.startswith("OK "): wrong.append(body)
+            if not body or not body.startswith("OK "):
+                wrong.append(body)
+
     threads = [threading.Thread(target=client) for _ in range(clients)]
-    for t in threads: t.start()
-    for t in threads: t.join()
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
     return wrong
 
 
@@ -121,7 +142,12 @@ def test_load(opcache):
 
 
 INTERRUPTED = (("reenter", "OK "), ("trap", "OK "), ("exit", "exited"), ("timeout", "Maximum execution time"))
-MEMORY = (("memory_string", "Allowed memory size"), ("memory_array", "Allowed memory size"), ("memory_object", "Allowed memory size"), ("fatal", "Allowed memory size"))
+MEMORY = (
+    ("memory_string", "Allowed memory size"),
+    ("memory_array", "Allowed memory size"),
+    ("memory_object", "Allowed memory size"),
+    ("fatal", "Allowed memory size"),
+)
 
 
 def test_interrupted(actions):
@@ -135,8 +161,10 @@ def test_interrupted(actions):
         for i in range(rounds):
             bodies.append(request(f"action={action}"))
             again = request("action=work")
-            if again != pid: bodies.append(f"then: {again}, before: {pid}")
-            if i in (rounds // 2, rounds - 1): rss.append(sum(f.rss().values()))
+            if again != pid:
+                bodies.append(f"then: {again}, before: {pid}")
+            if i in (rounds // 2, rounds - 1):
+                rss.append(sum(f.rss().values()))
         bad = [b for b in bodies if not b or want not in b]
         check(not bad, f"{action}: {rounds} times, the same worker continues {[str(b)[:200] for b in bad[:2]]}")
         print(f"      RSS growth in the last {rounds - rounds // 2} rounds: {rss[-1] - rss[0]} KB")
@@ -147,5 +175,10 @@ def test_interrupted(actions):
     f.stop()
 
 
-{"load": lambda: test_load(False), "load-opcache": lambda: test_load(True), "interrupted": lambda: test_interrupted(INTERRUPTED), "memory": lambda: test_interrupted(MEMORY)}[part]()
+{
+    "load": lambda: test_load(False),
+    "load-opcache": lambda: test_load(True),
+    "interrupted": lambda: test_interrupted(INTERRUPTED),
+    "memory": lambda: test_interrupted(MEMORY),
+}[part]()
 sys.exit(failed)

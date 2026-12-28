@@ -1,0 +1,33 @@
+# Roadmap
+
+The goal: an extension in Blood can use all features of PHP that an extension in C can use.
+
+The steps go from the easiest to the most difficult. Each step is one change. A step is done when:
+
+1. The code works on all supported PHP versions, NTS and ZTS.
+2. Tests compare it with PHP itself or with an extension in C.
+3. A page in `docs/` describes it, with an example that the tests build.
+
+| Step | Feature | State |
+| --- | --- | --- |
+| 1 | PHP 8.2, 8.3, 8.4, 8.5 and 8.6, NTS and ZTS, x86-64 and arm64 | done |
+| 2 | Public repository, license, CI for all PHP versions | |
+| 3 | Clear errors: the function name and the cause in place of `Blood trap` | |
+| 4 | Constants of a module | |
+| 5 | Functions described with a PHP signature: `"repeat(string text, int times = 2): string"` | |
+| 6 | Union types, `mixed`, by-reference and variadic parameters | |
+| 7 | Calls from Blood to PHP functions and callables | |
+| 8 | PHP values without a copy: large strings and arrays | |
+| 9 | Objects as arguments and results: properties, methods, `new` | |
+| 10 | Exceptions: throw any class, catch, exception classes of the module | |
+| 11 | Classes: constants, static properties, readonly, protected, abstract | |
+| 12 | Interfaces, inheritance, `Countable`, `ArrayAccess`, `IteratorAggregate` | |
+| 13 | Enums | |
+| 14 | INI settings and `phpinfo()` | |
+| 15 | Start and end of the process and of a request, state for one request | |
+| 16 | Native data in an object, with cleanup | |
+| 17 | Object handlers: operators, comparison, casts, `clone` | |
+| 18 | Attributes, resources and streams | |
+| 19 | Release: packages, long tests, version 1.0 | |
+
+Examples grow with the steps: `hello` (functions), then a class, then a practical extension.

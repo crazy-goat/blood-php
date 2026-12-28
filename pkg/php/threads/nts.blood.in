@@ -1,0 +1,11 @@
+
+// PHP without thread safety (NTS). build.sh adds this file to php_version.blood.
+const ZTS: bool = false
+
+extern service Threads {
+    @c_symbol("executor_globals")
+    fn executor_globals() -> std.ffi.Ptr<u8>;
+}
+
+/// Address of the zend_executor_globals of this process.
+fn executor_globals() -> u64 needs { Threads, std.Unsafe } { Threads.executor_globals().raw() }

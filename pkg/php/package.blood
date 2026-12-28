@@ -3,5 +3,5 @@
 Package {
     name: "php"
     caps: []
-    ffi: .Some { value: Ffi { symbols: ["php_ext_*", "calloc", "memcpy", "_emalloc", "zend_*", "_zend_new_array", "add_assoc_zval_ex", "zval_ptr_dtor", "module_registry", "blood_last_trap_code"] } }
+    ffi: .Some { value: Ffi { symbols: ["php_ext_*", "calloc", "memcpy", "_emalloc", "zend_*", "_zend_new_array", "add_assoc_zval_ex", "zval_ptr_dtor", "module_registry", "executor_globals", "executor_globals_offset", "tsrm_get_ls_cache", "blood_last_trap_code"] } }
 }

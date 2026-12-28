@@ -1,0 +1,17 @@
+# Documentation
+
+Start with [Your first extension](first-extension.md).
+
+| Page | Content |
+| --- | --- |
+| [Your first extension](first-extension.md) | A small extension, step by step |
+| [Functions](functions.md) | Parameters, optional parameters, results |
+| [Arrays](arrays.md) | Read and make PHP arrays |
+| [Classes](classes.md) | Properties, constructor, methods, static methods |
+| [Errors](errors.md) | Exceptions and traps |
+| [Build](build.md) | Build for your machine and for a different machine |
+| [PHP versions](php-versions.md) | Supported versions, NTS and ZTS, how to add a version |
+| [Tests](testing.md) | Run the tests of this project |
+| [Limits](limits.md) | What does not work, and speed |
+
+The [roadmap](../ROADMAP.md) shows the features that come next.
