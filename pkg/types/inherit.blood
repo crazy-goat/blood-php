@@ -1,0 +1,296 @@
+namespace types
+
+/// The classes and interfaces for tests/inherit.php. The test has the same ones in PHP.
+fn inherit(mut m: php.Module) needs { php.Php } {
+    m.depends("spl")
+    m.interface("Types\\HasArea", has_area)
+    m.interface("Types\\Named") { c =>
+        c.constant("final NAMED", .Bool(true))
+        c.abstract_method("name(): string")
+    }
+    m.class("abstract Types\\Figure", figure)
+    m.class("Types\\Box", box)
+    m.class("final Types\\BigBox") { c => c.extends("Types\\Box") }
+    m.interface("Types\\First") { c => c.constant("X", .Int(1)) }
+    m.interface("Types\\Second") { c =>
+        c.constant("X", .Int(2))
+        c.constant("Y", .Int(2))
+    }
+    m.class("Types\\Base", base)
+    m.class("Types\\Next", next)
+    m.class("readonly Types\\Fixed") { c =>
+        c.property("int a")
+        c.method("__construct(int a)", set_first_new)
+    }
+    m.class("readonly Types\\FixedChild") { c =>
+        c.extends("Types\\Fixed")
+        c.property("int b")
+        c.method("set_b(int b): void", set_first)
+    }
+    m.class("Types\\Bag", item_bag)
+    m.class("Types\\Range", range)
+    m.class("Types\\Items", items)
+    m.class("Types\\Anything", anything)
+    m.class("Types\\Traced", traced)
+    m.function("Types\\area_of(\\Types\\HasArea shape): float", area_of)
+}
+
+fn has_area(mut c: php.Class) {
+    c.extends("Countable")
+    c.constant("UNIT", text("cm"))
+    c.constant("SIDES", .Int(0))
+    c.abstract_method("area(): float")
+    c.abstract_method("static make(int n): static")
+}
+
+fn figure(mut c: php.Class) needs { php.Php } {
+    c.implements("Types\\HasArea")
+    c.implements("Types\\Named")
+    c.implements("JsonSerializable")
+    c.constant("UNIT", text("mm"))
+    c.constant("protected LEVEL", .Int(1))
+    c.static_property("private int made = 0")
+    c.static_property("protected array names = []")
+    c.property("private int id = 1")
+    c.property("protected string name = 'figure'")
+    c.method("count(): int", figure_count)
+    c.method("name(): string", figure_name)
+    c.method("jsonSerialize(): mixed", figure_json)
+    c.method("set_id(int id): static", set_id)
+}
+
+fn figure_count(mut this: php.Object, mut _args: php.Args) -> php.Value { .Int(this.int(0)) }
+
+fn figure_name(mut this: php.Object, mut _args: php.Args) -> php.Value { .Str(this.bytes(1).to_vec()) }
+
+fn figure_json(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(area) = this.object().call("area", []) else { return .Thrown }
+    let out = php.Array.new()
+    out.set("id", .Int(this.int(0)))
+    out.set("area", area)
+    .Array(out)
+}
+
+fn set_id(mut this: php.Object, mut args: php.Args) -> php.Value {
+    this.set(0, .Int(args.int(0)))
+    .Ref(this.object())
+}
+
+/// Has a private property and a private static property with the names of private ones in the parent.
+fn box(mut c: php.Class) needs { php.Php } {
+    c.extends("Types\\Figure")
+    c.constant("SIDES", .Int(4))
+    c.constant("LEVEL", .Int(2))
+    c.static_property("private string made = 'box'")
+    c.property("int side = 2")
+    c.property("private string id = 'own'")
+    c.method("area(): float", box_area)
+    c.static_method("make(int n): static", box_make)
+    c.method("own(): array", box_own)
+    c.method("count(): int", box_count)
+    c.method("rename(string name): void", box_rename)
+}
+
+fn box_area(mut this: php.Object, mut _args: php.Args) -> php.Value { .Float((this.int(0) * this.int(0)).to_f64() + 0.5) }
+
+fn box_make(mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(out) = php.new_object("Types\\Box", []) else { return .Thrown }
+    if !out.set_property("side", copy(args.items[0])) { return .Thrown }
+    .Ref(out)
+}
+
+fn box_own(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(id) = this.object().property("id") else { return .Thrown }
+    let .Some(made) = php.static_property("Types\\Box", "made") else { return .Thrown }
+    let .Some(name) = this.object().property("name") else { return .Thrown }
+    let out = php.Array.new()
+    out.push(copy(this.get(1)))
+    out.push(id)
+    out.push(made)
+    out.push(name)
+    .Array(out)
+}
+
+fn box_count(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(n) = this.call_parent("count", []) else { return .Thrown }
+    .Int(n.int() + 100)
+}
+
+fn box_rename(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    this.set(1, .Str(std.bytes.of_str("changed")))
+    if this.object().set_property("name", copy(args.items[0])) { .Null } else { .Thrown }
+}
+
+/// The parent of Types\Next, which declares most of the constants and properties again.
+fn base(mut c: php.Class) needs { php.Php } {
+    c.constant("X", .Int(3))
+    c.constant("protected Y", .Int(3))
+    c.property("protected int x = 1")
+    c.property("public ?self link = null")
+    c.property("protected \\Countable|int|null either = 5")
+    c.property("protected readonly string once")
+    c.static_property("protected int total = 10")
+    c.method("base_x(): int", get_first)
+    c.method("base_set(int x): void", set_first)
+    c.static_method("base_total(): int", base_total)
+}
+
+fn next(mut c: php.Class) needs { php.Php } {
+    c.extends("Types\\Base")
+    c.implements("Types\\First")
+    c.implements("Types\\Second")
+    c.constant("X", .Int(4))
+    c.constant("Y", .Int(4))
+    c.property("public int x = 7")
+    c.property("public ?\\types\\BASE link = null")
+    c.property("protected int|null|\\countable either = null")
+    c.property("public readonly string once")
+    c.static_property("public int total = 20")
+    c.method("next_x(): int", get_first)
+    c.method("next_set(int x): void", set_first)
+    c.method("next_ready(): bool", is_first_set)
+    c.static_method("next_total(): int", next_total)
+}
+
+fn get_first(mut this: php.Object, mut _args: php.Args) -> php.Value { .Int(this.int(0)) }
+
+fn is_first_set(mut this: php.Object, mut _args: php.Args) -> php.Value { .Bool(this.is_set(0)) }
+
+fn set_first_new(mut this: php.Object, mut args: php.Args) -> php.Value { set_first(mut this, mut args) }
+
+fn set_first(mut this: php.Object, mut args: php.Args) -> php.Value {
+    this.set(0, .Int(args.int(0)))
+    .Null
+}
+
+fn base_total(mut _args: php.Args) -> php.Value needs { php.Php } { result(php.static_property("Types\\Base", "total")) }
+
+fn next_total(mut _args: php.Args) -> php.Value needs { php.Php } { result(php.static_property("Types\\Next", "total")) }
+
+fn item_bag(mut c: php.Class) needs { php.Php } {
+    c.implements("IteratorAggregate")
+    c.implements("\\ArrayAccess")
+    c.implements("Countable")
+    c.property("private array items = []")
+    c.method("getIterator(): \\Iterator", bag_iterator)
+    c.method("offsetExists(mixed offset): bool", bag_exists)
+    c.method("offsetGet(mixed offset): mixed", bag_get)
+    c.method("offsetSet(mixed offset, mixed value): void", bag_set)
+    c.method("offsetUnset(mixed offset): void", bag_unset)
+    c.method("count(): int", bag_count)
+}
+
+fn bag_iterator(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(out) = php.new_object("ArrayIterator", [copy(this.get(0))]) else { return .Thrown }
+    .Ref(out)
+}
+
+/// The position of the element with this key, or the number of elements.
+fn place(this: php.Object, key: php.Data) -> u64 {
+    let items = this.array(0).items
+    for i in 0..items.len() {
+        let same = match items[i].key {
+            .Int(n) => key is .Int(_) && key.int() == n,
+            .Str(s) => key is .Str(_) && key.bytes() == s,
+        }
+        if same { return i }
+    }
+    items.len()
+}
+
+fn bag_exists(mut this: php.Object, mut args: php.Args) -> php.Value { .Bool(place(this, args.items[0]) < this.array(0).len()) }
+
+fn bag_get(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    let at = place(this, args.items[0])
+    if at == this.array(0).len() { return php.throw_new("OutOfBoundsException", "no such key") }
+    result(.Some(copy(this.array(0).items[at].value)))
+}
+
+fn bag_set(mut this: php.Object, mut args: php.Args) -> php.Value {
+    let list = this.array(0).to_owned()
+    match args.items[0] {
+        .Null => list.push(copy(args.items[1])),
+        .Int(n) => list.set_int(n, copy(args.items[1])),
+        _ => list.set(text_of(args.bytes(0)), copy(args.items[1])),
+    }
+    this.set(0, .Array(list))
+    .Null
+}
+
+fn bag_unset(mut this: php.Object, mut args: php.Args) -> php.Value {
+    let at = place(this, args.items[0])
+    let list = php.Array.new()
+    for i in 0..this.array(0).len() {
+        if i != at { list.items.push(this.array(0).items[i].clone()) }
+    }
+    this.set(0, .Array(list))
+    .Null
+}
+
+fn bag_count(mut this: php.Object, mut _args: php.Args) -> php.Value { .Int(this.array(0).len().to_i64()) }
+
+fn range(mut c: php.Class) {
+    c.implements("Iterator")
+    c.property("private int at = 0")
+    c.property("private int to = 0")
+    c.method("__construct(int to)", range_start)
+    c.method("current(): mixed", range_current)
+    c.method("key(): mixed", range_key)
+    c.method("next(): void", range_next)
+    c.method("rewind(): void", range_rewind)
+    c.method("valid(): bool", range_valid)
+}
+
+fn range_start(mut this: php.Object, mut args: php.Args) -> php.Value {
+    this.set(1, .Int(args.int(0)))
+    .Null
+}
+
+fn range_current(mut this: php.Object, mut _args: php.Args) -> php.Value { .Int(this.int(0) * 10) }
+
+fn range_key(mut this: php.Object, mut _args: php.Args) -> php.Value { .Int(this.int(0)) }
+
+fn range_next(mut this: php.Object, mut _args: php.Args) -> php.Value {
+    this.set(0, .Int(this.int(0) + 1))
+    .Null
+}
+
+fn range_rewind(mut this: php.Object, mut _args: php.Args) -> php.Value {
+    this.set(0, .Int(0))
+    .Null
+}
+
+fn range_valid(mut this: php.Object, mut _args: php.Args) -> php.Value { .Bool(this.int(0) < this.int(1)) }
+
+/// Extends a class whose objects have more than properties.
+fn items(mut c: php.Class) needs { php.Php } {
+    c.extends("ArrayObject")
+    c.property("private string label = 'items'")
+    c.method("count(): int", items_count)
+    c.method("label(): string", items_label)
+}
+
+fn items_count(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(n) = this.call_parent("count", []) else { return .Thrown }
+    this.set(0, text("counted"))
+    .Int(n.int() * 2)
+}
+
+fn items_label(mut this: php.Object, mut _args: php.Args) -> php.Value { .Str(this.bytes(0).to_vec()) }
+
+fn anything(mut c: php.Class) {
+    c.extends("stdClass")
+    c.property("int known = 1")
+}
+
+/// Exception has private properties with these names.
+fn traced(mut c: php.Class) {
+    c.extends("Exception")
+    c.property("private string trace = 'mine'")
+    c.property("private ?int previous = 3")
+    c.method("mine(): string", traced_mine)
+}
+
+fn traced_mine(mut this: php.Object, mut _args: php.Args) -> php.Value { .Str(std.bytes.of_str("${text_of(this.bytes(0))} ${this.int(1)}")) }
+
+fn area_of(mut args: php.Args) -> php.Value needs { php.Php } { result(args.ref(0).call("area", [])) }

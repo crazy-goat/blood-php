@@ -15,6 +15,9 @@ const CLASS_METHODS: u64 = 64
 const CLASS_PROPERTIES: u64 = 120
 /// zend_class_entry.constants_table
 const CLASS_CONSTANTS: u64 = 176
+/// zend_class_entry.num_hooked_props and zend_property_info.hooks, or 0 before PHP 8.4
+const CLASS_HOOKS: u64 = 432
+const PROPERTY_INFO_HOOKS: u64 = 64
 /// The type of a zval with a reference.
 const IS_REFERENCE_EX: u32 = 778u32
 /// The flag of a type with the text of class names.

@@ -48,7 +48,18 @@ SAME(offsetof(zend_function, common.scope), 16);
 SAME(offsetof(zend_class_entry, name), 8);
 SAME(offsetof(zend_class_entry, parent), 16);
 SAME(offsetof(zend_property_info, offset), 0);
+SAME(offsetof(zend_property_info, flags), 4);
 SAME(offsetof(zend_property_info, ce), 32);
+SAME(offsetof(zend_property_info, type), 40);
+SAME(_ZEND_TYPE_LIST_BIT, 4194304);
+#ifdef ZEND_ACC_VIRTUAL
+SAME(ZEND_ACC_VIRTUAL, 512);
+#endif
+SAME(offsetof(zend_class_constant, value.u2.constant_flags), 12);
+SAME(sizeof(zend_module_dep), 32);
+SAME(offsetof(zend_module_dep, type), 24);
+SAME(MODULE_DEP_REQUIRED, 1);
+SAME(offsetof(zend_module_entry, deps), 24);
 SAME(offsetof(zend_class_entry, ce_flags), 28);
 SAME(offsetof(zend_object, properties_table), 40);
 SAME(offsetof(zend_object, ce), 16);
@@ -57,6 +68,9 @@ SAME(ZEND_PROPERTY_ISSET, 0);
 SAME(IS_OBJECT_EX, 776);
 SAME(IS_OBJ_DESTRUCTOR_CALLED << GC_FLAGS_SHIFT, 256);
 SAME(ZEND_ACC_INTERFACE, 1);
+SAME(ZEND_ACC_TRAIT, 2);
+SAME(ZEND_ACC_CHANGED, 8);
+SAME(ZEND_ACC_ALLOW_DYNAMIC_PROPERTIES, 32768);
 SAME(offsetof(zend_string, gc.refcount), 0);
 SAME(offsetof(zend_string, gc.u.type_info), 4);
 SAME(offsetof(zend_string, h), 8);
@@ -151,6 +165,14 @@ int main(void)
     U64("CLASS_PROPERTIES", offsetof(zend_class_entry, properties_info));
     printf("/// zend_class_entry.constants_table\n");
     U64("CLASS_CONSTANTS", offsetof(zend_class_entry, constants_table));
+    printf("/// zend_class_entry.num_hooked_props and zend_property_info.hooks, or 0 before PHP 8.4\n");
+#if PHP_VERSION_ID >= 80400
+    U64("CLASS_HOOKS", offsetof(zend_class_entry, num_hooked_props));
+    U64("PROPERTY_INFO_HOOKS", offsetof(zend_property_info, hooks));
+#else
+    U64("CLASS_HOOKS", 0);
+    U64("PROPERTY_INFO_HOOKS", 0);
+#endif
     printf("/// The type of a zval with a reference.\n");
     U32("IS_REFERENCE_EX", IS_REFERENCE_EX);
     printf("/// The flag of a type with the text of class names.\n");
