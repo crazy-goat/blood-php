@@ -110,6 +110,7 @@ fn http_error_status(mut this: php.Object, mut _args: php.Args) -> php.Value { .
 ## Limits
 
 - A class does not allow dynamic properties, except a child of `stdClass`.
-- If a child class in PHP code adds hooks to a property (PHP 8.4), `this` cannot read it, and PHP gets an `Error`. The reason is that `this` has a copy, and PHP runs a hook only when code reads the property. Use `this.object().property("name")` in a class that PHP code can extend in this way.
+- If a child class in PHP code adds a `get` hook to a property (PHP 8.4), `this` cannot read it, and PHP gets an `Error`. The reason is that `this` has a copy, and PHP runs a hook only when code reads the property. Use `this.object().property("name")` in a class that PHP code can extend in this way.
+- All properties have a type. So a child of `Exception` cannot declare `message` or `code` again, because they have no type there.
 - A constant has no declared type, and its value cannot be an array.
 - A static method cannot be abstract, except in an [interface](inheritance.md).

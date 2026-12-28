@@ -18,6 +18,15 @@ fn inherit(mut m: php.Module) needs { php.Php } {
     }
     m.class("Types\\Base", base)
     m.class("Types\\Next", next)
+    m.class("readonly Types\\Fixed") { c =>
+        c.property("int a")
+        c.method("__construct(int a)", set_first_new)
+    }
+    m.class("readonly Types\\FixedChild") { c =>
+        c.extends("Types\\Fixed")
+        c.property("int b")
+        c.method("set_b(int b): void", set_first)
+    }
     m.class("Types\\Bag", item_bag)
     m.class("Types\\Range", range)
     m.class("Types\\Items", items)
@@ -146,6 +155,8 @@ fn next(mut c: php.Class) needs { php.Php } {
 fn get_first(mut this: php.Object, mut _args: php.Args) -> php.Value { .Int(this.int(0)) }
 
 fn is_first_set(mut this: php.Object, mut _args: php.Args) -> php.Value { .Bool(this.is_set(0)) }
+
+fn set_first_new(mut this: php.Object, mut args: php.Args) -> php.Value { set_first(mut this, mut args) }
 
 fn set_first(mut this: php.Object, mut args: php.Args) -> php.Value {
     this.set(0, .Int(args.int(0)))

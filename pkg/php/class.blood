@@ -210,7 +210,7 @@ pub struct Object {
     /// False for a property that has no value yet.
     ready: Vec<bool>
     changed: Vec<bool>
-    /// True if a child class in PHP code has hooks for the property.
+    /// True if a child class in PHP code has a hook for a read of the property.
     hooked: Vec<bool>
     itself: Ref
 }
@@ -232,13 +232,13 @@ pub fn Object.call_parent(o: Object, name: str, move args: Vec<Data>) -> Option<
 
 /// Whether property `i` has a value. A property without a default value has none before the first `set`.
 pub fn Object.is_set(o: Object, i: u64) -> bool {
-    assert !o.hooked[i] // php: a child class has hooks for the property; use this.object().property
+    assert !o.hooked[i] // php: a child class has a hook for a read of the property; use this.object().property
     o.ready[i]
 }
 
 /// Property `i`. This traps if the property has no value.
 pub fn Object.get(o: Object, i: u64) -> view Data {
-    assert !o.hooked[i] // php: a child class has hooks for the property; use this.object().property
+    assert !o.hooked[i] // php: a child class has a hook for a read of the property; use this.object().property
     assert o.ready[i]
     o.items[i]
 }

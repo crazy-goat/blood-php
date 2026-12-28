@@ -417,20 +417,20 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
 }
 
 /// Copies the properties, or returns `.None` after a PHP exception. The properties have
-/// the same places in an object of a child class.
+/// the same places in an object of a child class, except with hooks.
 priv fn read_object(ex: u64, object: u64, header: u64, direct: bool) -> Option<Object> needs { Runtime, std.Unsafe } {
     let properties = get_u64(header, 0)
     let out = Object { items: Vec.new<Data>(), ready: Vec.new<bool>(), hooked: Vec.new<bool>(), changed: Vec.new<bool>(), itself: Ref { value: object, type_: IS_OBJECT_EX, own: false } }
     for i in 0..get_u64(header, HEADER_COUNT) {
-        let hooked = has_hooks(object, properties + i * PROPERTY_SIZE)
-        out.hooked.push(hooked)
-        if hooked {
+        let place = place_of(object, properties + i * PROPERTY_SIZE)
+        out.hooked.push(place is .None)
+        let .Some(offset) = place else {
             out.items.push(.Null)
             out.ready.push(false)
             out.changed.push(false)
             continue
         }
-        let slot = object + get_u64(properties, i * PROPERTY_SIZE + PROPERTY_PLACE)
+        let slot = object + offset
         let zval = if get_u8(slot, ZVAL_TYPE) == IS_REFERENCE { get_u64(slot, 0) + REFERENCE_VAL } else { slot }
         out.ready.push(get_u8(zval, ZVAL_TYPE) != 0u8)
         out.changed.push(false)
@@ -449,15 +449,22 @@ priv fn read_object(ex: u64, object: u64, header: u64, direct: bool) -> Option<O
     .Some(out)
 }
 
-/// Whether the class of the object, a child in PHP code, has hooks for the property of the record.
-priv fn has_hooks(object: u64, record: u64) -> bool needs { Runtime, std.Unsafe } {
+/// The place of the property of the record in the object. Gives `.None` if a child class in PHP code has a hook
+/// that runs when code reads the property.
+priv fn place_of(object: u64, record: u64) -> Option<u64> needs { Runtime, std.Unsafe } {
+    let own: Option<u64> = .Some(get_u64(record, PROPERTY_PLACE))
     let class = get_u64(object, OBJECT_CLASS)
     // Before PHP 8.4, no class has hooks.
-    if CLASS_HOOKS == 0 || get_u32(class, CLASS_HOOKS) == 0 || get_u32(record, PROPERTY_ACCESS) & ACC_PRIVATE != 0 { return false }
+    if CLASS_HOOKS == 0 || get_u32(class, CLASS_HOOKS) == 0 || get_u32(record, PROPERTY_ACCESS) & ACC_PRIVATE != 0 { return own }
     let name = property_name(record)
     let text = with_nul(name)
-    let .Some(info) = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(class + CLASS_PROPERTIES), text.view_of(), std.ffi.CSize.from_u64(name.len())) else { return false }
-    get_u64(get_u64(info.raw(), 0), PROPERTY_INFO_HOOKS) != 0
+    let .Some(found) = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(class + CLASS_PROPERTIES), text.view_of(), std.ffi.CSize.from_u64(name.len())) else { return own }
+    let info = get_u64(found.raw(), 0)
+    // Two addresses: the hook for a read and the hook for a write.
+    let hooks = get_u64(info, PROPERTY_INFO_HOOKS)
+    if hooks != 0 && (get_u64(hooks, 0) != 0 || get_u32(info, PROPERTY_INFO_FLAGS) & ACC_VIRTUAL != 0) { return .None }
+    // PHP gives a property with hooks a new place.
+    .Some(get_u32(info, 0).to_u64())
 }
 
 /// Writes the changed properties to PHP. Returns false after a PHP exception.
@@ -1224,6 +1231,8 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, 
     let template = permanent(CLASS_SIZE)
     set_u64(template, CLASS_NAME, interned_string(get_u64(record, 0), get_u64(record, CLASS_RECORD_LEN)))
     set_u64(template, CLASS_FUNCTIONS, table)
+    // PHP compares this flag with the parent during the registration.
+    set_u32(template, CLASS_FLAGS, get_u64(record, CLASS_RECORD_FLAGS).to_u32() & ACC_READONLY_CLASS)
     let above: Option<std.ffi.Ptr<u8>> = if parent == 0 { .None } else { .Some(std.ffi.Ptr.from_raw<u8>(parent)) }
     let class = if interface { Runtime.register_interface(std.ffi.Ptr.from_raw<u8>(template)) } else { Runtime.register_class(std.ffi.Ptr.from_raw<u8>(template), above) }
     // PHP needs the constants of the class first if a parent and an interface have the same one.

@@ -34,6 +34,8 @@ namespace Plain {
         public function next_ready(): bool { return isset($this->x); }
         public static function next_total(): int { return self::$total; }
     }
+    readonly class Fixed { public int $a; public function __construct(int $a) { $this->a = $a; } }
+    readonly class FixedChild extends Fixed { public int $b; public function set_b(int $b): void { $this->b = $b; } }
     class Bag implements \IteratorAggregate, \ArrayAccess, \Countable {
         private array $items = [];
         public function getIterator(): \Iterator { return new \ArrayIterator($this->items); }
@@ -74,7 +76,7 @@ namespace {
         class More extends \\$space\\Bag { function offsetGet(mixed \$offset): mixed { return 'more ' . parent::offsetGet(\$offset); } }
         class Trace2 extends \\$space\\Traced { private \$trace = 'second'; function both() { return \$this->trace . \$this->mine(); } }");
 
-    foreach (['HasArea', 'Named', 'Figure', 'Box', 'BigBox', 'First', 'Second', 'Base', 'Next', 'Bag', 'Range', 'Items', 'Anything', 'Traced'] as $class) {
+    foreach (['HasArea', 'Named', 'Figure', 'Box', 'BigBox', 'First', 'Second', 'Base', 'Next', 'Fixed', 'FixedChild', 'Bag', 'Range', 'Items', 'Anything', 'Traced'] as $class) {
         same("reflection of $class", function ($space) use ($class) {
             $r = new ReflectionClass("$space\\$class"); $names = $r->getInterfaceNames(); sort($names); $sort = function ($list) { usort($list, fn($a, $b) => [$a->class, $a->name] <=> [$b->class, $b->name]); return $list; };
             return [$r->isInterface(), $r->isFinal(), $r->isAbstract(), $r->isInstantiable(), $r->isIterable(), $r->getParentClass() ? $r->getParentClass()->name : null, $names,
@@ -94,6 +96,7 @@ namespace {
         'PHP child of the abstract class' => fn($s) => [json_encode((new ("Child$s\\Circle"))->set_id(8)), ("Child$s\\Circle")::make(1)], 'PHP class with the interfaces' => fn($s) => [count(new ("Child$s\\Own")), ("Child$s\\Own")::UNIT, ("Child$s\\Own")::NAMED],
         'declared again' => function ($s) { $n = new ("$s\\Next"); $r = [$n, $n->base_x(), $n->next_x(), $n->next_ready()]; $n->base_set(8); $r[] = [$n->x, $n->next_x()]; $n->next_set(9); $n->link = new ("$s\\Base"); return [$r, $n->base_x(), $n, (array) $n, clone $n, unserialize(serialize($n)) == $n]; },
         'declared again, static' => function ($s) { $c = "$s\\Next"; $r = [$c::$total, $c::base_total(), $c::next_total()]; $c::$total = 21; return [$r, $c::base_total(), $c::next_total(), $c::X, $c::Y, constant("$s\\Base::X")]; },
+        'readonly child' => function ($s) { $f = new ("$s\\FixedChild")(1); $f->set_b(2); $r = [$f, clone $f]; try { $f->set_b(3); } catch (Error $e) { $r[] = $e->getMessage(); } return $r; },
         'declared again, type' => function ($s) { $n = new ("$s\\Next"); $n->link = new stdClass; },
         'bag' => function ($s) { $b = new ("$s\\Bag"); $b[] = 'a'; $b['k'] = [1]; $b[7] = null; $b[] = 'z'; unset($b['k'], $b['none']); foreach ($b as $k => $v) $r[] = [$k, $v]; return [$b, count($b), $r, isset($b[0]), isset($b[7]), isset($b[9]), empty($b[0]), $b[0], $b[7] ?? 'd', $b['q'] ?? 'default', [...$b], iterator_to_array($b)]; },
         'bag without a key' => fn($s) => (new ("$s\\Bag"))['x'], 'bag, not direct' => function ($s) { $b = new ("$s\\Bag"); $b['a'] = [1]; return @$b['a'][] = 2; }, 'PHP child of the bag' => function ($s) { $b = new ("Child$s\\More"); $b['x'] = 'y'; return [$b['x'], count($b), [...$b]]; },
@@ -110,6 +113,9 @@ namespace {
 
     if (PHP_VERSION_ID >= 80400) {
         // `this` has a copy of the properties, so it cannot run a hook. Its message must show this.
+        foreach (['Types', 'Plain'] as $s) eval("class SetHook$s extends $s\\Next { public int \$x = 3 { set => \$value + 1; } } class WriteOnly$s extends $s\\Next { public int \$x { set { echo ''; } } }");
+        same('set hook', function ($s) { $h = new ("SetHook$s"); $r = [$h->next_x(), $h->next_ready()]; $h->x = 5; $r[] = [$h->next_x(), $h->base_x()]; $h->next_set(10); return [$r, $h->x, $h->next_x(), $h]; });
+        if (!str_contains(run(fn($s) => (new ("WriteOnly$s"))->next_x(), 'Types'), 'Blood trap')) { echo "FAIL write only\n"; exit(1); }
         eval('class Hooked extends Types\Next { public int $x { get => 42; set => $value * 2; } } class Virtual extends Types\Next { public int $x { get => $this->next_total(); } }');
         $h = new Hooked; $h->next_set(4);
         $raw = (new ReflectionProperty('Hooked', 'x'))->getRawValue($h);
