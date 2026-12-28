@@ -41,10 +41,12 @@ fn modern(mut m: php.Module) needs { php.Php } {
         c.property("private (\\Countable&\\Traversable)|null both = null")
         c.abstract_method("static __callStatic(string name, array args): mixed")
         c.abstract_method("static __set_state(array data): object")
+        c.static_method("private own(): int") { _args => .Int(1) }
     }
     m.class("abstract Types\\MagicChild") { c =>
         c.extends("Types\\Magic")
         c.constant("?\\ArrayIterator COUNTED", .Null)
+        c.abstract_method("static own(string text): string")
     }
     if php.PHP_VERSION >= 80400u32 {
         m.class("Types\\Account") { c =>

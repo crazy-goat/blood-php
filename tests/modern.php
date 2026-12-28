@@ -20,8 +20,9 @@ $code = 'namespace Plain; const NESTED = ' . var_export($nested, true) . ';
         public iterable $short = []; public ?iterable $short_null = null; public iterable|int $with_int = 1; public iterable|null $with_null = null; public \Traversable|array $long = [];
         private ' . '(\Countable&\Traversable)|null' . ' $both = null;
         abstract static function __callStatic(string $name, array $args): mixed; abstract static function __set_state(array $data): object;
+        private static function own(): int { return 1; }
     }
-    abstract class MagicChild extends Magic { const ' . $typed('?\ArrayIterator') . ' COUNTED = null; }';
+    abstract class MagicChild extends Magic { const ' . $typed('?\ArrayIterator') . ' COUNTED = null; abstract static function own(string $text): string; }';
 if (PHP_VERSION_ID >= 80400) $code .= 'class Account {
         private(set) int $balance = 0; protected private(set) int $secret = 1; public protected(set) string $owner = "me"; public(set) int $open = 1; final string $kind = "account";
         private(set) readonly int $once; public(set) readonly int $free; readonly int $normal; final static int $count = 0;
@@ -85,9 +86,9 @@ foreach (['Types', 'Plain'] as $n) {
             $o = new $class; $out["$k add"] = [$o->add(3)->balance, $error(fn() => $o->add(1)), $o->balance];
         }
     }
-    eval("class {$n}Magic extends $n\\MagicChild { static function __callStatic(string \$name, array \$args): mixed { return [\$name, \$args]; } static function __set_state(array \$data): object { return (object) \$data; } }");
+    eval("class {$n}Magic extends $n\\MagicChild { static function __callStatic(string \$name, array \$args): mixed { return [\$name, \$args]; } static function __set_state(array \$data): object { return (object) \$data; } static function own(string \$text): string { return \$text; } }");
     // PHP 8.2 runs the abstract method of a class in PHP code, and then the result is missing.
-    $magic = "{$n}Magic"; $out['magic'] = [$magic::any(1, 'b'), (array) $magic::__set_state(['a' => 1]), $n === 'Plain' && PHP_VERSION_ID < 80300 ? 'Error: Cannot call abstract method Magic::__callStatic()' : $error(fn() => "$n\\Magic"::any()), $error(fn() => "$n\\Magic"::__set_state([]))];
+    $magic = "{$n}Magic"; $out['magic'] = [$magic::own('mine'), $error(fn() => "$n\\MagicChild"::own('a')), $magic::any(1, 'b'), (array) $magic::__set_state(['a' => 1]), $n === 'Plain' && PHP_VERSION_ID < 80300 ? 'Error: Cannot call abstract method Magic::__callStatic()' : $error(fn() => "$n\\Magic"::any()), $error(fn() => "$n\\Magic"::__set_state([]))];
     if (PHP_VERSION_ID >= 80500) {
         foreach (['Shared::put', 'SharedChild::put', 'SharedChild::put_child', 'SharedOther::put_other'] as $method) {
             foreach (['total', 'part', 'inner'] as $k => $name) {

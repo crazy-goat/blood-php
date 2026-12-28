@@ -24,6 +24,8 @@ echo DEMO_LIMIT, " ", \Demo\VERSION, "\n";
 
 The name follows the rules of PHP code. So `true`, `Demo\true` and `list` are not possible, but `Demo\list` is.
 
+PHP makes the constants one time, when the process starts. If a different extension already has a constant with the same name, PHP shows a warning and keeps the first one.
+
 ## Arrays
 
 An array can contain all these values, also other arrays:

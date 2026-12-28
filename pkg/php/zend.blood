@@ -1551,7 +1551,7 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Version, Pointers, 
     let hidden = if interface { Vec.new<str>() } else { abstract_statics(get_u64(record, CLASS_RECORD_FUNCTIONS)) }
     for name in hidden {
         let function = method_of(parent, name)
-        if function != 0 && get_u32(function, FUNC_FLAGS) & ACC_ABSTRACT == 0 { return refuse_class(record, "the method $name of the parent is not abstract") }
+        if function != 0 && get_u32(function, FUNC_FLAGS) & (ACC_ABSTRACT | ACC_PRIVATE) == 0 { return refuse_class(record, "the method $name of the parent is not abstract") }
     }
     let class = new_class_entry(record, parent)
     for name in hidden {
