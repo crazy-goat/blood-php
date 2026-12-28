@@ -21,13 +21,17 @@ fn add(mut this: php.Object, mut _args: php.Args) -> php.Value {
 
 Add the class in `describe` with `m.class("Demo\\Counter", counter)`.
 
+As in PHP, `final`, `abstract` and `readonly` can be before the name: `m.class("final Demo\\Counter", counter)`. PHP code can extend a class that is not `final`.
+
 ## Properties
 
-You describe a property as in PHP, without `$`: `"private ?string label = null"`. A property without `private` is public. A property can have a [union type](functions.md#union-types). It can also have a class, for example `"private ?self next = null"`. See [Objects](objects.md). Properties have numbers from 0, in the order in which you add them.
+You describe a property as in PHP, without `$`: `"private ?string label = null"`. A property without `private` or `protected` is public. A property can have a [union type](functions.md#union-types). It can also have a class, for example `"private ?self next = null"`. See [Objects](objects.md). Properties have numbers from 0, in the order in which you add them.
 
 - Read a property with `this.int(0)`, `this.float(0)`, `this.bool(0)`, `this.bytes(0)` or `this.array(0)`. For an object, use `this.ref(0)`.
 - Change a property with `this.set(0, value)`.
 - A property without a default value has no value at first. Use `this.is_set(0)` before you read it.
+
+A `readonly` property gets its value one time, usually in the constructor: `"readonly string name"`. If a method sets it again, PHP throws `Error`.
 
 The state of an object is in its PHP properties. Because of this, `clone`, `serialize` and `var_dump` work.
 
@@ -41,9 +45,73 @@ PHP can refuse a new value, for example if the property is a reference to a prop
 
 ## Methods
 
-- `c.method` adds a public method. Its [signature](functions.md) is as in PHP.
+- `c.method` adds a method. Its [signature](functions.md) is as in PHP, and can start with `private`, `protected` or `final`.
 - `__construct` and `__destruct` have no result type. Their functions give `.Null` or an error.
-- `c.static_method` adds a public static method. Its function gets only `args`.
+- `c.static_method` adds a static method. Its function gets only `args`. Do not write `static` in the signature.
+- `c.abstract_method("area(): float")` adds a method that a child class must have. The class must be `abstract`.
 - Methods with special names, such as `__toString`, work as in PHP.
 
-A class is always `final` and does not allow dynamic properties. Inheritance and interfaces come later. See the [roadmap](../ROADMAP.md).
+To call a method that a child class can change, use `this.object().call("area", [])`. This also works for private and protected methods.
+
+## Constants and static properties
+
+```blood
+fn ticket(mut c: php.Class) needs { php.Php } {
+    c.constant("PREFIX", .Str(std.bytes.of_str("T-")))
+    c.constant("protected LIMIT", .Int(2))
+    c.static_property("private int last = 0")
+    c.property("readonly int number")
+    c.method("private __construct(int number)", ticket_start)
+    c.static_method("next(): self", next_ticket)
+}
+
+fn ticket_start(mut this: php.Object, mut args: php.Args) -> php.Value {
+    this.set(0, .Int(args.int(0)))
+    .Null
+}
+
+fn next_ticket(mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(last) = php.static_property("Demo\\Ticket", "last") else { return .Thrown }
+    let number = last.int() + 1
+    if !php.set_static_property("Demo\\Ticket", "last", .Int(number)) { return .Thrown }
+    let .Some(made) = php.new_object("Demo\\Ticket", [.Int(number)]) else { return .Thrown }
+    .Ref(made)
+}
+```
+
+- A constant is `null`, a bool, a number or a string. It can be `private`, `protected` and `final`.
+- `php.static_property(class, name)` reads a static property, and `php.set_static_property` changes it at once. They also work for classes in PHP code. A method can use the private static properties of its class. `php.static_property_direct` does not copy a string or an array.
+- PHP sets the static properties to their default values again for each request.
+- A method can make an object with the private constructor of its class.
+
+## Exception classes with methods
+
+`c.extends` makes the class an exception class. The parent follows the same rules as for [`m.exception`](exceptions.md#exception-classes).
+
+```blood
+fn http_error(mut c: php.Class) needs { php.Php } {
+    c.extends("RuntimeException")
+    c.property("private int status = 500")
+    c.method("__construct(string message, int status = 500)", http_error_start)
+    c.method("status(): int", http_error_status)
+}
+
+fn http_error_start(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    if this.call_parent("__construct", [.Str(args.bytes(0).to_vec())]) is .None { return .Thrown }
+    this.set(0, .Int(args.int(1)))
+    .Null
+}
+
+fn http_error_status(mut this: php.Object, mut _args: php.Args) -> php.Value { .Int(this.int(0)) }
+```
+
+`this.call_parent(name, args)` calls the method of the parent class, as `parent::name()` in PHP. It gives `.None` after an exception.
+
+## Limits
+
+- A class does not allow dynamic properties.
+- A class can extend only an exception class. Other parents and interfaces come later. See the [roadmap](../ROADMAP.md).
+- An exception class cannot have a property or a constant with a name that its parent already has. This includes the private properties of `Exception`: `string`, `trace` and `previous`.
+- If a child class in PHP code adds hooks to a property (PHP 8.4), `this` does not use the hooks. Use `this.object().property("name")` for such a property.
+- A constant has no declared type, and its value cannot be an array.
+- Static methods cannot be abstract.

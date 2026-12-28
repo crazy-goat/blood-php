@@ -36,8 +36,9 @@ const CALL_HELD: u64 = 16
 /// The caller.
 const CALL_PREVIOUS: u64 = 48
 const CLASS_NAME: u64 = 8
+const CLASS_PARENT: u64 = 16
+const PROPERTY_INFO_CLASS: u64 = 32
 const CLASS_FLAGS: u64 = 28
-const OBJECT_PROPERTIES: u64 = 40
 const FUNC_NAME: u64 = 8
 const FUNC_SCOPE: u64 = 16
 const FUNC_FLAGS: u64 = 4
@@ -85,9 +86,18 @@ const BUCKET_STRING: u64 = 24
 const MAX_DEPTH: u32 = 256
 const GC_STRING: u32 = 22u32
 const ACC_PUBLIC: u32 = 1u32
+const ACC_PROTECTED: u32 = 2u32
 const ACC_PRIVATE: u32 = 4u32
+const VISIBILITY: u32 = 7u32
 const ACC_STATIC: u32 = 16u32
 const ACC_FINAL: u32 = 32u32
+const ACC_ABSTRACT: u32 = 64u32
+/// For a property. A class has a different flag.
+const ACC_READONLY: u32 = 128u32
+const ACC_READONLY_CLASS: u32 = 65536u32
+/// BP_VAR_R and BP_VAR_W.
+const FOR_READ: i32 = 0
+const FOR_WRITE: i32 = 1
 const ACC_INTERFACE: u32 = 1u32
 /// In the type of an object: PHP does not call its destructor.
 const NO_DESTRUCTOR: u32 = 256u32
@@ -132,19 +142,29 @@ const HEADER_CONSTANTS: u64 = 16
 const HEADER_CONSTANT_COUNT: u64 = 24
 
 /// A property: address and length of the name, type and access flags.
-const PROPERTY_SIZE: u64 = 32
+const PROPERTY_SIZE: u64 = 40
 const PROPERTY_LEN: u64 = 8
 const PROPERTY_MASK: u64 = 16
 const PROPERTY_ACCESS: u64 = 20
 /// Address of the class names of the type.
 const PROPERTY_CLASSES: u64 = 24
+/// The place in the object. PHP gives it when it gets the property.
+const PROPERTY_PLACE: u64 = 32
 
 /// A class: address and length of the name, and its function table.
-const CLASS_RECORD_SIZE: u64 = 32
+const CLASS_RECORD_SIZE: u64 = 64
 const CLASS_RECORD_LEN: u64 = 8
 const CLASS_RECORD_FUNCTIONS: u64 = 16
 /// Address of the name of the parent, or 0. Only an exception class has a parent.
 const CLASS_RECORD_PARENT: u64 = 24
+const CLASS_RECORD_FLAGS: u64 = 32
+/// The number of static properties. Their records follow the ones of the other properties.
+const CLASS_RECORD_STATICS: u64 = 40
+/// Address and number of the constants. A record is as for a global constant, then the access flags.
+const CLASS_RECORD_CONSTANTS: u64 = 48
+const CLASS_RECORD_CONSTANT_COUNT: u64 = 56
+const CLASS_CONSTANT_SIZE: u64 = 48
+const CLASS_CONSTANT_ACCESS: u64 = 40
 
 /// A constant: address and length of the name, then its value as a Default record.
 const CONSTANT_SIZE: u64 = 40
@@ -197,6 +217,10 @@ pub extern service Runtime {
     fn set_string(mut array: Zval, @ptr key: [u8], len: std.ffi.CSize, mut value: Zval) = "add_assoc_zval_ex";
     fn register_class(class: std.ffi.Ptr<u8>, parent: Option<std.ffi.Ptr<u8>>) -> std.ffi.Ptr<u8> = "zend_register_internal_class_ex";
     fn declare_property(class: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mut default: Zval, access: i32, doc: Option<std.ffi.Ptr<u8>>, move type_: ZendType) -> std.ffi.Ptr<u8> = "zend_declare_typed_property";
+    fn declare_constant(class: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mut value: Zval, access: i32, doc: Option<std.ffi.Ptr<u8>>) -> std.ffi.Ptr<u8> = "zend_declare_class_constant_ex";
+    /// Gives 0 after an exception. PHP checks the class in GLOBALS_SCOPE.
+    fn static_property(class: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, access: i32) -> Option<std.ffi.Ptr<u8>> = "zend_std_get_static_property";
+    fn set_static_property(class: std.ffi.Ptr<u8>, @ptr name: [u8], len: std.ffi.CSize, mut value: Zval) -> i32 = "zend_update_static_property";
     fn null_constant(name: std.ffi.Ptr<u8>, len: std.ffi.CSize, flags: i32, module: i32) = "zend_register_null_constant";
     fn bool_constant(name: std.ffi.Ptr<u8>, len: std.ffi.CSize, value: bool, flags: i32, module: i32) = "zend_register_bool_constant";
     fn int_constant(name: std.ffi.Ptr<u8>, len: std.ffi.CSize, value: i64, flags: i32, module: i32) = "zend_register_long_constant";
@@ -365,13 +389,13 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     1
 }
 
-/// Copies the properties, or returns `.None` after a PHP exception. The class is final, so its
-/// properties are the first slots of the object.
+/// Copies the properties, or returns `.None` after a PHP exception. The properties have
+/// the same places in an object of a child class.
 priv fn read_object(ex: u64, object: u64, header: u64, direct: bool) -> Option<Object> needs { Runtime, std.Unsafe } {
     let properties = get_u64(header, 0)
     let out = Object { items: Vec.new<Data>(), ready: Vec.new<bool>(), changed: Vec.new<bool>(), itself: Ref { value: object, type_: IS_OBJECT_EX, own: false } }
     for i in 0..get_u64(header, HEADER_COUNT) {
-        let slot = object + OBJECT_PROPERTIES + i * ZVAL_SIZE
+        let slot = object + get_u64(properties, i * PROPERTY_SIZE + PROPERTY_PLACE)
         let zval = if get_u8(slot, ZVAL_TYPE) == IS_REFERENCE { get_u64(slot, 0) + REFERENCE_VAL } else { slot }
         out.ready.push(get_u8(zval, ZVAL_TYPE) != 0u8)
         out.changed.push(false)
@@ -609,7 +633,11 @@ priv fn strict_caller(ex: u64) -> bool needs { std.Unsafe } {
 priv fn object_fits(ex: u64, object: u64, mask: u32, classes: u64) -> bool needs { Runtime, std.Unsafe } {
     let class = get_u64(object, OBJECT_CLASS)
     let own = get_u64(get_u64(ex, CALL_FUNC), FUNC_SCOPE)
-    if mask & MAY_BE_STATIC != 0 && own != 0 && is_a(class, own) { return true }
+    if mask & MAY_BE_STATIC != 0 && own != 0 {
+        // The class in the call, which can be a child of `own`. A static method has no object.
+        let this = get_u64(ex, CALL_THIS)
+        if is_a(class, if get_u8(ex, CALL_THIS + ZVAL_TYPE) == IS_OBJECT { get_u64(this, OBJECT_CLASS) } else { this }) { return true }
+    }
     if classes == 0 { return false }
     let start = classes
     loop {
@@ -919,6 +947,11 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
         set_u64(at, 0, permanent_text(m.classes[i].name))
         set_u64(at, CLASS_RECORD_LEN, m.classes[i].name.len())
         let table = class_table(m.classes[i])
+        let access = m.classes[i].access
+        set_u64(at, CLASS_RECORD_FLAGS, (access & (ACC_FINAL | ACC_ABSTRACT) | if access & ACC_READONLY != 0 { ACC_READONLY_CLASS } else { 0u32 }).to_u64())
+        set_u64(at, CLASS_RECORD_STATICS, m.classes[i].statics.len())
+        set_u64(at, CLASS_RECORD_CONSTANTS, class_constants(m.classes[i].constants))
+        set_u64(at, CLASS_RECORD_CONSTANT_COUNT, m.classes[i].constants.len())
         set_u64(table - HEADER_SIZE, HEADER_CLASS, i)
         set_u64(at, CLASS_RECORD_FUNCTIONS, table)
         if m.classes[i].parent != "" { set_u64(at, CLASS_RECORD_PARENT, permanent_text(m.classes[i].parent)) }
@@ -947,21 +980,39 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
 /// The function table of a class, with its properties in the header.
 priv fn class_table(c: Class) -> u64 needs { Runtime, std.Unsafe } {
     let table = function_table(c.methods)
-    let properties = permanent((c.properties.len() + 1) * PROPERTY_SIZE)
-    let defaults = permanent((c.properties.len() + 1) * DEFAULT_SIZE)
-    for i in 0..c.properties.len() {
-        let at = properties + i * PROPERTY_SIZE
-        set_u64(at, 0, permanent_text(c.properties[i].param.name))
-        set_u64(at, PROPERTY_LEN, c.properties[i].param.name.len())
-        set_u32(at, PROPERTY_MASK, c.properties[i].param.types | if c.properties[i].param.classes != "" { TYPE_NAME } else { 0u32 })
-        set_u64(at, PROPERTY_CLASSES, permanent_text(c.properties[i].param.classes))
-        set_u32(at, PROPERTY_ACCESS, if c.properties[i].private { ACC_PRIVATE } else { ACC_PUBLIC })
-        put_default(defaults + i * DEFAULT_SIZE, c.properties[i].param)
+    let count = c.properties.len()
+    let properties = permanent((count + c.statics.len() + 1) * PROPERTY_SIZE)
+    let defaults = permanent((count + c.statics.len() + 1) * DEFAULT_SIZE)
+    for i in 0..count { put_property(properties + i * PROPERTY_SIZE, defaults + i * DEFAULT_SIZE, c.properties[i]) }
+    for i in 0..c.statics.len() {
+        put_property(properties + (count + i) * PROPERTY_SIZE, defaults + (count + i) * DEFAULT_SIZE, c.statics[i])
     }
     set_u64(table - HEADER_SIZE, 0, properties)
     set_u64(table - HEADER_SIZE, HEADER_COUNT, c.properties.len())
     set_u64(table - HEADER_SIZE, HEADER_DEFAULTS, defaults)
     table
+}
+
+priv fn put_property(at: u64, default: u64, p: Property) needs { Runtime, std.Unsafe } {
+    set_u64(at, 0, permanent_text(p.param.name))
+    set_u64(at, PROPERTY_LEN, p.param.name.len())
+    set_u32(at, PROPERTY_MASK, p.param.types | if p.param.classes != "" { TYPE_NAME } else { 0u32 })
+    set_u64(at, PROPERTY_CLASSES, permanent_text(p.param.classes))
+    set_u32(at, PROPERTY_ACCESS, p.access)
+    put_default(default, p.param)
+}
+
+/// Address of the records of the constants.
+priv fn class_constants(constants: Vec<ClassConstant>) -> u64 needs { Runtime, std.Unsafe } {
+    let out = permanent((constants.len() + 1) * CLASS_CONSTANT_SIZE)
+    for i in 0..constants.len() {
+        let at = out + i * CLASS_CONSTANT_SIZE
+        set_u64(at, 0, permanent_text(constants[i].name))
+        set_u64(at, CONSTANT_LEN, constants[i].name.len())
+        put_data(at + CONSTANT_VALUE, constants[i].value)
+        set_u32(at, CLASS_CONSTANT_ACCESS, constants[i].access)
+    }
+    out
 }
 
 /// Address of a zend_function_entry table with a header before it and the handlers after it.
@@ -978,10 +1029,14 @@ priv fn function_table(functions: Vec<Function>) -> u64 needs { Runtime, std.Uns
         if functions[i].direct { set_u64(handler, HANDLER_DIRECT, 1) }
         match functions[i].kind {
             .Plain => {}
-            .Static => set_u32(at, FUNCTION_FLAGS, ACC_PUBLIC | ACC_STATIC),
+            .Static => set_u32(at, FUNCTION_FLAGS, functions[i].access | ACC_STATIC),
             .Method => {
                 set_u64(handler, HANDLER_METHOD, 1)
-                set_u32(at, FUNCTION_FLAGS, ACC_PUBLIC)
+                set_u32(at, FUNCTION_FLAGS, functions[i].access)
+            }
+            .Abstract => {
+                set_u64(at, 8, 0)
+                set_u32(at, FUNCTION_FLAGS, functions[i].access | ACC_ABSTRACT)
             }
         }
         set_u64(at, 16, arg_table(functions[i].params, functions[i].result))
@@ -1052,16 +1107,52 @@ priv fn register_constant(record: u64, number: i32) needs { Runtime, std.Unsafe 
     }
 }
 
+/// The name as PHP keeps it in its tables, with a zero byte after it.
+fn lower_text(name: str) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for b in std.bytes.of_str(name) { out.push(if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }) }
+    out.push(0u8)
+    out
+}
+
 /// The class for an exception class to extend, or 0. At the start, only the table of all classes exists.
 priv fn exception_class(name: str) -> u64 needs { Runtime, Threads, std.Unsafe } {
-    let lower = Vec.new<u8>()
-    for b in std.bytes.of_str(name) { lower.push(if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }) }
-    let len = lower.len()
-    lower.push(0u8)
-    let .Some(at) = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(get_u64(compiler_globals(), GLOBALS_CLASSES)), lower.view_of(), std.ffi.CSize.from_u64(len)) else { return 0 }
+    let lower = lower_text(name)
+    let .Some(at) = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(get_u64(compiler_globals(), GLOBALS_CLASSES)), lower.view_of(), std.ffi.CSize.from_u64(name.len())) else { return 0 }
     let class = get_u64(at.raw(), 0)
     if get_u32(class, CLASS_FLAGS) & (ACC_FINAL | ACC_INTERFACE) != 0 { return 0 }
     if is_a(class, get_u64(Runtime.throwable().raw(), 0)) { class } else { 0 }
+}
+
+/// The first name in the records that is also in `table`, a HashTable of the parent.
+priv fn inherited_name(table: u64, records: u64, size: u64, count: u64) -> Option<str> needs { Runtime, std.Unsafe } {
+    for i in 0..count {
+        let name = property_name(records + i * size)
+        let text = with_nul(name)
+        let found = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(table), text.view_of(), std.ffi.CSize.from_u64(name.len()))
+        if found is .Some(_) { return .Some(name) }
+    }
+    .None
+}
+
+/// The name of an abstract method of the class.
+priv fn abstract_method(class: u64) -> Option<str> needs { Runtime, std.Unsafe } {
+    let table = class + CLASS_METHODS
+    for i in 0..get_u32(table, ARRAY_USED).to_u64() {
+        let bucket = get_u64(table, ARRAY_DATA) + i * BUCKET_SIZE
+        if get_u8(bucket, ZVAL_TYPE) == 0u8 { continue }
+        let function = get_u64(bucket, 0)
+        if get_u32(function, FUNC_FLAGS) & ACC_ABSTRACT != 0 {
+            return .Some(std.text.from_utf8_lossy(string_bytes(get_u64(function, FUNC_NAME)).view_of()))
+        }
+    }
+    .None
+}
+
+/// Shows why PHP cannot start.
+priv fn refuse_class(record: u64, problem: str) -> bool needs { Runtime, std.Unsafe } {
+    report_start(E_CORE_ERROR, "class ${c_text(get_u64(record, 0))}: $problem")
+    false
 }
 
 /// Gives false after a message about a problem.
@@ -1073,23 +1164,39 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, 
         return false
     }
     let table = get_u64(record, CLASS_RECORD_FUNCTIONS)
+    if base != 0 {
+        // PHP gives an equal name the place of the parent, also if it is private there.
+        let count = get_u64(table - HEADER_SIZE, HEADER_COUNT) + get_u64(record, CLASS_RECORD_STATICS)
+        let taken = inherited_name(base + CLASS_PROPERTIES, get_u64(table - HEADER_SIZE, 0), PROPERTY_SIZE, count)
+        if taken is .Some(name) { return refuse_class(record, "the class ${c_text(parent)} already has the property $name") }
+        taken = inherited_name(base + CLASS_CONSTANTS, get_u64(record, CLASS_RECORD_CONSTANTS), CLASS_CONSTANT_SIZE, get_u64(record, CLASS_RECORD_CONSTANT_COUNT))
+        if taken is .Some(name) { return refuse_class(record, "the class ${c_text(parent)} already has the constant $name") }
+    }
     let template = permanent(CLASS_SIZE)
     set_u64(template, CLASS_NAME, interned_string(get_u64(record, 0), get_u64(record, CLASS_RECORD_LEN)))
     set_u64(template, CLASS_FUNCTIONS, table)
-    if base != 0 {
-        let _ = Runtime.register_class(std.ffi.Ptr.from_raw<u8>(template), .Some(std.ffi.Ptr.from_raw<u8>(base)))
-        return true
+    let above: Option<std.ffi.Ptr<u8>> = if base == 0 { .None } else { .Some(std.ffi.Ptr.from_raw<u8>(base)) }
+    let class = Runtime.register_class(std.ffi.Ptr.from_raw<u8>(template), above)
+    if get_u64(record, CLASS_RECORD_FLAGS).to_u32() & ACC_ABSTRACT == 0 {
+        if abstract_method(class.raw()) is .Some(name) { return refuse_class(record, "the abstract method $name of a parent is missing") }
     }
-    let class = Runtime.register_class(std.ffi.Ptr.from_raw<u8>(template), .None)
-    set_u32(class.raw(), CLASS_FLAGS, get_u32(class.raw(), CLASS_FLAGS) | ACC_FINAL | ACC_NO_DYNAMIC_PROPERTIES)
+    set_u32(class.raw(), CLASS_FLAGS, get_u32(class.raw(), CLASS_FLAGS) | get_u64(record, CLASS_RECORD_FLAGS).to_u32() | ACC_NO_DYNAMIC_PROPERTIES)
+    for i in 0..get_u64(record, CLASS_RECORD_CONSTANT_COUNT) {
+        let at = get_u64(record, CLASS_RECORD_CONSTANTS) + i * CLASS_CONSTANT_SIZE
+        let name = interned_string(get_u64(at, 0), get_u64(at, CONSTANT_LEN))
+        let value = default_zval(at + CONSTANT_VALUE)
+        let _ = Runtime.declare_constant(class, std.ffi.Ptr.from_raw<u8>(name), mut value, get_u32(at, CLASS_CONSTANT_ACCESS).to_i32(), .None)
+    }
     let header = table - HEADER_SIZE
-    for i in 0..get_u64(header, HEADER_COUNT) {
+    for i in 0..get_u64(header, HEADER_COUNT) + get_u64(record, CLASS_RECORD_STATICS) {
         let at = get_u64(header, 0) + i * PROPERTY_SIZE
         let name = interned_string(get_u64(at, 0), get_u64(at, PROPERTY_LEN))
         let default = default_zval(get_u64(header, HEADER_DEFAULTS) + i * DEFAULT_SIZE)
         let type_ = property_type(get_u32(at, PROPERTY_MASK), get_u64(at, PROPERTY_CLASSES))
         let access = get_u32(at, PROPERTY_ACCESS).to_i32()
-        let _ = Runtime.declare_property(class, std.ffi.Ptr.from_raw<u8>(name), mut default, access, .None, move type_)
+        let info = Runtime.declare_property(class, std.ffi.Ptr.from_raw<u8>(name), mut default, access, .None, move type_)
+        // The first field of a zend_property_info. An exception class has the properties of its parent first.
+        set_u64(at, PROPERTY_PLACE, get_u32(info.raw(), 0).to_u64())
     }
     true
 }

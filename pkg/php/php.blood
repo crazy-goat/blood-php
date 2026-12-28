@@ -149,10 +149,10 @@ pub enum Value {
 }
 
 @derive(Copy, Eq)
-pub enum Kind { Plain, Method, Static }
+pub enum Kind { Plain, Method, Static, Abstract }
 
 /// `result.bits` is 0 for no declared type. A direct function gets no copies.
-pub struct Function { name: str, params: Vec<Param>, result: Types, kind: Kind, direct: bool }
+pub struct Function { name: str, params: Vec<Param>, result: Types, kind: Kind, direct: bool, access: u32 }
 
 pub struct Constant { name: str, value: Data }
 
@@ -209,8 +209,8 @@ priv fn Module.add(mut m: Module, signature: str, direct: bool, run: (mut Args) 
         if m.task.class == 0 && m.task.here() { m.task.result = .Some(run(mut m.task.args)) }
         return
     }
-    match read_signature(signature, true) {
-        .Ok(s) => m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain, direct }),
+    match read_signature(signature, true, 0u32) {
+        .Ok(s) => m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain, direct, access: 0u32 }),
         .Err(problem) => m.fail(signature, problem),
     }
 }
@@ -222,37 +222,37 @@ fn Module.fail(mut m: Module, signature: str, problem: str) {
 
 fn problem_text(signature: str, problem: str) -> str { "\"$signature\": $problem" }
 
-/// Adds a class. Write a namespace as "Name\\Class". `describe` adds its properties and methods.
+/// Adds a class: "Demo\\Shape", "final Demo\\Circle", "abstract Demo\\Shape" or "readonly Demo\\Point".
+/// `describe` adds its constants, properties and methods.
 pub fn Module.class(mut m: Module, name: str, describe: (mut Class) -> ()) {
     if m.task.running {
         if m.task.class == 0 || !m.task.here() { return }
-        let c = new_class(name, std.mem.replace(mut m.task, no_task()))
+        let c = new_class(name, 0u32, std.mem.replace(mut m.task, no_task()))
         c.task.left = c.task.function
         describe(mut c)
         m.task = std.mem.replace(mut c.task, no_task())
         return
     }
-    let c = new_class(name, no_task())
-    describe(mut c)
-    if c.problem is .Some(problem) {
-        let text = "class ${c.name}: $problem"
-        if m.problem is .None { m.problem = .Some(text) }
+    match read_name(name, true, ACC_FINAL | ACC_ABSTRACT | ACC_READONLY) {
+        .Ok(read) => {
+            let c = new_class(read.name, read.access, no_task())
+            describe(mut c)
+            c.check()
+            if c.problem is .Some(problem) {
+                let text = "class ${c.name}: $problem"
+                if m.problem is .None { m.problem = .Some(text) }
+            }
+            m.classes.push(c)
+        }
+        .Err(problem) => m.fail(name, problem),
     }
-    m.classes.push(c)
 }
 
-/// Adds an exception class. `parent` is an exception class of PHP, such as "RuntimeException", or one that
-/// `describe` added before.
+/// Adds an exception class without its own methods. `parent` is an exception class of PHP, such as
+/// "RuntimeException", or one that `describe` added before.
 pub fn Module.exception(mut m: Module, name: str, parent: str) {
-    if m.task.running {
-        // It has a position between the classes, but no functions.
-        if m.task.class != 0 { let _ = m.task.here() }
-        return
-    }
     if parent == "" { m.fail(name, "an exception class must have a parent") }
-    let c = new_class(name, no_task())
-    c.parent = parent.clone()
-    m.classes.push(c)
+    m.class(name) { c => c.extends(parent) }
 }
 
 /// Adds a global constant. Write a namespace as "Name\\CONSTANT". The value cannot be an array.

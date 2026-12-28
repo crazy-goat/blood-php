@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A class is not `final` by default, as in PHP. Write `m.class("final Name", ...)` for a final class.
+
 ### Added
 
+- Classes: constants, static properties, `readonly` and `protected`, private and abstract methods, and `final`, `abstract` and `readonly` classes. An exception class can have properties and methods with `c.extends`.
 - Exceptions: `php.throw_new` and `.Throw` throw any exception class, `php.caught` catches an exception of PHP code, and `m.exception` adds an exception class.
 - Objects and resources: arguments, results, elements and properties. Blood can read and change properties, call methods, check classes and make objects with `php.new_object`.
 - The types `object`, `iterable`, `self`, `static` and class names in signatures.

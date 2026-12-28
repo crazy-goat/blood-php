@@ -9,6 +9,12 @@ const FUNC_MODULE: u64 = 96
 const CLASS_SIZE: u64 = 520
 /// zend_class_entry.info.internal.builtin_functions
 const CLASS_FUNCTIONS: u64 = 504
+/// zend_class_entry.function_table
+const CLASS_METHODS: u64 = 64
+/// zend_class_entry.properties_info
+const CLASS_PROPERTIES: u64 = 120
+/// zend_class_entry.constants_table
+const CLASS_CONSTANTS: u64 = 176
 /// The type of a zval with a reference.
 const IS_REFERENCE_EX: u32 = 778u32
 /// The flag of a type with the text of class names.
@@ -34,4 +40,6 @@ fn build_id(zts: bool) -> std.ffi.CStr {
 extern service Version {
     /// The type name for error messages, such as "string".
     fn type_name(value: std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8> = "zend_zval_value_name";
+    /// Calls a zend_function. Before PHP 8.6, the C function does not have `used`, and ignores it.
+    fn call_known(function: std.ffi.Ptr<u8>, object: Option<std.ffi.Ptr<u8>>, class: std.ffi.Ptr<u8>, result: std.ffi.MutPtr<u8>, count: u32, params: std.ffi.Ptr<u8>, named: Option<std.ffi.Ptr<u8>>, used: u32) = "zend_call_known_function";
 }

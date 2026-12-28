@@ -46,6 +46,9 @@ SAME(offsetof(zend_function, common.fn_flags), 4);
 SAME(offsetof(zend_function, common.function_name), 8);
 SAME(offsetof(zend_function, common.scope), 16);
 SAME(offsetof(zend_class_entry, name), 8);
+SAME(offsetof(zend_class_entry, parent), 16);
+SAME(offsetof(zend_property_info, offset), 0);
+SAME(offsetof(zend_property_info, ce), 32);
 SAME(offsetof(zend_class_entry, ce_flags), 28);
 SAME(offsetof(zend_object, properties_table), 40);
 SAME(offsetof(zend_object, ce), 16);
@@ -116,7 +119,15 @@ SAME(E_CORE_ERROR, 16);
 SAME(E_CORE_WARNING, 32);
 SAME(CONST_PERSISTENT, 1);
 SAME(ZEND_ACC_PUBLIC, 1);
+SAME(ZEND_ACC_PROTECTED, 2);
 SAME(ZEND_ACC_PRIVATE, 4);
+SAME(ZEND_ACC_PPP_MASK, 7);
+SAME(ZEND_ACC_ABSTRACT, 64);
+SAME(ZEND_ACC_EXPLICIT_ABSTRACT_CLASS, 64);
+SAME(ZEND_ACC_READONLY, 128);
+SAME(ZEND_ACC_READONLY_CLASS, 65536);
+SAME(BP_VAR_R, 0);
+SAME(BP_VAR_W, 1);
 SAME(ZEND_ACC_STATIC, 16);
 SAME(ZEND_ACC_FINAL, 32);
 SAME(ZEND_ACC_NO_DYNAMIC_PROPERTIES, 8192);
@@ -134,6 +145,12 @@ int main(void)
     U64("CLASS_SIZE", sizeof(zend_class_entry));
     printf("/// zend_class_entry.info.internal.builtin_functions\n");
     U64("CLASS_FUNCTIONS", offsetof(zend_class_entry, info.internal.builtin_functions));
+    printf("/// zend_class_entry.function_table\n");
+    U64("CLASS_METHODS", offsetof(zend_class_entry, function_table));
+    printf("/// zend_class_entry.properties_info\n");
+    U64("CLASS_PROPERTIES", offsetof(zend_class_entry, properties_info));
+    printf("/// zend_class_entry.constants_table\n");
+    U64("CLASS_CONSTANTS", offsetof(zend_class_entry, constants_table));
     printf("/// The type of a zval with a reference.\n");
     U32("IS_REFERENCE_EX", IS_REFERENCE_EX);
     printf("/// The flag of a type with the text of class names.\n");
@@ -158,11 +175,20 @@ int main(void)
     printf("fn build_id(zts: bool) -> std.ffi.CStr {\n");
     printf("    if zts { c\"API%d,TS\" } else { c\"API%d,NTS\" }\n}\n", ZEND_MODULE_API_NO, ZEND_MODULE_API_NO);
     printf("\nextern service Version {\n    /// The type name for error messages, such as \"string\".\n");
-    printf("    fn type_name(value: std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8> = \"%s\";\n}\n",
+    printf("    fn type_name(value: std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8> = \"%s\";\n",
 #if PHP_VERSION_ID >= 80300
         "zend_zval_value_name"
 #else
         "zend_zval_type_name"
+#endif
+    );
+    printf("    /// Calls a zend_function. Before PHP 8.6, the C function does not have `used`, and ignores it.\n");
+    printf("    fn call_known(function: std.ffi.Ptr<u8>, object: Option<std.ffi.Ptr<u8>>, class: std.ffi.Ptr<u8>, result: std.ffi.MutPtr<u8>, "
+           "count: u32, params: std.ffi.Ptr<u8>, named: Option<std.ffi.Ptr<u8>>, used: u32) = \"%s\";\n}\n",
+#if PHP_VERSION_ID >= 80600
+        "zend_call_known_function_ex"
+#else
+        "zend_call_known_function"
 #endif
     );
     return 0;
