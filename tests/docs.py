@@ -32,12 +32,14 @@ last = extension.index("\n}", extension.index("fn describe")) + 1
 large = blocks("docs/large-values.md", "blood")
 objects = blocks("docs/objects.md", "blood")
 exceptions = blocks("docs/exceptions.md", "blood")
+inherit = blocks("docs/inheritance.md", "blood")
 head, tail = extension[:last], extension[last:]
 added = (
     '    m.function("demo_double(int n): int", double)\n'
     '    m.function("demo_squares(array a): array", squares)\n'
     '    m.function("demo_kind(int|string|null v): string", kind)\n'
     + textwrap.indent(large[1] + large[3] + objects[1] + objects[3] + objects[5] + exceptions[1] + exceptions[3], "    ")
+    + textwrap.indent('m.class("Demo\\\\WordList", word_list)\n' + inherit[2] + inherit[5] + inherit[6], "    ")
     + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
     + '    m.class("Demo\\\\Ticket", ticket)\n'
@@ -62,6 +64,10 @@ parts = [
     objects[4],
     exceptions[0],
     exceptions[2],
+    inherit[0],
+    inherit[1],
+    inherit[3],
+    inherit[4],
     *blocks("docs/arrays.md", "blood"),
     *blocks("docs/classes.md", "blood"),
 ]
@@ -78,9 +84,9 @@ broken_starts = {
     'm.exception("Bad", "")': '"Bad": an exception class must have a parent',
     'm.class("final abstract Bad", counter)': '"final abstract Bad": abstract and final are not possible together',
     'm.class("Bad Name", counter)': '"Bad Name": unexpected text: Name',
-    'm.exception("Demo\\\\Bad", "No\\\\Parent")': '"Demo\\Bad": PHP has no exception class No\\Parent that a class can extend',
-    'm.exception("Bad", "Throwable")': '"Bad": PHP has no exception class Throwable that a class can extend',
-    'm.exception("Bad", "stdClass")': '"Bad": PHP has no exception class stdClass that a class can extend',
+    'm.exception("Demo\\\\Bad", "No\\\\Parent")': "class Demo\\Bad: PHP has no exception class No\\Parent that a class can extend",
+    'm.exception("Bad", "Throwable")': "class Bad: PHP has no exception class Throwable that a class can extend",
+    'm.exception("Bad", "stdClass")': "class Bad: PHP has no exception class stdClass that a class can extend",
 }
 for member, cause in {
     'abstract_method("f(): int")': '"f": a class with an abstract method must be abstract',
@@ -100,14 +106,31 @@ broken_starts['m.class("readonly Bad") { c => c.static_property("int a") }'] = (
     'class Bad: "int a": a readonly class cannot have a static property'
 )
 broken_starts['m.class("readonly Bad") { c => c.extends("Exception") }'] = (
-    'class Bad: "Exception": a readonly class cannot extend an exception class'
+    "class Bad: only one of the class and its parent Exception is readonly"
+)
+broken_starts['m.class("Bad") { c => c.extends("Countable") }'] = "class Bad: PHP has no class Countable that a class can extend"
+broken_starts['m.class("Bad") { c => c.extends("Closure") }'] = "class Bad: PHP has no class Closure that a class can extend"
+broken_starts['m.class("Bad") { c => c.implements("stdClass") }'] = "class Bad: PHP has no interface stdClass"
+broken_starts['m.class("Bad") { c => c.implements("Countable") }'] = (
+    "class Bad: the abstract method count of a parent or an interface is missing"
+)
+broken_starts['m.interface("Bad") { c => c.extends("Exception") }'] = "class Bad: PHP has no interface Exception"
+broken_starts['m.interface("Bad") { c => c.property("int a") }'] = 'class Bad: "int a": an interface cannot have a property'
+broken_starts['m.interface("Bad") { c => c.method("f(): int", add) }'] = (
+    'class Bad: "f(): int": an interface can have only abstract methods'
+)
+broken_starts['m.interface("Bad") { c => c.constant("private A", .Null) }'] = (
+    'class Bad: "private A": a constant of an interface must be public'
+)
+broken_starts['m.interface("Bad") { c => c.implements("Countable") }'] = (
+    'class Bad: "Countable": an interface cannot implement; use extends'
 )
 broken_starts[
     """m.class("Bad") { c =>
         c.extends("Exception")
         c.property("string message")
     }"""
-] = "class Bad: the class Exception already has the property message"
+] = "class Bad: the parent already has the property message"
 broken_starts[
     """m.class("Bad") { c =>
         c.property("int a")
@@ -122,27 +145,31 @@ broken_starts[
 ] = 'class Bad: "private A": the class already has this constant'
 broken_starts[
     """m.class("Bad") { c =>
-        c.extends("Exception")
-        c.property("private ?string trace = null")
+        c.implements("Countable")
+        c.implements("\\\\countable")
     }"""
-] = "class Bad: the class Exception already has the property trace"
+] = 'class Bad: "\\countable": the class already has this interface'
 broken_starts[
-    """m.class("Base") { c =>
-        c.extends("Exception")
-        c.constant("A", .Null)
-    }
+    """m.class("Base") { c => c.constant("final A", .Null) }
     m.class("Bad") { c =>
         c.extends("Base")
         c.constant("A", .Null)
     }"""
-] = "class Bad: the class Base already has the constant A"
+] = "class Bad: the constant A of a parent or an interface is final"
+broken_starts[
+    """m.class("Base") { c => c.constant("A", .Null) }
+    m.class("Bad") { c =>
+        c.extends("Base")
+        c.constant("protected A", .Null)
+    }"""
+] = "class Bad: the constant A has a stricter visibility than in the parent"
 broken_starts[
     """m.class("abstract Base") { c =>
         c.extends("Exception")
         c.abstract_method("f(): int")
     }
     m.exception("Bad", "Base")"""
-] = "class Bad: the abstract method f of a parent is missing"
+] = "class Bad: the abstract method f of a parent or an interface is missing"
 test = r"""
 echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
@@ -158,9 +185,11 @@ test += "echo demo_withdraw(5, 2); try { demo_withdraw(1, 2); } catch (Demo\\NoM
 test += "try { demo_read_config('{'); } catch (InvalidArgumentException $e) { echo $e->getCode(), get_class($e->getPrevious()); }"
 test += "Demo\\Ticket::next(); echo Demo\\Ticket::PREFIX, Demo\\Ticket::next()->number;"
 test += "$e = new Demo\\HttpError('gone', 410); echo $e->getMessage(), $e->status();"
+test += "$w = (new Demo\\WordList)->add('one')->add('two'); echo count($w); foreach ($w as $word) echo $word;"
+test += "$s = new Demo\\Square; $s->side = 3; echo $s->describe(), $s->area(), $s instanceof Demo\\HasArea, $s::UNIT;"
 want = "abababxx 42 [1,4,9] 7 demo_repeat(): Argument #2 ($times) must be greater than or equal to 0 100 1.2 nullstring2[65,66]6[10,20]A"
 want += '6{"0":"a","1":0,"last":true}'
-want += "20200201Ada L13The balance is too low10JsonExceptionT-2gone410"
+want += "20200201Ada L13The balance is too low10JsonExceptionT-2gone4102onetwoshape has 5 letters91cm"
 os.makedirs("pkg/demo")
 try:
     with open("pkg/demo/package.blood", "w", encoding="utf-8") as f:
@@ -181,6 +210,13 @@ try:
         output = start.stdout + start.stderr
         if start.returncode <= 0 or f"Fatal error: The extension did not start: {cause}" not in output:
             sys.exit(f"FAIL  start with {line}: status {start.returncode}\n{output}")
+    # PHP itself shows the problem with a missing extension.
+    with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
+        f.write("\n".join([head, added, '    m.depends("missing")\n', *parts[2:]]))
+    subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True, stdout=subprocess.DEVNULL)
+    start = subprocess.run(php, capture_output=True, text=True)
+    if 'because required module "missing" is not loaded' not in start.stdout + start.stderr:
+        sys.exit(f"FAIL  missing extension: status {start.returncode}\n{start.stdout}{start.stderr}")
     print("ok    errors at the start")
 finally:
     shutil.rmtree("pkg/demo")

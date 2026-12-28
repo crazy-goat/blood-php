@@ -55,4 +55,4 @@ A trap in Blood is not an exception inside your function. You cannot catch it th
 
 - The parent is an exception class of PHP, such as `RuntimeException`, or a class that you added before.
 - The class has the constructor and the methods of its parent. To add your own, see [Classes](classes.md#exception-classes-with-methods).
-- If the parent does not exist, PHP does not start and shows the cause. PHP must load the extension of the parent before yours.
+- If the parent does not exist, PHP does not start and shows the cause. For a class of a different extension, see [`m.depends`](inheritance.md#classes-of-a-different-extension).

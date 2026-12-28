@@ -164,6 +164,8 @@ pub struct Module {
     functions: Vec<Function>
     classes: Vec<Class>
     constants: Vec<Constant>
+    /// The extensions that PHP must start before this one.
+    before: Vec<str>
     problem: Option<str>
     task: Task
 }
@@ -178,7 +180,7 @@ fn no_task() -> Task {
 
 fn new_module(move task: Task) -> Module {
     Module {
-        name: "", version: "", functions: Vec.new<Function>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(),
+        name: "", version: "", functions: Vec.new<Function>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(), before: Vec.new<str>(),
         problem: .None, task,
     }
 }
@@ -196,6 +198,14 @@ pub fn Module.extension(mut m: Module, name: str, version: str) {
     if m.task.running { return }
     m.name = name.clone()
     m.version = version.clone()
+}
+
+/// This extension uses the classes of a different extension, for example "dom". PHP starts that one first.
+/// Without it, PHP does not start this extension.
+pub fn Module.depends(mut m: Module, extension: str) {
+    if m.task.running { return }
+    if extension == "" { m.fail("depends", "the name of the extension is missing") }
+    m.before.push(extension.clone())
 }
 
 /// Adds a function. `signature` is as in PHP: "repeat(string text, int times = 2): string".
@@ -233,9 +243,24 @@ pub fn Module.class(mut m: Module, name: str, describe: (mut Class) -> ()) {
         m.task = std.mem.replace(mut c.task, no_task())
         return
     }
-    match read_name(name, true, ACC_FINAL | ACC_ABSTRACT | ACC_READONLY) {
+    m.add_class(name, .Class, ACC_FINAL | ACC_ABSTRACT | ACC_READONLY, describe)
+}
+
+/// Adds an interface. `describe` adds its constants and its methods, with `abstract_method`.
+pub fn Module.interface(mut m: Module, name: str, describe: (mut Class) -> ()) {
+    if m.task.running {
+        // It has a position between the classes, but no functions.
+        if m.task.class != 0 { let _ = m.task.here() }
+        return
+    }
+    m.add_class(name, .Interface, 0u32, describe)
+}
+
+priv fn Module.add_class(mut m: Module, name: str, kind: ClassKind, allowed: u32, describe: (mut Class) -> ()) {
+    match read_name(name, true, allowed) {
         .Ok(read) => {
             let c = new_class(read.name, read.access, no_task())
+            c.kind = kind
             describe(mut c)
             c.check()
             if c.problem is .Some(problem) {
@@ -252,7 +277,11 @@ pub fn Module.class(mut m: Module, name: str, describe: (mut Class) -> ()) {
 /// "RuntimeException", or one that `describe` added before.
 pub fn Module.exception(mut m: Module, name: str, parent: str) {
     if parent == "" { m.fail(name, "an exception class must have a parent") }
-    m.class(name) { c => c.extends(parent) }
+    if m.task.running {
+        if m.task.class != 0 { let _ = m.task.here() }
+        return
+    }
+    m.add_class(name, .Exception, ACC_FINAL | ACC_ABSTRACT) { c => c.extends(parent) }
 }
 
 /// Adds a global constant. Write a namespace as "Name\\CONSTANT". The value cannot be an array.

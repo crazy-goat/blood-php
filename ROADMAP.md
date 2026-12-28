@@ -21,7 +21,7 @@ The steps go from the easiest to the most difficult. Each step is one change. A 
 | 9 | Objects as arguments and results: properties, methods, `new` | done |
 | 10 | Exceptions: throw any class, catch, exception classes of the module | done |
 | 11 | Classes: constants, static properties, readonly, protected, abstract | done |
-| 12 | Interfaces, inheritance, `Countable`, `ArrayAccess`, `IteratorAggregate` | |
+| 12 | Interfaces, inheritance, `Countable`, `ArrayAccess`, `IteratorAggregate` | done |
 | 13 | Enums | |
 | 14 | INI settings and `phpinfo()` | |
 | 15 | Start and end of the process and of a request, state for one request | |

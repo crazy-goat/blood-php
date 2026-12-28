@@ -86,7 +86,7 @@ fn next_ticket(mut _args: php.Args) -> php.Value needs { php.Php } {
 
 ## Exception classes with methods
 
-`c.extends` makes the class an exception class. The parent follows the same rules as for [`m.exception`](exceptions.md#exception-classes).
+`c.extends` sets the parent. With an exception class as the parent, the class is an exception class. For other parents, see [Inheritance and interfaces](inheritance.md).
 
 ```blood
 fn http_error(mut c: php.Class) needs { php.Php } {
@@ -109,9 +109,8 @@ fn http_error_status(mut this: php.Object, mut _args: php.Args) -> php.Value { .
 
 ## Limits
 
-- A class does not allow dynamic properties.
-- A class can extend only an exception class. Other parents and interfaces come later. See the [roadmap](../ROADMAP.md).
-- An exception class cannot have a property or a constant with a name that its parent already has. This includes the private properties of `Exception`: `string`, `trace` and `previous`.
+- A class does not allow dynamic properties, except a child of `stdClass`.
+- A class cannot declare a property again that is public or protected in its parent. A private one is possible, as in PHP.
 - If a child class in PHP code adds hooks to a property (PHP 8.4), `this` does not use the hooks. Use `this.object().property("name")` for such a property.
 - A constant has no declared type, and its value cannot be an array.
-- Static methods cannot be abstract.
+- A static method cannot be abstract, except in an [interface](inheritance.md).

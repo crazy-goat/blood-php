@@ -5,8 +5,10 @@ namespace php
 pub struct Class {
     name: str
     access: u32
-    /// The name of an exception class, or empty.
+    kind: ClassKind
+    /// The name of the parent, or empty.
     parent: str
+    interfaces: Vec<str>
     constants: Vec<ClassConstant>
     properties: Vec<Property>
     statics: Vec<Property>
@@ -15,25 +17,59 @@ pub struct Class {
     task: Task
 }
 
+/// `Exception` is a class from `Module.exception`, with an exception class as its parent.
+@derive(Copy, Eq)
+pub enum ClassKind { Class, Exception, Interface }
+
 pub struct Property { param: Param, access: u32 }
 
 pub struct ClassConstant { name: str, access: u32, value: Data }
 
 fn new_class(name: str, access: u32, move task: Task) -> Class {
     Class {
-        name: name.clone(), access, parent: "", constants: Vec.new<ClassConstant>(), properties: Vec.new<Property>(),
+        name: name.clone(), access, kind: .Class, parent: "", interfaces: Vec.new<str>(), constants: Vec.new<ClassConstant>(), properties: Vec.new<Property>(),
         statics: Vec.new<Property>(), methods: Vec.new<Function>(), problem: .None, task,
     }
 }
 
-/// The class extends an exception class: one of PHP, such as "RuntimeException", or one that the
-/// extension added before.
+/// The class extends a class of PHP, such as "RuntimeException", or one that the extension added before.
+/// An interface can extend more than one interface.
 pub fn Class.extends(mut c: Class, parent: str) {
     if c.task.running { return }
     if parent == "" { c.fail("extends", "the name of the parent is missing") }
+    if c.kind == .Interface {
+        c.add_interface(parent)
+        return
+    }
     if c.parent != "" { c.fail(parent, "a class can extend only one class") }
-    if c.access & ACC_READONLY != 0 { c.fail(parent, "a readonly class cannot extend an exception class") }
     c.parent = parent.clone()
+}
+
+/// The class implements an interface of PHP, such as "Countable", or one that the extension added before.
+pub fn Class.implements(mut c: Class, interface: str) {
+    if c.task.running { return }
+    if interface == "" { c.fail("implements", "the name of the interface is missing") }
+    if c.kind == .Interface { c.fail(interface, "an interface cannot implement; use extends") }
+    c.add_interface(interface)
+}
+
+/// PHP ignores the case of a class name, and a backslash before it.
+priv fn same_class(a: str, b: str) -> bool { std.text.eq_ignore_ascii_case(plain_name(a), plain_name(b)) }
+
+/// The class name without a backslash before it.
+fn plain_name(name: str) -> str {
+    let bytes = std.bytes.of_str(name)
+    if bytes.len() == 0 || bytes[0] != 92u8 { return name.clone() }
+    let out = Vec.new<u8>()
+    for i in 1..bytes.len() { out.push(bytes[i]) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn Class.add_interface(mut c: Class, name: str) {
+    for other in c.interfaces {
+        if same_class(name, other) { c.fail(name, "the class already has this interface") }
+    }
+    c.interfaces.push(name.clone())
 }
 
 /// Adds a constant, for example "LIMIT" or "final protected LIMIT". It is public without a visibility.
@@ -45,6 +81,7 @@ pub fn Class.constant(mut c: Class, signature: str, move value: Data) {
     }
     match read_name(signature, false, VISIBILITY | ACC_FINAL) {
         .Ok(read) => {
+            if c.kind == .Interface && read.access & (ACC_PROTECTED | ACC_PRIVATE) != 0 { c.fail(signature, "a constant of an interface must be public") }
             if is_name(read.name, "class") { c.fail(signature, "a constant cannot have the name class") }
             if read.access & ACC_FINAL != 0 && read.access & ACC_PRIVATE != 0 { c.fail(signature, "a private constant cannot be final") }
             for other in c.constants {
@@ -83,6 +120,7 @@ pub fn Class.static_property(mut c: Class, signature: str) {
 }
 
 priv fn Class.check_property(mut c: Class, signature: str, name: str) {
+    if c.kind == .Interface { c.fail(signature, "an interface cannot have a property") }
     for p in c.properties {
         if p.param.name == name { c.fail(signature, "the class already has this property") }
     }
@@ -96,7 +134,7 @@ priv fn visible(access: u32) -> u32 { if access & VISIBILITY == 0 { access | ACC
 
 /// Looks for problems of the complete class.
 fn Class.check(mut c: Class) {
-    if c.access & ACC_ABSTRACT != 0 { return }
+    if c.access & ACC_ABSTRACT != 0 || c.kind == .Interface { return }
     for m in c.methods {
         if m.kind == .Abstract { c.fail(m.name, "a class with an abstract method must be abstract") }
     }
@@ -132,7 +170,8 @@ priv fn Class.add_static_method(mut c: Class, signature: str, direct: bool, run:
     c.add(signature, .Static, direct)
 }
 
-/// Adds a method that a child class must have, for example "protected area(): float". The class must be abstract.
+/// Adds a method that a child class must have, for example "protected area(): float". The class must be
+/// abstract. In an interface, the method can be `static`.
 pub fn Class.abstract_method(mut c: Class, signature: str) {
     if c.task.running {
         // It has a position between the methods, but no function.
@@ -143,7 +182,12 @@ pub fn Class.abstract_method(mut c: Class, signature: str) {
 }
 
 priv fn Class.add(mut c: Class, signature: str, kind: Kind, direct: bool) {
-    match read_signature(signature, false, if kind == .Abstract { ACC_PUBLIC | ACC_PROTECTED } else { VISIBILITY | ACC_FINAL }) {
+    let allowed = VISIBILITY | ACC_FINAL
+    if c.kind == .Interface {
+        allowed = ACC_PUBLIC | ACC_STATIC
+        if kind != .Abstract { c.fail(signature, "an interface can have only abstract methods") }
+    } else if kind == .Abstract { allowed = ACC_PUBLIC | ACC_PROTECTED }
+    match read_signature(signature, false, allowed) {
         .Ok(s) => {
             // Only a private constructor can be final in PHP.
             if s.access & ACC_FINAL != 0 && s.access & ACC_PRIVATE != 0 && !is_name(s.name, "__construct") {
