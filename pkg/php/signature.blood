@@ -1,0 +1,393 @@
+namespace php
+
+// Reads signatures in the syntax of PHP. A `$` before a name is optional, because Blood needs `$$` for it.
+
+/// A parameter or a property. `types` is a set of MAY_BE bits.
+pub struct Param { name: str, types: u32, default: Option<Data> }
+
+struct Signature { name: str, params: Vec<Param>, result: u32 }
+
+struct PropertySignature { param: Param, private: bool }
+
+/// The place in a signature. After the first problem, `at` is the end of the text.
+struct Reader { text: Vec<u8>, at: u64, problem: Option<str> }
+
+/// Reads for example "repeat(string text, int times = 2): string". Only the name of a plain function can
+/// have a namespace.
+fn read_signature(text: str, namespaces: bool) -> Result<Signature, str> {
+    let r = reader(text)
+    let name = r.word()
+    if name == "" { r.fail("the name is missing") } else { r.check_name(name, namespaces) }
+    let out = Signature { name, params: Vec.new<Param>(), result: 0 }
+    r.expect(40u8, "\"(\" is missing after the name")
+    while r.problem is .None && !r.take(41u8) {
+        let p = r.param()
+        if p.name == "this" { r.fail("a parameter cannot have the name this") }
+        for q in out.params {
+            if q.name == p.name { r.fail("two parameters have the name ${p.name}") }
+        }
+        if p.default is .None && out.params.len() > 0 && out.params[out.params.len() - 1].default.is_some() {
+            r.fail("the required parameter ${p.name} is after an optional one")
+        }
+        out.params.push(p)
+        if !r.take(44u8) {
+            r.expect(41u8, "\",\" or \")\" is missing after a parameter")
+            break
+        }
+    }
+    let magic = is_name(out.name, "__construct") || is_name(out.name, "__destruct")
+    if r.take(58u8) {
+        out.result = r.type_set(true)
+        if magic { r.fail("${out.name} cannot have a result type") }
+    } else if !magic {
+        r.fail("the result type is missing; write \": void\" for no result")
+    }
+    if r.end() is .Some(problem) { return .Err(problem) }
+    .Ok(out)
+}
+
+/// Reads for example "private int count = 0".
+fn read_property(text: str) -> Result<PropertySignature, str> {
+    let r = reader(text)
+    let start = r.at
+    let first = r.word()
+    let private = is_name(first, "private")
+    if !private && !is_name(first, "public") { r.at = start }
+    let param = r.param()
+    if r.end() is .Some(problem) { return .Err(problem) }
+    .Ok(PropertySignature { param, private })
+}
+
+priv fn reader(text: str) -> Reader { Reader { text: std.bytes.of_str(text), at: 0, problem: .None } }
+
+/// Keeps the first problem and goes to the end of the text.
+priv fn Reader.fail(mut r: Reader, message: str) {
+    if r.problem is .None { r.problem = .Some(message.clone()) }
+    r.at = r.text.len()
+}
+
+/// The problem, also if there is text after the signature.
+priv fn Reader.end(mut r: Reader) -> Option<str> {
+    r.space()
+    if r.at < r.text.len() {
+        let rest = r.part(r.at)
+        r.fail("unexpected text: $rest")
+    }
+    if r.problem is .Some(p) { .Some(p.clone()) } else { .None }
+}
+
+/// The text from `from` to the end.
+priv fn Reader.part(r: Reader, from: u64) -> str {
+    let out = Vec.new<u8>()
+    for i in from..r.text.len() { out.push(r.text[i]) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// The current byte, or 0 at the end.
+priv fn Reader.peek(r: Reader) -> u8 { if r.at < r.text.len() { r.text[r.at] } else { 0u8 } }
+
+/// The current byte, and goes to the next one. 0 at the end.
+priv fn Reader.next(mut r: Reader) -> u8 {
+    let b = r.peek()
+    if r.at < r.text.len() { r.at += 1 }
+    b
+}
+
+priv fn Reader.space(mut r: Reader) {
+    while r.peek() == 32u8 || r.peek() == 9u8 || r.peek() == 10u8 || r.peek() == 13u8 { r.at += 1 }
+}
+
+/// Goes after `b` if it is the next byte that is not a space.
+priv fn Reader.take(mut r: Reader, b: u8) -> bool {
+    r.space()
+    if r.peek() != b { return false }
+    r.at += 1
+    true
+}
+
+priv fn Reader.expect(mut r: Reader, b: u8, message: str) {
+    if !r.take(b) { r.fail(message) }
+}
+
+/// A name, or an empty text. It can have backslashes; `check_name` looks at their places.
+priv fn Reader.word(mut r: Reader) -> str {
+    r.space()
+    let out = Vec.new<u8>()
+    while is_name_byte(r.peek(), out.len() == 0) { out.push(r.next()) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// A backslash is only correct in a namespace, between two names.
+priv fn Reader.check_name(mut r: Reader, name: str, namespaces: bool) {
+    let bytes = std.bytes.of_str(name)
+    let first = true
+    for b in bytes {
+        // The start of each part follows the same rule as the start of a name.
+        if b == 92u8 && (first || !namespaces) || !is_name_byte(b, first) {
+            r.fail("the name $name is not correct")
+            return
+        }
+        first = b == 92u8
+    }
+    if first { r.fail("the name $name is not correct") }
+}
+
+priv fn is_name_byte(b: u8, first: bool) -> bool {
+    let letter = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8 || b == 92u8 || b >= 128u8
+    letter || (!first && is_digit(b))
+}
+
+priv fn is_digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
+
+/// PHP ignores the case of types, of `null`, `true` and `false`, and of method names.
+priv fn is_name(text: str, lower: str) -> bool {
+    let bytes = std.bytes.of_str(text)
+    std.bytes.eq_ignore_ascii_case(bytes.view_of(), 0, bytes.len(), lower)
+}
+
+/// A type, a name and an optional default value.
+priv fn Reader.param(mut r: Reader) -> Param {
+    let types = r.type_set(false)
+    if r.take(36u8) && !is_name_byte(r.peek(), true) { r.fail("a name is missing after the dollar sign") }
+    let name = r.word()
+    if name == "" { r.fail("a name is missing after a type") } else { r.check_name(name, false) }
+    let out = Param { name, types, default: .None }
+    if r.take(61u8) {
+        let value = r.value()
+        // PHP also changes an int to a float here.
+        if value is .Int(n) && types & (MAY_BE_LONG | MAY_BE_DOUBLE) == MAY_BE_DOUBLE { value = .Float(n.to_f64()) }
+        if value_mask_of(value) & types == 0 { r.fail("the default value of ${out.name} has a different type") }
+        out.default = .Some(value)
+    }
+    out
+}
+
+/// A type as MAY_BE bits. Only a result can be `void`.
+priv fn Reader.type_set(mut r: Reader, result: bool) -> u32 {
+    let nullable = r.take(63u8)
+    let name = r.word()
+    let bits = if is_name(name, "int") { MAY_BE_LONG }
+        else if is_name(name, "float") { MAY_BE_DOUBLE }
+        else if is_name(name, "bool") { MAY_BE_BOOL }
+        else if is_name(name, "string") { MAY_BE_STRING }
+        else if is_name(name, "array") { MAY_BE_ARRAY }
+        else if result && !nullable && is_name(name, "void") { MAY_BE_VOID }
+        else { 0u32 }
+    if bits == 0 { r.fail(if name == "" { "a type is missing" } else { "the package does not know the type $name here" }) }
+    if nullable { bits | MAY_BE_NULL } else { bits }
+}
+
+/// A default value.
+priv fn Reader.value(mut r: Reader) -> Data {
+    r.space()
+    let b = r.peek()
+    if b == 39u8 || b == 34u8 { return .Str(r.string()) }
+    if b == 91u8 {
+        r.at += 1
+        r.expect(93u8, "an array can only have the default value []")
+        return .Array(Array.new())
+    }
+    let negative = r.take(45u8)
+    r.space()
+    if is_digit(r.peek()) || r.peek() == 46u8 { return r.number(negative) }
+    let name = r.word()
+    if name == "INF" { return .Float(if negative { std.f64.NEG_INFINITY } else { std.f64.INFINITY }) }
+    if !negative {
+        if is_name(name, "null") { return .Null }
+        if is_name(name, "true") { return .Bool(true) }
+        if is_name(name, "false") { return .Bool(false) }
+        if name == "NAN" { return .Float(std.f64.NAN) }
+        if name == "PHP_INT_MAX" { return .Int(std.i64.MAX) }
+        if name == "PHP_INT_MIN" { return .Int(std.i64.MIN) }
+    }
+    r.fail("the default value must be null, true, false, a number, a string or []")
+    .Null
+}
+
+/// A decimal int or a float. The sign is before it.
+priv fn Reader.number(mut r: Reader, negative: bool) -> Data {
+    let out = Vec.new<u8>()
+    if negative { out.push(45u8) }
+    let first = r.at
+    let float = false
+    loop {
+        let b = r.peek()
+        let last = if r.at > first { r.text[r.at - 1] } else { 0u8 }
+        let exponent = b == 101u8 || b == 69u8
+        // A sign is part of the number only after "e".
+        let sign = (b == 43u8 || b == 45u8) && (last == 101u8 || last == 69u8)
+        if !is_digit(b) && b != 46u8 && !exponent && !sign { break }
+        if b == 46u8 || exponent { float = true }
+        out.push(r.next())
+    }
+    let text = std.text.from_utf8_lossy(out.view_of())
+    if is_name_byte(r.peek(), false) {
+        r.fail("write numbers as decimal numbers, for example 255 or 1.5e3")
+        return .Null
+    }
+    let wrong = "the number $text is not correct"
+    if !float {
+        // In PHP, a zero at the start means an octal number.
+        if r.text[first] == 48u8 && r.at > first + 1 {
+            r.fail(wrong)
+            return .Null
+        }
+        try { return .Int(std.num.parse_i64(text)?) } catch {
+            std.Malformed { .. } => r.fail(wrong)
+            // PHP also reads an int that is too large as a float.
+            std.Overflow { .. } => { float = true }
+        }
+    }
+    if float {
+        try { return .Float(std.num.parse_f64(text)?) } catch { std.Malformed { .. } => r.fail(wrong) }
+    }
+    .Null
+}
+
+/// A string in single or double quotes, with the escape rules of PHP.
+priv fn Reader.string(mut r: Reader) -> Vec<u8> {
+    let quote = r.next()
+    let double = quote == 34u8
+    let out = Vec.new<u8>()
+    loop {
+        if r.at == r.text.len() {
+            r.fail("the end of a string is missing")
+            return out
+        }
+        let b = r.next()
+        if b == quote { return out }
+        if double && b == 36u8 {
+            r.fail("write \\$$ for a dollar sign in double quotes")
+            return out
+        }
+        if b != 92u8 {
+            out.push(b)
+            continue
+        }
+        let e = r.peek()
+        if e == 92u8 || e == quote || (double && e == 36u8) {
+            out.push(r.next())
+        } else if double {
+            r.escape(mut out)
+        } else {
+            out.push(b)
+        }
+    }
+    out
+}
+
+/// The byte after a backslash in double quotes. PHP keeps the backslash before an unknown letter.
+priv fn Reader.escape(mut r: Reader, mut out: Vec<u8>) {
+    let e = r.peek()
+    let byte: u8 = if e == 110u8 { 10u8 }
+        else if e == 116u8 { 9u8 }
+        else if e == 114u8 { 13u8 }
+        else if e == 118u8 { 11u8 }
+        else if e == 101u8 { 27u8 }
+        else if e == 102u8 { 12u8 }
+        else { 0u8 }
+    if byte != 0u8 {
+        r.at += 1
+        out.push(byte)
+        return
+    }
+    if e >= 48u8 && e <= 55u8 {
+        // One to three octal digits.
+        let n: u32 = 0
+        let count: u32 = 0
+        while count < 3 && r.peek() >= 48u8 && r.peek() <= 55u8 {
+            n = n * 8 + (r.next() - 48u8).to_u32()
+            count += 1
+        }
+        if n > 255 { r.fail("the largest octal character is \\377") } else { out.push(n.to_u8()) }
+        return
+    }
+    if (e == 120u8 || e == 88u8) && r.at + 1 < r.text.len() && hex_digit(r.text[r.at + 1]) < 16u8 {
+        r.at += 1
+        let n: u32 = 0
+        let count: u32 = 0
+        while count < 2 && hex_digit(r.peek()) < 16u8 {
+            n = n * 16 + hex_digit(r.next()).to_u32()
+            count += 1
+        }
+        out.push(n.to_u8())
+        return
+    }
+    if e == 117u8 {
+        r.fail("write the character in place of \\u")
+        return
+    }
+    out.push(92u8)
+}
+
+/// The value of a hexadecimal digit, or 16.
+priv fn hex_digit(b: u8) -> u8 {
+    if is_digit(b) { return b - 48u8 }
+    if b >= 97u8 && b <= 102u8 { return b - 87u8 }
+    if b >= 65u8 && b <= 70u8 { return b - 55u8 }
+    16u8
+}
+
+priv fn problem_of(text: str) -> str {
+    match read_signature(text, true) {
+        .Ok(_) => "none",
+        .Err(problem) => problem,
+    }
+}
+
+test "a signature has a name, parameters and a result" {
+    let .Ok(s) = read_signature(" Demo\\repeat ( string text , ?INT $$times = -2, ) : ?string ", true) else {
+        assert false
+        return
+    }
+    assert s.name == "Demo\\repeat"
+    assert s.params.len() == 2
+    assert s.params[0].name == "text"
+    assert s.params[0].types == MAY_BE_STRING
+    assert s.params[0].default is .None
+    assert s.params[1].types == MAY_BE_LONG | MAY_BE_NULL
+    assert s.params[1].default is .Some(.Int(-2))
+    assert s.result == MAY_BE_STRING | MAY_BE_NULL
+}
+
+test "a wrong signature gives a problem" {
+    assert problem_of("f(): void") == "none"
+    assert problem_of("__construct(int a = 0)") == "none"
+    assert problem_of("") == "the name is missing"
+    assert problem_of("f: int") == "\"(\" is missing after the name"
+    assert problem_of("f()") == "the result type is missing; write \": void\" for no result"
+    assert problem_of("f(strin a): int") == "the package does not know the type strin here"
+    assert problem_of("f(void a): int") == "the package does not know the type void here"
+    assert problem_of("f(): ?void") == "the package does not know the type void here"
+    assert problem_of("f(a): int") == "the package does not know the type a here"
+    assert problem_of("f(int): int") == "a name is missing after a type"
+    assert problem_of("f(int a int b): int") == "\",\" or \")\" is missing after a parameter"
+    assert problem_of("f(int a") == "\",\" or \")\" is missing after a parameter"
+    assert problem_of("f(") == "a type is missing"
+    assert problem_of("f(,): int") == "a type is missing"
+    assert problem_of("f(int a, int a): int") == "two parameters have the name a"
+    assert problem_of("f(int a = 1, int b): int") == "the required parameter b is after an optional one"
+    assert problem_of("f(int a = 1.5): int") == "the default value of a has a different type"
+    assert problem_of("f(int a = null): int") == "the default value of a has a different type"
+    assert problem_of("f(int a = 0x10): int") == "write numbers as decimal numbers, for example 255 or 1.5e3"
+    assert problem_of("f(int a = 010): int") == "the number 010 is not correct"
+    assert problem_of("f(int a = 9223372036854775808): int") == "the default value of a has a different type"
+    assert problem_of("f(float a = 1.2.3): int") == "the number 1.2.3 is not correct"
+    assert problem_of("f(array a = [1]): int") == "an array can only have the default value []"
+    assert problem_of("f(string a = 'x): int") == "the end of a string is missing"
+    assert problem_of("a\\b\\c(): int") == "none"
+    assert problem_of("\\a(): int") == "the name \\a is not correct"
+    assert problem_of("a\\(): int") == "the name a\\ is not correct"
+    assert problem_of("a\\\\b(): int") == "the name a\\\\b is not correct"
+    assert problem_of("a\\1b(): int") == "the name a\\1b is not correct"
+    assert read_signature("a\\b(): int", false) is .Err(_)
+    assert read_property("int a\\b = 1") is .Err(_)
+    assert read_property("int $$ b = 1") is .Err(_)
+    assert read_property("private int b = 1") is .Ok(_)
+    assert problem_of("f(int a\\b): int") == "the name a\\b is not correct"
+    assert problem_of("f(int $$ a): int") == "a name is missing after the dollar sign"
+    assert problem_of("f(int $$this): int") == "a parameter cannot have the name this"
+    assert problem_of("f(float a = 9223372036854775808): int") == "none"
+    assert problem_of("f(): int;") == "unexpected text: ;"
+    assert problem_of("__construct(): void") == "__construct cannot have a result type"
+}

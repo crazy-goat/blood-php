@@ -37,7 +37,7 @@ You need these programs:
 
    fn describe() -> php.Module {
        let m = php.module("blood_demo", "0.1.0")
-       m.function("demo_repeat", [php.string("text"), php.int_or("times", 2)], .Str, repeat)
+       m.function("demo_repeat(string text, int times = 2): string", repeat)
        m
    }
 
@@ -68,7 +68,7 @@ You need these programs:
 ## What the code does
 
 - PHP calls `get_module` one time, when it loads the extension. `describe` returns the module with its functions.
-- `m.function` describes one PHP function: its name, its parameters, its result type and the Blood function that runs.
+- `m.function` adds one PHP function. The first argument is its signature, as in PHP. The second argument is the Blood function that runs.
 - PHP checks the arguments before `repeat` runs. A wrong type throws `TypeError`.
 
 ## Use your own workspace

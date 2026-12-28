@@ -3,10 +3,10 @@
 ```blood
 fn counter() -> php.Class {
     let c = php.class("Demo\\Counter")
-    c.private_property(php.int_or("count", 0))
-    c.property(php.int_or("step", 1))
-    c.constructor([php.int_or("start", 0)], construct)
-    c.method("add", [], .Int, add)
+    c.property("private int count = 0")
+    c.property("int step = 1")
+    c.method("__construct(int start = 0)", construct)
+    c.method("add(): int", add)
     c
 }
 
@@ -25,7 +25,7 @@ Add the class in `describe` with `m.class(counter())`.
 
 ## Properties
 
-You describe a property like a parameter. Properties have numbers from 0, in the order in which you add them.
+You describe a property as in PHP, without `$`: `"private ?string label = null"`. A property without `private` is public. Properties have numbers from 0, in the order in which you add them.
 
 - Read a property with `this.int(0)`, `this.float(0)`, `this.bool(0)`, `this.bytes(0)` or `this.array(0)`.
 - Change a property with `this.set(0, value)`.
@@ -39,7 +39,8 @@ PHP can refuse a new value, for example if the property is a reference to a prop
 
 ## Methods
 
-- `c.method` adds a public method.
+- `c.method` adds a public method. Its [signature](functions.md) is as in PHP.
+- `__construct` and `__destruct` have no result type. Their functions give `.Null` or an error.
 - `c.static_method` adds a public static method. Its function gets only `args`.
 - Methods with special names, such as `__toString`, work as in PHP.
 

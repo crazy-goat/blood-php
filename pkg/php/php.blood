@@ -1,64 +1,5 @@
 namespace php
 
-/// Type of a parameter or a result. The `Maybe` types also accept null.
-@derive(Copy, Eq)
-pub enum Type { Int, Float, Bool, Str, Array, MaybeInt, MaybeFloat, MaybeBool, MaybeStr, MaybeArray, Void }
-
-/// A parameter. Make one with `int`, `float`, `bool`, `string`, `array` or their `_or` versions.
-pub struct Param { name: str, type_: Type, default: Option<Data> }
-
-pub fn int(name: str) -> Param { Param { name: name.clone(), type_: .Int, default: .None } }
-
-pub fn float(name: str) -> Param { Param { name: name.clone(), type_: .Float, default: .None } }
-
-pub fn bool(name: str) -> Param { Param { name: name.clone(), type_: .Bool, default: .None } }
-
-pub fn string(name: str) -> Param { Param { name: name.clone(), type_: .Str, default: .None } }
-
-pub fn array(name: str) -> Param { Param { name: name.clone(), type_: .Array, default: .None } }
-
-/// An optional parameter. Put optional parameters after the required ones; PHP requires all
-/// parameters up to the last required one.
-pub fn int_or(name: str, default: i64) -> Param {
-    Param { name: name.clone(), type_: .Int, default: .Some(.Int(default)) }
-}
-
-pub fn float_or(name: str, default: f64) -> Param {
-    Param { name: name.clone(), type_: .Float, default: .Some(.Float(default)) }
-}
-
-pub fn bool_or(name: str, default: bool) -> Param {
-    Param { name: name.clone(), type_: .Bool, default: .Some(.Bool(default)) }
-}
-
-pub fn string_or(name: str, default: str) -> Param {
-    Param { name: name.clone(), type_: .Str, default: .Some(.Str(std.bytes.of_str(default))) }
-}
-
-/// An optional array parameter with the default value `[]`.
-pub fn array_or_empty(name: str) -> Param {
-    Param { name: name.clone(), type_: .Array, default: .Some(.Array(Array.new())) }
-}
-
-/// The same parameter, which also accepts null.
-pub fn Param.nullable(move p: Param) -> Param {
-    let type_ = match p.type_ {
-        .Int => Type.MaybeInt,
-        .Float => Type.MaybeFloat,
-        .Bool => Type.MaybeBool,
-        .Str => Type.MaybeStr,
-        .Array => Type.MaybeArray,
-        _ => p.type_,
-    }
-    Param { name: p.name, type_, default: p.default }
-}
-
-/// The same parameter, which also accepts null and is null if the caller leaves it out.
-pub fn Param.or_null(move p: Param) -> Param {
-    let q = p.nullable()
-    Param { name: q.name, type_: q.type_, default: .Some(.Null) }
-}
-
 /// A PHP value: an argument, or an element of an array.
 pub enum Data { Null, Int(i64), Float(f64), Bool(bool), Str(Vec<u8>), Array(Array) }
 
@@ -137,7 +78,7 @@ pub fn Data.array(d: Data) -> view Array {
 /// overflow, also becomes an `Error` in PHP, but the memory of that call stays in use until the
 /// process ends.
 pub enum Value {
-    /// For a `Maybe` result type and for `Void`.
+    /// For a result type such as `?int`, and for `void`.
     Null
     Int(i64)
     Float(f64)
@@ -154,32 +95,48 @@ pub enum Value {
 pub enum Run {
     Plain(fn(Args) -> Value)
     Method(fn(mut Object, Args) -> Value)
-    Constructor(fn(mut Object, Args) -> Value)
     Static(fn(Args) -> Value)
 }
 
-pub struct Function { name: str, params: Vec<Param>, result: Type, run: Run }
+/// `result` is a set of MAY_BE bits, or 0 for no declared type.
+pub struct Function { name: str, params: Vec<Param>, result: u32, run: Run }
 
 pub struct Constant { name: str, value: Data }
 
-pub struct Module { name: str, version: str, functions: Vec<Function>, classes: Vec<Class>, constants: Vec<Constant> }
+pub struct Module { name: str, version: str, functions: Vec<Function>, classes: Vec<Class>, constants: Vec<Constant>, problem: Option<str> }
 
 pub fn module(name: str, version: str) -> Module {
     Module {
         name: name.clone(), version: version.clone(),
-        functions: Vec.new<Function>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(),
+        functions: Vec.new<Function>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(), problem: .None,
     }
 }
 
-/// Adds the PHP function `name`.
-pub fn Module.function(mut m: Module, name: str, move params: Vec<Param>, result: Type, run: fn(Args) -> Value) {
-    m.functions.push(Function { name: name.clone(), params, result, run: .Plain(run) })
+/// Adds a function. `signature` is as in PHP: "repeat(string text, int times = 2): string".
+pub fn Module.function(mut m: Module, signature: str, run: fn(Args) -> Value) {
+    match read_signature(signature, true) {
+        .Ok(s) => m.functions.push(Function { name: s.name, params: s.params, result: s.result, run: .Plain(run) }),
+        .Err(problem) => m.fail(signature, problem),
+    }
 }
 
-pub fn Module.class(mut m: Module, move c: Class) { m.classes.push(c) }
+/// Keeps the first problem. `load` shows it.
+priv fn Module.fail(mut m: Module, signature: str, problem: str) {
+    if m.problem is .None { m.problem = .Some(problem_text(signature, problem)) }
+}
+
+fn problem_text(signature: str, problem: str) -> str { "\"$signature\": $problem" }
+
+pub fn Module.class(mut m: Module, move c: Class) {
+    if c.problem is .Some(problem) {
+        let text = "class ${c.name}: $problem"
+        if m.problem is .None { m.problem = .Some(text) }
+    }
+    m.classes.push(c)
+}
 
 /// Adds a global constant. Write a namespace as "Name\\CONSTANT". The value cannot be an array.
 pub fn Module.constant(mut m: Module, name: str, move value: Data) {
-    assert !(value is .Array(_))
+    if value is .Array(_) { m.fail(name, "a constant cannot be an array") }
     m.constants.push(Constant { name: name.clone(), value })
 }

@@ -9,18 +9,18 @@ const NOTE: u64 = 4
 
 fn counter() -> php.Class {
     let c = php.class("Blood\\Counter")
-    c.private_property(php.int_or("count", 0))
-    c.property(php.int_or("step", 1))
-    c.property(php.string_or("label", "none"))
-    c.private_property(php.array_or_empty("history"))
-    c.property(php.float("note").or_null())
-    c.constructor([php.int_or("start", 0), php.string("label").or_null()], construct)
-    c.method("add", [php.int_or("times", 1)], .Int, add)
-    c.method("count", [], .Int, count)
-    c.method("history", [], .Array, history)
-    c.method("reset", [], .Void, reset)
-    c.method("__toString", [], .Str, to_string)
-    c.static_method("sum", [php.array("numbers")], .Int, sum)
+    c.property("private int count = 0")
+    c.property("int step = 1")
+    c.property("public string label = 'none'")
+    c.property("private array history = []")
+    c.property("?float note = null")
+    c.method("__construct(int start = 0, ?string label = null)", construct)
+    c.method("add(int times = 1): int", add)
+    c.method("count(): int", count)
+    c.method("history(): array", history)
+    c.method("reset(): void", reset)
+    c.method("__toString(): string", to_string)
+    c.static_method("sum(array numbers): int", sum)
     c
 }
 
@@ -70,26 +70,26 @@ fn sum(args: php.Args) -> php.Value {
 /// A class with all property types and no constructor.
 fn bag() -> php.Class {
     let c = php.class("BloodBag")
-    c.property(php.array_or_empty("items"))
-    c.property(php.bool_or("open", true))
-    c.property(php.float_or("weight", 1.5))
-    c.property(php.string("owner"))
-    c.property(php.int_or("limit", 3).nullable())
-    c.method("put", [php.string("item")], .Bool, put)
-    c.method("has_owner", [], .Bool, has_owner)
-    c.method("break_type", [], .Void, break_type)
-    c.method("break_trap", [], .Void, break_trap)
+    c.property("array items = []")
+    c.property("bool open = true")
+    c.property("float weight = 1.5")
+    c.property("string owner")
+    c.property("?int limit = 3")
+    c.method("put(string item): bool", put)
+    c.method("has_owner(): bool", has_owner)
+    c.method("break_type(): void", break_type)
+    c.method("break_trap(): void", break_trap)
     c
 }
 
 /// A class with a destructor.
 fn end() -> php.Class {
     let c = php.class("BloodEnd")
-    c.property(php.bool_or("ended", false))
-    c.property(php.float("note").or_null())
-    c.property(php.int_or("last", 0))
-    c.method("change", [], .Void, change)
-    c.method("__Destruct", [], .Void, destruct)
+    c.property("bool ended = false")
+    c.property("?float note = null")
+    c.property("int last = 0")
+    c.method("change(): void", change)
+    c.method("__Destruct()", destruct)
     c
 }
 

@@ -7,27 +7,32 @@ pub fn get_module() -> Option<std.ffi.MutPtr<u8>> {
 
 fn types_module() -> php.Module {
     let m = php.module("blood_types", "0.1.0")
-    m.function("types_scalar", [php.int("i"), php.float("f"), php.bool("b"), php.string("s")], .Str, describe)
-    m.function("types_maybe", [php.int("i").nullable(), php.float("f").nullable(), php.bool("b").nullable(), php.string("s").nullable()], .Str, describe)
-    m.function("types_optional", [
-        php.string("first"), php.int_or("i", -5), php.float_or("f", 2.0), php.bool_or("b", true),
-        php.string("n").or_null(), php.string_or("t", "it's \\ ok"), php.int_or("m", 7).nullable(),
-    ], .Str, describe)
-    m.function("types_special", [php.int_or("i", std.i64.MIN), php.float_or("f", std.f64.NEG_INFINITY), php.string_or("s", "$$a\0b"), php.int_or("last", 0)], .Str, describe)
-    m.function("types_int", [php.int("v").nullable()], .MaybeInt, same)
-    m.function("types_float", [php.float("v").nullable()], .MaybeFloat, same)
-    m.function("types_bool", [php.bool("v").nullable()], .MaybeBool, same)
-    m.function("types_string", [php.string("v").nullable()], .MaybeStr, same)
-    m.function("types_void", [], .Void, nothing)
-    m.function("types_wrong_result", [php.bool("v")], .Int, same)
-    m.function("types_null_result", [php.bool("v").nullable()], .Bool, same)
-    m.function("types_array", [php.array("v")], .Array, same)
-    m.function("types_maybe_array", [php.array("v").or_null()], .MaybeArray, same)
-    m.function("types_array_or_empty", [php.array_or_empty("v")], .Array, same)
-    m.function("types_summary", [php.array("numbers")], .Array, summary)
-    m.function("types_find", [php.array("v"), php.string("key")], .MaybeStr, find)
-    m.function("types_keys", [], .Array, keys)
-    m.function("types_push", [php.array("v"), php.string("key")], .Array, push)
+    m.function("types_scalar(int i, float f, bool b, string s): string", describe)
+    m.function("types_maybe(?int i, ?float f, ?bool b, ?string s): string", describe)
+    m.function(
+        "types_optional(string first, int i = -5, float f = 2.0, bool b = true, ?string n = null, string t = 'it\\'s \\\\ ok', ?int m = 7): string",
+        describe,
+    )
+    m.function("types_special(int i = PHP_INT_MIN, float f = -INF, string s = \"\\$$a\\0b\", int last = 0): string", describe)
+    m.function("types_int(?int v): ?int", same)
+    m.function("types_float(?float v): ?float", same)
+    m.function("types_bool(?bool v): ?bool", same)
+    m.function("types_string(?string v): ?string", same)
+    m.function("types_void(): void", nothing)
+    m.function("types_wrong_result(bool v): int", same)
+    m.function("types_null_result(?bool v): bool", same)
+    m.function("types_array(array v): array", same)
+    m.function("types_maybe_array(?array v = null): ?array", same)
+    m.function("types_array_or_empty(array v = []): array", same)
+    m.function("types_summary(array numbers): array", summary)
+    m.function("types_find(array v, string key): ?string", find)
+    m.function("types_keys(): array", keys)
+    m.function("types_push(array v, string key): array", push)
+    // tests/signatures.php compares these signatures with the same functions in PHP.
+    m.function("Types\\numbers(int a = 0, int b = -9223372036854775807, float c = 3, float d = .5, float e = -1.5E-3, float f = 1e+20, float g = NAN): string", describe)
+    m.function("Types\\words(BOOL a = TRUE, ?bool $$b = Null, string c = '', string d = 'a\\nb\\'\\\\', ): string", describe)
+    m.function("Types\\escapes(string a = \"\\n\\t\\r\\v\\e\\f\\\\\\$$\\\"\", string b = \"\\101\\x41\\x4a!\\q\\60\", string c = \"żółć\"): string", describe)
+    m.function("Types\\bytes(string a = \"\\xff\\x80\\377\\0\\X41\\$$\", float b = 9223372036854775808): string", same)
     m.constant("TYPES_INT", .Int(std.i64.MIN))
     m.constant("TYPES_FLOAT", .Float(-0.5))
     m.constant("TYPES_TRUE", .Bool(true))
