@@ -27,13 +27,15 @@ A trap in a function or a method does not stop PHP. PHP gets an `Error` that it 
 
 For PHP-FPM, set `pm.max_requests`, so that PHP-FPM starts new workers from time to time.
 
-## Traps at the start
+## Errors at the start
 
-If `describe` traps, PHP cannot load the extension. PHP shows the cause and stops:
+If a signature or a constant is wrong, PHP cannot load the extension. PHP shows the cause and stops:
 
 ```text
-Fatal error: The extension did not start: Blood trap: assertion_failed in php:php.Module.constant at pkg/php/php.blood:183
+Fatal error: The extension did not start: "DEMO_LIST": a constant cannot be an array
 ```
+
+PHP also stops if `describe` traps. The message then shows the place of the trap.
 
 ## Wrong values from the extension
 

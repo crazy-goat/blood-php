@@ -27,13 +27,20 @@ package, extension = blocks("docs/first-extension.md", "blood")
 readme = blocks("README.md", "blood")[0]
 extension = extension.replace(
     "    m\n}",
-    '    m.function("demo_double", [php.int("n")], .Int, double)\n'
-    '    m.function("demo_squares", [php.array("a")], .Array, squares)\n'
+    '    m.function("demo_double(int n): int", double)\n'
+    '    m.function("demo_squares(array a): array", squares)\n'
     "    m.class(counter())\n" + textwrap.indent(blocks("docs/constants.md", "blood")[0], "    ") + "    m\n}",
 )
 parts = [extension, readme[readme.index("fn double") :], *blocks("docs/arrays.md", "blood"), *blocks("docs/classes.md", "blood")]
-# A trap at the start must stop PHP with a message.
-broken_start = 'm.constant("DEMO_LIST", .Array(php.Array.new()))'
+# A mistake in the description must stop PHP with a message. The first two messages are in the documentation.
+broken_starts = {
+    'm.function("demo_repeat(strin text): string", repeat)': (
+        '"demo_repeat(strin text): string": the package does not know the type strin here'
+    ),
+    'm.constant("DEMO_LIST", .Array(php.Array.new()))': '"DEMO_LIST": a constant cannot be an array',
+    "m.class(broken())": 'class Broken: "n()": the result type is missing',
+    "assert false": "Blood trap: assertion_failed in demo:demo.describe at ",
+}
 test = r"""
 echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
@@ -50,14 +57,16 @@ try:
     subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True)
     php = [os.environ.get("PHP", "php"), "-n", "-d", f"extension={os.getcwd()}/out/demo.so", "-r", test]
     got = subprocess.run(php, check=True, capture_output=True, text=True).stdout
-    with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
-        f.write("\n".join(parts).replace("    m\n}", f"    {broken_start}\n    m\n}}", 1))
-    subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True)
-    start = subprocess.run(php, capture_output=True, text=True)
-    message = "The extension did not start: Blood trap: assertion_failed in php:php.Module.constant at "
-    if start.returncode <= 0 or message not in start.stdout + start.stderr:
-        sys.exit(f"FAIL  start with a trap: status {start.returncode}\n{start.stdout}{start.stderr}")
-    print("ok    start with a trap:", (start.stdout + start.stderr).strip().splitlines()[0])
+    broken_class = 'fn broken() -> php.Class {\n    let c = php.class("Broken")\n    c.method("n()", add)\n    c\n}\n'
+    for line, cause in broken_starts.items():
+        with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
+            f.write("\n".join(parts).replace("    m\n}", f"    {line}\n    m\n}}", 1) + broken_class)
+        subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True, stdout=subprocess.DEVNULL)
+        start = subprocess.run(php, capture_output=True, text=True)
+        output = start.stdout + start.stderr
+        if start.returncode <= 0 or f"Fatal error: The extension did not start: {cause}" not in output:
+            sys.exit(f"FAIL  start with {line}: status {start.returncode}\n{output}")
+    print("ok    errors at the start")
 finally:
     shutil.rmtree("pkg/demo")
 if got != want:

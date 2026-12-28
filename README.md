@@ -12,7 +12,7 @@ pub fn get_module() -> Option<std.ffi.MutPtr<u8>> {
 
 fn describe() -> php.Module {
     let m = php.module("blood_demo", "0.1.0")
-    m.function("demo_double", [php.int("n")], .Int, double)
+    m.function("demo_double(int n): int", double)
     m
 }
 

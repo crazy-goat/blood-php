@@ -7,9 +7,9 @@ pub fn get_module() -> Option<std.ffi.MutPtr<u8>> {
 
 fn describe() -> php.Module {
     let m = php.module("blood_hello", "0.1.0")
-    m.function("blood_count_byte", [php.string("data"), php.int("byte")], .Int, count_byte)
-    m.function("blood_reverse", [php.string("data")], .Str, reverse)
-    m.function("blood_levenshtein", [php.string("a"), php.string("b")], .Int, levenshtein)
+    m.function("blood_count_byte(string data, int byte): int", count_byte)
+    m.function("blood_reverse(string data): string", reverse)
+    m.function("blood_levenshtein(string a, string b): int", levenshtein)
     m
 }
 

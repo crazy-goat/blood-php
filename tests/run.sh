@@ -45,7 +45,7 @@ fpm() {
 compare arguments hello &
 compare types types &
 for t in hello levenshtein; do check $t hello & done
-for t in types_errors arrays classes constants; do check $t types & done
+for t in types_errors arrays classes constants signatures; do check $t types & done
 if [ -n "$fpm" ]; then for p in load load-opcache interrupted memory; do fpm $p & done; fi
 wait
 [ ! -f "$OUT/test/failed" ]
