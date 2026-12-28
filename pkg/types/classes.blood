@@ -135,3 +135,38 @@ test "a method changes its object" {
     assert o.int(COUNT) == 11
     assert o.array(HISTORY).len() == 1
 }
+
+/// The class for tests/parameters.php: references, variadic methods and all kinds of property types.
+fn mixer() -> php.Class {
+    let c = php.class("Types\\Mixer")
+    c.property("int|string|null union = 1")
+    c.property("mixed any = 'any'")
+    c.property("null nothing = null")
+    c.property("true yes = true")
+    c.property("string|false maybe = false")
+    c.method("swap(int number, mixed &value): mixed", swap)
+    c.method("fill(mixed new, mixed &...vars): int", fill_method)
+    c.method("fail(mixed &value): int", fail_method)
+    c.static_method("replace(int|string &v, mixed new): mixed", replace)
+    c.static_method("fill_all(mixed new, mixed &...vars): int", fill)
+    c
+}
+
+/// Exchanges the value of a property and a variable.
+fn swap(mut this: php.Object, mut args: php.Args) -> php.Value {
+    let i = args.int(0).to_u64()
+    let old = copy(this.get(i))
+    let new = copy(args.items[1])
+    this.set(i, new)
+    args.set(1, old)
+    .Int(args.len().to_i64())
+}
+
+fn fill_method(mut _this: php.Object, mut args: php.Args) -> php.Value { fill(mut args) }
+
+/// Changes a property and a variable, then gives an error.
+fn fail_method(mut this: php.Object, mut args: php.Args) -> php.Value {
+    this.set(0, .Int(99))
+    args.set(0, .Int(99))
+    .Error("no change")
+}

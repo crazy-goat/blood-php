@@ -25,7 +25,7 @@ Add the class in `describe` with `m.class(counter())`.
 
 ## Properties
 
-You describe a property as in PHP, without `$`: `"private ?string label = null"`. A property without `private` is public. Properties have numbers from 0, in the order in which you add them.
+You describe a property as in PHP, without `$`: `"private ?string label = null"`. A property without `private` is public. A property can have a [union type](functions.md#union-types). If PHP code puts an object into a `mixed` property, the methods of the class throw `Error`, because objects are not possible yet. Properties have numbers from 0, in the order in which you add them.
 
 - Read a property with `this.int(0)`, `this.float(0)`, `this.bool(0)`, `this.bytes(0)` or `this.array(0)`.
 - Change a property with `this.set(0, value)`.

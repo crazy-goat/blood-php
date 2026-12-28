@@ -60,6 +60,7 @@ fn types_module() -> php.Module {
     m.class(counter())
     m.class(bag())
     m.class(end())
+    m.class(mixer())
     m
 }
 

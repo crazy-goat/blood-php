@@ -93,7 +93,7 @@ m.function("demo_split(string text, mixed &parts = null): int", split)
 
 - PHP gets the new value after your function. If the function gives an error, the variable does not change.
 - PHP checks the type only before the call. For a variable that has no value yet, use `mixed` or a type with `null`.
-- If a typed property uses the variable, PHP checks the new value and can throw `TypeError`.
+- If a typed property uses the variable, PHP checks the new value and can throw `TypeError`. The variables of the earlier parameters then keep their new values.
 
 ## Variadic parameters
 

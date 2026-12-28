@@ -54,6 +54,14 @@ foreach ($types as $i => $type) {
 }
 $message = 'Types\union0(): Passing null to parameter #1 ($v) of type string|int is deprecated';
 same('null', attempt(fn() => Types\union0(null)), [0, [[E_DEPRECATED, $message]]]);
+// The first possible type in the order int, float, string, bool.
+foreach (['int|float' => 0, 'float|string' => 0.0, 'string|bool' => '', 'float|bool' => 0.0, 'int|float|string|bool' => 0, 'string|false' => '', 'array|string' => '', 'array|bool' => false] as $type => $want) {
+    same("null for $type", attempt(fn() => ('Types\\union' . array_search($type, $types))(null))[0], $want);
+}
+foreach (['true', 'false', 'array|int|null'] as $type) {
+    $i = array_search($type, $types);
+    same("null for $type", attempt(fn() => "Types\\union$i"(null)), attempt(fn() => "union$i"(null)));
+}
 foreach ([new stdClass, STDOUT] as $v) {
     same('object for mixed', attempt(fn() => Types\union13($v))[0], ['TypeError', 'Argument #1 ($v) must be of type array|string|int|float|bool|null']);
 }
@@ -102,6 +110,51 @@ same('error after a change', [attempt(fn() => Types\output('', $parts))[0], $par
 $copy = $parts; Types\output('b', $parts); same('copy of the variable', $copy, ['old']);
 same('call_user_func', attempt(fn() => call_user_func('Types\output', 'a', [])), [2, [[E_WARNING, 'Types\output(): Argument #2 ($parts) must be passed by reference, value given']]]);
 $arguments = ['z', &$parts]; call_user_func_array('Types\output', $arguments); same('call_user_func_array', $parts, ['z', 5]);
+
+// Methods and properties.
+final class Mixer {
+    public int|string|null $union = 1; public mixed $any = 'any'; public null $nothing = null; public true $yes = true; public string|false $maybe = false;
+    function swap(int $number, mixed &$value): mixed {
+        $name = ['union', 'any', 'nothing', 'yes', 'maybe'][$number];
+        [$this->$name, $value] = [$value, $this->$name];
+        return func_num_args();
+    }
+    function fill(mixed $new, mixed &...$vars): int { foreach ($vars as &$v) $v = $new; return count($vars); }
+    function fail(mixed &$value): int { throw new Error('no change'); }
+    static function replace(int|string &$v, mixed $new): mixed { $old = $v; $v = $new; return $old; }
+    static function fill_all(mixed $new, mixed &...$vars): int { foreach ($vars as &$v) $v = $new; return count($vars); }
+}
+$class = fn($c) => [array_map(fn($p) => [$p->getName(), (string) $p->getType(), $p->getDefaultValue()], (new ReflectionClass($c))->getProperties()),
+    array_map(fn($m) => [$m->getName(), $m->isStatic(), (string) $m->getReturnType(), array_map(fn($p) => [$p->getName(), (string) $p->getType(),
+        $p->isVariadic(), $p->isPassedByReference()], $m->getParameters())], (new ReflectionClass($c))->getMethods())];
+same('signatures of Mixer', $class(Types\Mixer::class), $class(Mixer::class));
+[$got, $want] = [new Types\Mixer, new Mixer];
+foreach ([0 => [5, 'text', null], 1 => [1.5, [1, 'a' => null], true], 2 => [null], 3 => [true], 4 => ['text', false]] as $number => $list) {
+    foreach ($list as $value) {
+        [$a, $b] = [$value, $value];
+        same("swap $number", attempt(function () use ($got, $number, &$a) { return $got->swap($number, $a); }), attempt(function () use ($want, $number, &$b) { return $want->swap($number, $b); }));
+        same("variable after swap $number", $a, $b);
+        same("properties after swap $number", (array) $got, (array) $want);
+    }
+}
+// PHP refuses these values, and neither the property nor the variable changes.
+foreach ([[0, 1.5, 'union'], [0, true, 'union'], [2, 1, 'nothing'], [3, false, 'yes'], [4, true, 'maybe'], [4, null, 'maybe']] as [$number, $value, $name]) {
+    [$a, $before] = [$value, (array) $got];
+    same("wrong value for $name", attempt(function () use ($got, $number, &$a) { return $got->swap($number, $a); })[0],
+        ['Error', "The extension set property \$$name to a value of a wrong type"]);
+    same("no change of $name", [$a, (array) $got], [$value, $before]);
+}
+foreach ([['union', '7'], ['union', 1.5], ['union', []], ['any', 1.5], ['nothing', 0], ['yes', false], ['yes', 1], ['maybe', true], ['maybe', 3], ['maybe', false]] as [$name, $value]) {
+    $set = fn($o) => attempt(function () use ($o, $name, $value) { $o->$name = $value; return $o->$name; });
+    same("PHP code sets $name", str_replace('Types\\', '', print_r($set($got), true)), print_r($set($want), true));
+}
+foreach (['Types\Mixer', 'Mixer'] as $i => $c) {
+    $o = new $c; [$a, $b, $s] = [1, ['x' => 2], '5'];
+    $r[$i] = [$o->fill('n', $a, $b['x'], $b['y']), $a, $b, $o->fill('n'), $c::replace($s, [1]), $s, $c::fill_all(null, $a, $s), $a, $s,
+        attempt(function () use ($c) { $x = []; return $c::replace($x, 1); })];
+    $x = 'old'; $r[$i][] = [attempt(function () use ($o, &$x) { return $o->fail($x); }), $x, $o->union];
+}
+same('methods with references', $r[0], $r[1]);
 
 // Results.
 same('true', Types\is_even(2), true);

@@ -455,9 +455,10 @@ priv fn null_arg(ex: u64, info: u64, mask: u32, num: u32) -> Option<Data> needs 
     Runtime.report(E_DEPRECATED, format.view_of())
     // An error handler can throw.
     if has_exception() { return .None }
+    // The order of types is as in the conversions of PHP.
     if mask & MAY_BE_LONG != 0 { return .Some(.Int(0)) }
-    if mask & MAY_BE_STRING != 0 { return .Some(.Str(Vec.new<u8>())) }
     if mask & MAY_BE_DOUBLE != 0 { return .Some(.Float(0.0)) }
+    if mask & MAY_BE_STRING != 0 { return .Some(.Str(Vec.new<u8>())) }
     .Some(.Bool(false))
 }
 
