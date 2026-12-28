@@ -147,6 +147,7 @@ INTERRUPTED = (
     ("exit", "exited"),
     ("callback_exit", "exited"),
     ("callback_fatal", "Cannot"),
+    ("direct_fatal", "Cannot"),
     ("timeout", "Maximum execution time"),
 )
 MEMORY = (

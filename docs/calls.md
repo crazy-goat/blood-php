@@ -59,7 +59,7 @@ m.function("demo_upper(string text): string", upper)
 | `f.call_named(arguments, named)` | `named` is a `php.Array`. Its keys are the names of the parameters. |
 | `f.call_refs(mut arguments)` | For functions that change their arguments, such as `sort` and `preg_match`. `arguments` gets the new values. |
 
-PHP converts the arguments as in a file without `strict_types`. A result that is an object or a resource gives an `Error`.
+PHP converts the arguments as in a file without `strict_types`. A result that is an object or a resource gives an `Error`, but not with [`f.call_direct`](large-values.md#calls-to-php).
 
 ## Exceptions
 
@@ -81,7 +81,7 @@ In a Blood test, provide your own layer for `php.Php`:
 
 ```blood
 layer FakePhp: php.Php {
-    fn call(_target: php.Callable, mut args: Vec<php.Data>, _named: php.Array, _refs: bool) -> Option<php.Data> {
+    fn call(_target: php.Callable, mut args: Vec<php.Data>, _named: php.Array, _refs: bool, _direct: bool) -> Option<php.Data> {
         .Some(.Int(args[0].int() * 2))
     }
 }

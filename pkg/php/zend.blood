@@ -29,6 +29,9 @@ const CALL_EXTRA_NAMED: u32 = 134217728u32
 const EXTRA_NAMED: u64 = 72
 const CALL_FUNC: u64 = 24
 const CALL_THIS: u64 = 32
+/// zend_execute_data.return_value. PHP uses it only for functions in PHP. Here it holds the array of the
+/// values that must stay until the call ends, or 0.
+const CALL_HELD: u64 = 16
 /// The caller.
 const CALL_PREVIOUS: u64 = 48
 const CLASS_NAME: u64 = 8
@@ -131,11 +134,13 @@ const CONSTANT_FLAGS: i32 = 1
 
 /// One Handler per function follows the zend_function_entry table: the zend_string of the function name,
 /// or 0 before the first call.
-const HANDLER_SIZE: u64 = 24
+const HANDLER_SIZE: u64 = 32
 /// Address of one Default per parameter.
 const HANDLER_DEFAULTS: u64 = 8
 /// 1 for a method, which gets an Object.
 const HANDLER_METHOD: u64 = 16
+/// 1 for a direct function.
+const HANDLER_DIRECT: u64 = 24
 
 /// The value of an optional parameter: a zval type, then the value. A string is an address and a length.
 const DEFAULT_SIZE: u64 = 24
@@ -164,6 +169,10 @@ pub extern service Runtime {
     fn count_error(min: u32, max: u32) = "zend_wrong_parameters_count_error";
     fn new_array(size: u32) -> std.ffi.MutPtr<u8> = "_zend_new_array";
     fn set_int(array: std.ffi.MutPtr<u8>, key: i64, mut value: Zval) -> std.ffi.MutPtr<u8> = "zend_hash_index_update";
+    fn append(array: std.ffi.Ptr<u8>, mut value: Zval) -> Option<std.ffi.Ptr<u8>> = "zend_hash_next_index_insert";
+    fn find_int(array: std.ffi.Ptr<u8>, key: i64) -> Option<std.ffi.Ptr<u8>> = "zend_hash_index_find";
+    fn find_string(array: std.ffi.Ptr<u8>, @ptr key: [u8], len: std.ffi.CSize) -> Option<std.ffi.Ptr<u8>> = "zend_hash_str_find";
+    fn copy_array(array: std.ffi.Ptr<u8>) -> std.ffi.MutPtr<u8> = "zend_array_dup";
     fn set_string(mut array: Zval, @ptr key: [u8], len: std.ffi.CSize, mut value: Zval) = "add_assoc_zval_ex";
     fn register_class(class: std.ffi.Ptr<u8>, parent: Option<std.ffi.Ptr<u8>>) -> std.ffi.Ptr<u8> = "zend_register_internal_class_ex";
     fn declare_property(class: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mut default: Zval, access: i32, doc: Option<std.ffi.Ptr<u8>>, move type_: ZendType) -> std.ffi.Ptr<u8> = "zend_declare_typed_property";
@@ -226,11 +235,11 @@ fn get_u8(base: u64, offset: u64) -> u8 needs { std.Unsafe } {
     std.ffi.Ptr.from_raw<u8>(base + offset).read()
 }
 
-priv fn get_f64(base: u64, offset: u64) -> f64 needs { std.Unsafe } {
+fn get_f64(base: u64, offset: u64) -> f64 needs { std.Unsafe } {
     std.ffi.Ptr.from_raw<f64>(base + offset).read()
 }
 
-priv fn get_i64(base: u64, offset: u64) -> i64 needs { std.Unsafe } {
+fn get_i64(base: u64, offset: u64) -> i64 needs { std.Unsafe } {
     std.ffi.Ptr.from_raw<i64>(base + offset).read()
 }
 
@@ -240,9 +249,15 @@ priv fn get_i64(base: u64, offset: u64) -> i64 needs { std.Unsafe } {
 @c_fn("php_ext_call")
 fn call_entry(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
     provide { Runtime, std.Unsafe } {
+        set_u64(call.raw(), CALL_HELD, 0)
         if Runtime.describe(call.raw(), ret.raw()) == 0 {
             let cause = c_text(Runtime.trap_message().raw())
             throw_error("${function_name(call.raw())}(): Blood $cause")
+        }
+        let held = get_u64(call.raw(), CALL_HELD)
+        if held != 0 {
+            let array = Zval { value: held, type_: IS_ARRAY_EX, extra: 0 }
+            Runtime.release(mut array)
         }
     }
 }
@@ -272,12 +287,13 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     let i = function_index(functions, count, get_u64(func, FUNC_NAME))
     let entry = functions + i * FUNCTION_SIZE
     let handler = functions + (count + 1) * FUNCTION_SIZE + i * HANDLER_SIZE
-    let .Some(args) = read_args(ex, entry, get_u64(handler, HANDLER_DEFAULTS)) else { return 1 }
+    let direct = get_u64(handler, HANDLER_DIRECT) != 0
+    let .Some(args) = read_args(ex, entry, get_u64(handler, HANDLER_DEFAULTS), direct) else { return 1 }
     let method = get_u64(handler, HANDLER_METHOD) != 0
     let this = if method { get_u64(ex, CALL_THIS) } else { 0 }
     let object = object([])
     if method {
-        let .Some(o) = read_object(ex, this, header) else { return 1 }
+        let .Some(o) = read_object(ex, this, header, direct) else { return 1 }
         object = o
     }
     let position = if class == 0 { 0 } else { get_u64(header, HEADER_CLASS) }
@@ -303,7 +319,7 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
 
 /// Copies the properties, or returns `.None` after a PHP exception. The class is final, so its
 /// properties are the first slots of the object.
-priv fn read_object(ex: u64, object: u64, header: u64) -> Option<Object> needs { Runtime, std.Unsafe } {
+priv fn read_object(ex: u64, object: u64, header: u64, direct: bool) -> Option<Object> needs { Runtime, std.Unsafe } {
     let properties = get_u64(header, 0)
     let out = Object { items: Vec.new<Data>(), ready: Vec.new<bool>(), changed: Vec.new<bool>() }
     for i in 0..get_u64(header, HEADER_COUNT) {
@@ -311,6 +327,11 @@ priv fn read_object(ex: u64, object: u64, header: u64) -> Option<Object> needs {
         let zval = if get_u8(slot, ZVAL_TYPE) == IS_REFERENCE { get_u64(slot, 0) + REFERENCE_VAL } else { slot }
         out.ready.push(get_u8(zval, ZVAL_TYPE) != 0u8)
         out.changed.push(false)
+        if direct {
+            // A callback can change the property.
+            out.items.push(ref_data(ex, zval, true))
+            continue
+        }
         match read_data(zval, 0) {
             .Ok(v) => out.items.push(v),
             .Err(problem) => {
@@ -403,7 +424,7 @@ priv fn same_text(a: u64, b: u64) -> bool needs { std.Unsafe } {
 }
 
 /// Copies the arguments and adds the missing optional ones, or returns `.None` after a PHP exception.
-priv fn read_args(ex: u64, entry: u64, defaults: u64) -> Option<Args> needs { Runtime, Version, Threads, std.Unsafe } {
+priv fn read_args(ex: u64, entry: u64, defaults: u64, direct: bool) -> Option<Args> needs { Runtime, Version, Threads, std.Unsafe } {
     let given = get_u32(ex, NUM_ARGS)
     let info = get_u64(entry, 16)
     let params = get_u32(entry, 24)
@@ -421,17 +442,27 @@ priv fn read_args(ex: u64, entry: u64, defaults: u64) -> Option<Args> needs { Ru
     for i in 0..given {
         // All arguments of a variadic parameter use its description.
         let at = info + (if i < params { i + 1 } else { params }).to_u64() * ARG_SIZE
-        let .Some(arg) = read_arg(ex, ex + FIRST_ARG + i.to_u64() * ZVAL_SIZE, at, i + 1, strict) else { return .None }
+        let .Some(arg) = read_arg(ex, ex + FIRST_ARG + i.to_u64() * ZVAL_SIZE, at, i + 1, strict, direct) else { return .None }
         out.add(arg, at)
     }
     let named = if variadic { params - 1 } else { params }
-    for i in given..named { out.add(default_arg(defaults + i.to_u64() * DEFAULT_SIZE), info + (i.to_u64() + 1) * ARG_SIZE) }
-    if named_arguments && !read_named(ex, info + params.to_u64() * ARG_SIZE, given, strict, mut out.named) { return .None }
+    for i in given..named {
+        let value = default_arg(defaults + i.to_u64() * DEFAULT_SIZE)
+        if direct {
+            let zval = new_zval(value)
+            if zval.type_ & TYPE_REFCOUNTED != 0 {
+                hold(ex, zval)
+                value = .Ref(Ref { value: zval.value, type_: zval.type_, own: false })
+            }
+        }
+        out.add(value, info + (i.to_u64() + 1) * ARG_SIZE)
+    }
+    if named_arguments && !read_named(ex, info + params.to_u64() * ARG_SIZE, given, strict, direct, mut out.named) { return .None }
     .Some(out)
 }
 
 /// Copies the unknown named arguments. `info` describes the variadic parameter. False after a PHP exception.
-priv fn read_named(ex: u64, info: u64, given: u32, strict: bool, mut out: Array) -> bool needs { Runtime, Version, Threads, std.Unsafe } {
+priv fn read_named(ex: u64, info: u64, given: u32, strict: bool, direct: bool, mut out: Array) -> bool needs { Runtime, Version, Threads, std.Unsafe } {
     let table = get_u64(ex, EXTRA_NAMED)
     let data = get_u64(table, ARRAY_DATA)
     let num = given
@@ -439,7 +470,7 @@ priv fn read_named(ex: u64, info: u64, given: u32, strict: bool, mut out: Array)
         let at = data + i * BUCKET_SIZE
         if get_u8(at, ZVAL_TYPE) == 0u8 { continue }
         num += 1
-        let .Some(value) = read_arg(ex, at, info, num, strict) else { return false }
+        let .Some(value) = read_arg(ex, at, info, num, strict, direct) else { return false }
         out.items.push(Entry { key: .Str(string_bytes(get_u64(at, BUCKET_STRING))), value })
     }
     true
@@ -453,7 +484,7 @@ priv fn Args.add(mut a: Args, move value: Data, info: u64) needs { std.Unsafe } 
 }
 
 /// The argument in the zval at `slot`.
-priv fn read_arg(ex: u64, slot: u64, info: u64, num: u32, strict: bool) -> Option<Data> needs { Runtime, Version, Threads, std.Unsafe } {
+priv fn read_arg(ex: u64, slot: u64, info: u64, num: u32, strict: bool, direct: bool) -> Option<Data> needs { Runtime, Version, Threads, std.Unsafe } {
     let reference = if get_u8(slot, ZVAL_TYPE) == IS_REFERENCE { get_u64(slot, 0) } else { 0 }
     let zval = if reference != 0 { reference + REFERENCE_VAL } else { slot }
     let mask = get_u32(info, ARG_MASK) & ARG_TYPES
@@ -483,6 +514,7 @@ priv fn read_arg(ex: u64, slot: u64, info: u64, num: u32, strict: bool) -> Optio
         argument_type_error(num, "must be of type ${type_text(mask)}, $given given")
         return .None
     }
+    if direct { return .Some(ref_data(ex, zval, reference != 0)) }
     match read_data(zval, 0) {
         .Ok(v) => .Some(v),
         .Err(problem) => {
@@ -575,7 +607,7 @@ fn ArrayProblem.text(p: ArrayProblem) -> str {
 }
 
 /// Copies the zend_array at `from`.
-priv fn read_array(from: u64, depth: u32) -> Result<Array, ArrayProblem> needs { Runtime, std.Unsafe } {
+fn read_array(from: u64, depth: u32) -> Result<Array, ArrayProblem> needs { Runtime, std.Unsafe } {
     if depth > MAX_DEPTH { return .Err(.Depth) }
     let packed = get_u32(from, ARRAY_FLAGS) & FLAG_PACKED != 0
     let data = get_u64(from, ARRAY_DATA)
@@ -631,6 +663,7 @@ fn new_zval(value: Data) -> Zval needs { Runtime, std.Unsafe } {
         .Str(v) => Zval { value: new_string(v.view_of()), type_: IS_STRING_EX, extra: 0 },
         .Array(v) => new_array(v),
         .Callable(v) => v.zval(),
+        .Ref(v) => v.zval(),
     }
 }
 
@@ -652,7 +685,8 @@ fn new_array(a: Array) -> Zval needs { Runtime, std.Unsafe } {
     // As in PHP, the next key stays the same after `unset`.
     if a.started {
         let next = if a.next is .Some(n) { n } else { std.i64.MAX }
-        std.ffi.MutPtr.from_raw<i64>(table.raw() + ARRAY_NEXT).write(next)
+        // The elements can have a higher key if the extension changed `items`.
+        if next > get_i64(table.raw(), ARRAY_NEXT) { std.ffi.MutPtr.from_raw<i64>(table.raw() + ARRAY_NEXT).write(next) }
     }
     out
 }
@@ -667,11 +701,11 @@ priv fn default_arg(at: u64) -> Data needs { Runtime, std.Unsafe } {
     .Null
 }
 
-priv fn string_bytes(s: u64) -> Vec<u8> needs { Runtime, std.Unsafe } {
+fn string_bytes(s: u64) -> Vec<u8> needs { Runtime, std.Unsafe } {
     read_bytes(s + STRING_VAL, get_u64(s, STRING_LEN))
 }
 
-priv fn read_bytes(from: u64, len: u64) -> Vec<u8> needs { Runtime, std.Unsafe } {
+fn read_bytes(from: u64, len: u64) -> Vec<u8> needs { Runtime, std.Unsafe } {
     let out = std.Vec.zeroed_u8(len)
     if len > 0 {
         Runtime.copy_in(mut out.items.slice_mut(0, len), std.ffi.Ptr.from_raw<u8>(from), std.ffi.CSize.from_u64(len))
@@ -721,6 +755,11 @@ priv fn give_back(ex: u64, ret: u64, mask: u32, value: Value) needs { Runtime, s
             set_u64(ret, 0, zval.value)
             set_u32(ret, ZVAL_TYPE, zval.type_)
         }
+        .Ref(r) => {
+            let zval = r.zval()
+            set_u64(ret, 0, zval.value)
+            set_u32(ret, ZVAL_TYPE, zval.type_)
+        }
         _ => set_u32(ret, ZVAL_TYPE, IS_NULL.to_u32()),
     }
 }
@@ -734,6 +773,7 @@ priv fn value_mask_of(value: Data) -> u32 {
         .Str(_) => MAY_BE_STRING,
         .Array(_) => MAY_BE_ARRAY,
         .Callable(c) => c.mask(),
+        .Ref(r) => r.mask(),
     }
 }
 
@@ -747,6 +787,7 @@ priv fn value_mask(value: Value) -> u32 {
         .Str(_) => MAY_BE_STRING,
         .Array(_) => MAY_BE_ARRAY,
         .Callable(c) => c.mask(),
+        .Ref(r) => r.mask(),
         _ => 0u32,
     }
 }
@@ -864,6 +905,7 @@ priv fn function_table(functions: Vec<Function>) -> u64 needs { Runtime, std.Uns
         set_u64(at, 0, permanent_text(functions[i].name))
         set_u64(at, 8, Runtime.entry().raw())
         set_u32(at, 24, functions[i].params.len().to_u32())
+        if functions[i].direct { set_u64(handler, HANDLER_DIRECT, 1) }
         match functions[i].kind {
             .Plain => {}
             .Static => set_u32(at, FUNCTION_FLAGS, ACC_PUBLIC | ACC_STATIC),
@@ -1019,6 +1061,7 @@ priv fn put_data(at: u64, v: Data) needs { Runtime, std.Unsafe } {
             set_u64(at, DEFAULT_LEN, bytes.len())
         }
         .Callable(_) => {}
+        .Ref(_) => {}
         // Only an empty array can be a default value.
         .Array(_) => set_u32(at, 0, IS_ARRAY.to_u32()),
     }
@@ -1039,6 +1082,7 @@ fn php_literal(v: Data) -> str {
         .Str(bytes) => string_literal(bytes.view_of()),
         .Array(_) => "[]",
         .Callable(_) => "null",
+        .Ref(_) => "null",
     }
 }
 

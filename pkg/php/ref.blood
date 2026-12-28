@@ -1,0 +1,89 @@
+namespace php
+
+/// A string, an array, an object or a resource that stays in PHP memory. Direct functions get it in place
+/// of a copy. It is valid until your function ends.
+@derive(Copy)
+pub struct Ref {
+    /// The value and the type of the zval.
+    value: u64
+    type_: u32
+    /// Whether this call made the array. Only then `set` can change it without a copy.
+    own: bool
+}
+
+pub fn Ref.is_string(r: Ref) -> bool { r.type_ % 256 == IS_STRING.to_u32() }
+
+pub fn Ref.is_array(r: Ref) -> bool { r.type_ % 256 == IS_ARRAY.to_u32() }
+
+/// The number of bytes in a string, or of elements in an array.
+pub fn Ref.len(r: Ref) -> u64 needs { Php } { Php.len(r) }
+
+/// A copy of the string.
+pub fn Ref.bytes(r: Ref) -> Vec<u8> needs { Php } { Php.bytes(r, 0, Php.len(r)) }
+
+/// A copy of the bytes from `from` to `to`, without the byte at `to`. A position outside of the string traps.
+pub fn Ref.part(r: Ref, from: u64, to: u64) -> Vec<u8> needs { Php } { Php.bytes(r, from, to) }
+
+/// The element with the string key `key`, or with the int key for a decimal key such as "12".
+pub fn Ref.get(r: Ref, key: str) -> Option<Data> needs { Php } { Php.find(r, text_key(key)) }
+
+pub fn Ref.get_int(r: Ref, key: i64) -> Option<Data> needs { Php } { Php.find(r, .Int(key)) }
+
+/// The next element in the order of the array. `position` starts at 0. Gives `.None` at the end.
+pub fn Ref.next(r: Ref, mut position: u64) -> Option<Entry> needs { Php } { Php.next(r, mut position) }
+
+/// A copy as `.Str` or `.Array`. Gives `.None` after an exception, if an array contains an object.
+pub fn Ref.to_data(r: Ref) -> Option<Data> needs { Php } { Php.to_data(r) }
+
+/// A new array in PHP memory. Use it for a large result.
+pub fn new_ref() -> Ref needs { Php } { Php.new_ref() }
+
+/// The array with `value` at the string key `key`. Use the result, and not `r`. The array of the caller
+/// does not change: the first change makes a copy.
+pub fn Ref.set(r: Ref, key: str, move value: Data) -> Ref needs { Php } { Php.set(r, .Some(text_key(key)), value) }
+
+pub fn Ref.set_int(r: Ref, key: i64, move value: Data) -> Ref needs { Php } { Php.set(r, .Some(.Int(key)), value) }
+
+/// The array with `value` at the next int key. As in PHP, this fails after the largest key.
+pub fn Ref.push(r: Ref, move value: Data) -> Ref needs { Php } { Php.set(r, .None, value) }
+
+priv fn text_key(key: str) -> Key {
+    let bytes = std.bytes.of_str(key)
+    if decimal_key(bytes.view_of()) is .Some(n) { .Int(n) } else { .Str(bytes) }
+}
+
+/// The type bit of the value.
+fn Ref.mask(r: Ref) -> u32 { 1u32 << (r.type_ % 256) }
+
+/// A zval that owns the value.
+fn Ref.zval(r: Ref) -> Zval needs { std.Unsafe } {
+    let out = Zval { value: r.value, type_: r.type_, extra: 0 }
+    add_owner(out)
+    out
+}
+
+/// The value of the zval at `at`. `keep` holds it until the call `frame` ends.
+fn ref_data(frame: u64, at: u64, keep: bool) -> Data needs { Runtime, std.Unsafe } {
+    let t = get_u8(at, ZVAL_TYPE)
+    // PHP code can change the value of a reference at any time.
+    if t == IS_REFERENCE { return ref_data(frame, get_u64(at, 0) + REFERENCE_VAL, true) }
+    if t <= IS_NULL { return .Null }
+    if t == IS_TRUE || t == IS_FALSE { return .Bool(t == IS_TRUE) }
+    if t == IS_LONG { return .Int(get_i64(at, 0)) }
+    if t == IS_DOUBLE { return .Float(get_f64(at, 0)) }
+    let out = Ref { value: get_u64(at, 0), type_: get_u32(at, ZVAL_TYPE), own: false }
+    if keep && out.type_ & TYPE_REFCOUNTED != 0 { hold(frame, out.zval()) }
+    .Ref(out)
+}
+
+/// Keeps `value` until the call `frame` ends. It takes one owner.
+fn hold(frame: u64, value: Zval) needs { Runtime, std.Unsafe } {
+    if get_u64(frame, CALL_HELD) == 0 { set_u64(frame, CALL_HELD, Runtime.new_array(8).raw()) }
+    let zval = value
+    let _ = Runtime.append(std.ffi.Ptr.from_raw<u8>(get_u64(frame, CALL_HELD)), mut zval)
+}
+
+fn own_ref(array: u64, frame: u64) -> Ref needs { Runtime, std.Unsafe } {
+    hold(frame, Zval { value: array, type_: IS_ARRAY_EX, extra: 0 })
+    Ref { value: array, type_: IS_ARRAY_EX, own: true }
+}

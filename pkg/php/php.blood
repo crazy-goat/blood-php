@@ -1,8 +1,9 @@
 namespace php
 
 /// A PHP value: an argument, or an element of an array.
-/// `Callable` comes only from a parameter with the type `callable`.
-pub enum Data { Null, Int(i64), Float(f64), Bool(bool), Str(Vec<u8>), Array(Array), Callable(Callable) }
+/// `Callable` comes only from a parameter with the type `callable`. `Ref` comes only from a direct
+/// function, in place of `Str` and `Array`.
+pub enum Data { Null, Int(i64), Float(f64), Bool(bool), Str(Vec<u8>), Array(Array), Callable(Callable), Ref(Ref) }
 
 /// The arguments of one call, numbered from 0. The library checks their types before it calls your
 /// function. Optional arguments are always present.
@@ -49,6 +50,8 @@ pub fn Args.bytes(a: Args, i: u64) -> [u8] { a.items[i].bytes() }
 pub fn Args.array(a: Args, i: u64) -> view Array { a.items[i].array() }
 
 pub fn Args.callable(a: Args, i: u64) -> view Callable { a.items[i].callable() }
+
+pub fn Args.ref(a: Args, i: u64) -> Ref { a.items[i].ref() }
 
 /// The int in `d`. A different type traps, which throws `Error` in PHP.
 pub fn Data.int(d: Data) -> i64 {
@@ -111,6 +114,16 @@ pub fn Data.callable(d: Data) -> view Callable {
     }
 }
 
+pub fn Data.ref(d: Data) -> Ref {
+    match d {
+        .Ref(v) => v,
+        _ => {
+            assert false // php: the value is not a reference to PHP memory
+            d.ref()
+        }
+    }
+}
+
 /// What a function gives back to PHP. It must agree with the declared result type.
 /// Use `BadArg` and `Error` for expected problems. A trap, such as a failed `assert` or an integer
 /// overflow, also becomes an `Error` in PHP, but the memory of that call stays in use until the
@@ -128,6 +141,7 @@ pub enum Value {
     /// Throws `Error`.
     Error(str)
     Callable(Callable)
+    Ref(Ref)
     /// The caller gets the exception that a call to PHP left. Use it after a call that gave `.None`.
     Thrown
 }
@@ -135,8 +149,8 @@ pub enum Value {
 @derive(Copy, Eq)
 pub enum Kind { Plain, Method, Static }
 
-/// `result` is a set of MAY_BE bits, or 0 for no declared type.
-pub struct Function { name: str, params: Vec<Param>, result: u32, kind: Kind }
+/// `result` is a set of MAY_BE bits, or 0 for no declared type. A direct function gets no copies.
+pub struct Function { name: str, params: Vec<Param>, result: u32, kind: Kind, direct: bool }
 
 pub struct Constant { name: str, value: Data }
 
@@ -183,13 +197,18 @@ pub fn Module.extension(mut m: Module, name: str, version: str) {
 }
 
 /// Adds a function. `signature` is as in PHP: "repeat(string text, int times = 2): string".
-pub fn Module.function(mut m: Module, signature: str, run: (mut Args) -> Value) {
+pub fn Module.function(mut m: Module, signature: str, run: (mut Args) -> Value) { m.add(signature, false, run) }
+
+/// The same, but strings and arrays stay in PHP: `run` gets a `Ref` for them. Use it for large values.
+pub fn Module.direct_function(mut m: Module, signature: str, run: (mut Args) -> Value) { m.add(signature, true, run) }
+
+priv fn Module.add(mut m: Module, signature: str, direct: bool, run: (mut Args) -> Value) {
     if m.task.running {
         if m.task.class == 0 && m.task.here() { m.task.result = .Some(run(mut m.task.args)) }
         return
     }
     match read_signature(signature, true) {
-        .Ok(s) => m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain }),
+        .Ok(s) => m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain, direct }),
         .Err(problem) => m.fail(signature, problem),
     }
 }

@@ -56,6 +56,7 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     m.function("Types\\is_even(int v): true|string", is_even)
     m.function("Types\\not_a_reference(int v): void", not_a_reference)
     calls(mut m)
+    refs(mut m)
     m.constant("TYPES_INT", .Int(std.i64.MIN))
     m.constant("TYPES_FLOAT", .Float(-0.5))
     m.constant("TYPES_TRUE", .Bool(true))
@@ -80,6 +81,7 @@ fn describe(mut args: php.Args) -> php.Value {
             .Bool(v) => out.push("bool $v;"),
             .Array(v) => { let n = v.len(); out.push("array $n;") }
             .Callable(_) => out.push("callable;"),
+            .Ref(_) => out.push("ref;"),
             .Str(v) => { let n = v.len(); let text = std.text.from_utf8_lossy(v.view_of()); out.push("string $n $text;") }
         }
     }
@@ -95,6 +97,7 @@ fn same(mut args: php.Args) -> php.Value {
         .Str(v) => .Str(v.clone()),
         .Array(v) => .Array(v.clone()),
         .Callable(c) => .Callable(c.clone()),
+        .Ref(r) => .Ref(r),
     }
 }
 
@@ -115,6 +118,7 @@ fn copy(v: php.Data) -> php.Data {
         .Str(bytes) => .Str(bytes.clone()),
         .Array(a) => .Array(a.clone()),
         .Callable(c) => .Callable(c.clone()),
+        .Ref(r) => .Ref(r),
     }
 }
 

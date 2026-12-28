@@ -116,7 +116,7 @@ fn run_static(mut args: php.Args) -> php.Value needs { php.Php } { result(args.c
 
 /// Doubles each argument, in place of PHP.
 layer FakePhp: php.Php {
-    fn call(_target: php.Callable, mut args: Vec<php.Data>, _named: php.Array, _refs: bool) -> Option<php.Data> {
+    fn call(_target: php.Callable, mut args: Vec<php.Data>, _named: php.Array, _refs: bool, _direct: bool) -> Option<php.Data> {
         .Some(.Int(args[0].int() * 2))
     }
 }
