@@ -6,6 +6,8 @@ fn calls(mut m: php.Module) needs { php.Php } {
     m.function("Types\\call_name(string name, mixed ...args): mixed", call_name)
     m.function("Types\\call_with(callable f, mixed ...args): mixed", call_with)
     m.function("Types\\call_refs(string name, mixed &...args): mixed", call_refs)
+    m.function("Types\\sort_by(array list, callable f): array", sort_by)
+    m.function("Types\\replace_all(string text, callable f): array", replace_all)
     m.function("Types\\give(callable f): callable", same)
     m.function("Types\\kinds(?callable f = null, callable|int ...more): string", describe)
     m.function("Types\\text_or_callable(string|callable f): string", describe)
@@ -52,6 +54,26 @@ fn call_refs(mut args: php.Args) -> php.Value needs { php.Php } {
     let out = php.function(std.text.from_utf8_lossy(args.bytes(0))).call_refs(mut values)
     for i in 0..values.len() { args.set(i + 1, copy(values[i])) }
     result(out)
+}
+
+/// The arguments of the PHP functions are callables and values by reference.
+fn sort_by(mut args: php.Args) -> php.Value needs { php.Php } {
+    let values: Vec<php.Data> = [copy(args.items[0]), copy(args.items[1])]
+    let .Some(_) = php.function("usort").call_refs(mut values) else { return .Thrown }
+    let .Callable(_) = values[1] else { return .Error("the callable changed") }
+    result(.Some(copy(values[0])))
+}
+
+/// The new text and the number of changes. The callable is also inside an array.
+fn replace_all(mut args: php.Args) -> php.Value needs { php.Php } {
+    let patterns = php.Array.new()
+    patterns.set("/a+/", copy(args.items[1]))
+    let values: Vec<php.Data> = [.Array(patterns), copy(args.items[0]), .Int(-1), .Null]
+    let .Some(text) = php.function("preg_replace_callback_array").call_refs(mut values) else { return .Thrown }
+    let out = php.Array.new()
+    out.push(text)
+    out.push(copy(values[3]))
+    .Array(out)
 }
 
 /// The positional and the named arguments.

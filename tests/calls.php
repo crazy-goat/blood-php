@@ -14,6 +14,7 @@ final class Helper {
     function __construct(private int $n = 3) {}
     function times(int $x): int { return $this->n * $x; }
     static function minus(int $x): int { return -$x; }
+    function compare(int $x, int $y): int { return $x <=> $y; }
     private function hidden(): void {}
     function __invoke($x) { return [$x]; }
     static function __callStatic($name, $arguments) { return "$name $arguments[0]"; }
@@ -63,6 +64,10 @@ $a = [3, 1, 2]; $copy = $a;
 same('sort', [Types\call_refs('sort', $a), $a, $copy], [true, [1, 2, 3], [3, 1, 2]]);
 $subject = 'a1b22'; $pattern = '/\d+/';
 same('preg_match_all', [Types\call_refs('preg_match_all', $pattern, $subject, $found), $found], [2, [['1', '22']]]);
+$list = [3, 1, 2]; $down = fn($x, $y) => $y <=> $x;
+same('usort', [Types\sort_by($list, $down), $list, Types\sort_by($list, [new Helper, 'compare'])], [[3, 2, 1], [3, 1, 2], [1, 2, 3]]);
+same('usort with an exception', attempt(fn() => Types\sort_by($list, fn() => throw new Exception('stop'))), 'Exception: stop');
+same('preg_replace_callback_array', Types\replace_all('baab a', fn($m) => strlen($m[0])), ['b2b 1', 2]);
 function make_object(&$x) { $x = new Helper; }
 $x = 1;
 same('object by reference', attempt(function () use (&$x) { return Types\call_refs('Test\make_object', $x); }), 'Error: Test\make_object(): The new value of argument #1 must be of type array|string|int|float|bool|null');
@@ -118,7 +123,7 @@ $run = function () {
     for ($i = 0; $i < 3000; $i++) {
         $text = str_repeat('y', 50) . $i; $list = [$text, [$text]]; $f = fn($x) => $x;
         if (Types\map($f, $list) !== $list || Types\give($f) !== $f) fail('values', $i, null);
-        Types\call_refs('array_push', $list, $text); Types\call_with($f, x: $list); Types\ints(...['a' . $i => 1]);
+        Types\call_refs('array_push', $list, $text); Types\call_with($f, x: $list); Types\sort_by($list, fn() => 0); Types\replace_all($text, $f(...)); Types\ints(...['a' . $i => 1]);
         try { Types\map(fn() => throw new Exception($text), $list); } catch (Exception) {}
         attempt(fn() => Types\map('no_such' . $i, []));
     }

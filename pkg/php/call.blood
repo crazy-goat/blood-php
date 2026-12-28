@@ -44,8 +44,14 @@ pub layer Php.Live: Php needs { Runtime, Threads, std.Unsafe } {
         if has_exception() { return .None }
         let count = args.len()
         let params = Runtime.emalloc(std.ffi.CSize.from_u64((count + 1) * ZVAL_SIZE)).raw()
+        // With a second owner, PHP cannot change a value in place. So a changed argument has a new zval.
+        let before = Vec.new<Zval>()
         for i in 0..count {
             let value = new_zval(args[i])
+            if refs {
+                add_owner(value)
+                before.push(value)
+            }
             put_zval(params + i * ZVAL_SIZE, if refs { new_reference(value) } else { value })
         }
         let function = target.zval()
@@ -55,7 +61,7 @@ pub layer Php.Live: Php needs { Runtime, Threads, std.Unsafe } {
         put_zval(at, Zval { value: 0, type_: 0, extra: 0 })
         let _ = Runtime.call_function(.None, mut function, std.ffi.MutPtr.from_raw<u8>(at), count.to_u32(), std.ffi.Ptr.from_raw<u8>(params), names)
         let out: Option<Data> = .None
-        if !has_exception() { 
+        if !has_exception() {
             // A function can return a reference.
             let value = if get_u8(at, ZVAL_TYPE) == IS_REFERENCE { get_u64(at, 0) + REFERENCE_VAL } else { at }
             match read_data(value, 0) {
@@ -66,7 +72,8 @@ pub layer Php.Live: Php needs { Runtime, Threads, std.Unsafe } {
         let result = get_zval(at)
         for i in 0..count {
             let param = get_zval(params + i * ZVAL_SIZE)
-            if refs && out.is_some() {
+            // An argument that did not change can contain a callable, which `read_data` cannot read.
+            if refs && out.is_some() && !same_zval(get_zval(param.value + REFERENCE_VAL), before[i]) {
                 match read_data(param.value + REFERENCE_VAL, 0) {
                     .Ok(v) => { args[i] = v }
                     .Err(problem) => {
@@ -76,6 +83,10 @@ pub layer Php.Live: Php needs { Runtime, Threads, std.Unsafe } {
                 }
             }
             Runtime.release(mut param)
+            if refs {
+                let value = before[i]
+                Runtime.release(mut value)
+            }
         }
         Runtime.efree(std.ffi.Ptr.from_raw<u8>(params))
         Runtime.release(mut table)
@@ -101,9 +112,16 @@ fn Callable.zval(c: Callable) -> Zval needs { Runtime, std.Unsafe } {
         let name = std.bytes.of_str(c.name)
         return Zval { value: new_string(name.view_of()), type_: IS_STRING_EX, extra: 0 }
     }
-    if c.type_ & TYPE_REFCOUNTED != 0 { set_u32(c.value, 0, get_u32(c.value, 0) + 1) }
-    Zval { value: c.value, type_: c.type_, extra: 0 }
+    let out = Zval { value: c.value, type_: c.type_, extra: 0 }
+    add_owner(out)
+    out
 }
+
+priv fn add_owner(value: Zval) needs { std.Unsafe } {
+    if value.type_ & TYPE_REFCOUNTED != 0 { set_u32(value.value, 0, get_u32(value.value, 0) + 1) }
+}
+
+priv fn same_zval(a: Zval, b: Zval) -> bool { a.type_ == b.type_ && a.value == b.value }
 
 /// A zend_reference that owns `value`.
 priv fn new_reference(value: Zval) -> Zval needs { Runtime, std.Unsafe } {

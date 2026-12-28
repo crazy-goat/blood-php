@@ -69,7 +69,11 @@ If your function does not stop, more calls to PHP also give `.None`. The caller 
 
 ## The end of a request
 
-If the PHP code calls `exit` or has a fatal error, PHP does not come back to your function. The memory that your function used stays in use until the process ends.
+If the PHP code calls `exit`, the call gives `.None`. Return `.Thrown`, as for an exception. PHP then ends the request.
+
+After most fatal errors, for example a time limit, PHP does not come back to your function. It ends the request, and the next request works. But the memory that your function used stays in use until the process ends. In our test with a list of 1000 numbers, this was about 160 KB for each fatal error. Because of this, set `pm.max_requests` in PHP-FPM.
+
+After a memory limit error, PHP can come back. The call then gives `.None`.
 
 ## Tests without PHP
 

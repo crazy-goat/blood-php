@@ -59,6 +59,7 @@ broken_starts = {
     ),
     'm.constant("DEMO_LIST", .Array(php.Array.new()))': '"DEMO_LIST": a constant cannot be an array',
     'm.class("Broken", broken)': 'class Broken: "n()": the result type is missing',
+    'm.constant("DEMO_CALL", .Callable(php.function("strlen")))': '"DEMO_CALL": a constant cannot be a callable',
     "assert false": "Blood trap: assertion_failed in demo:demo.describe at ",
 }
 test = r"""

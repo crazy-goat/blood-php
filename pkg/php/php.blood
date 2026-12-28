@@ -224,5 +224,6 @@ pub fn Module.class(mut m: Module, name: str, describe: (mut Class) -> ()) {
 pub fn Module.constant(mut m: Module, name: str, move value: Data) {
     if m.task.running { return }
     if value is .Array(_) { m.fail(name, "a constant cannot be an array") }
+    if value is .Callable(_) { m.fail(name, "a constant cannot be a callable") }
     m.constants.push(Constant { name: name.clone(), value })
 }

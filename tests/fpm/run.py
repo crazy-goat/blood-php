@@ -141,7 +141,14 @@ def test_load(opcache):
     f.stop()
 
 
-INTERRUPTED = (("reenter", "OK "), ("trap", "OK "), ("exit", "exited"), ("timeout", "Maximum execution time"))
+INTERRUPTED = (
+    ("reenter", "OK "),
+    ("trap", "OK "),
+    ("exit", "exited"),
+    ("callback_exit", "exited"),
+    ("callback_fatal", "Cannot"),
+    ("timeout", "Maximum execution time"),
+)
 MEMORY = (
     ("memory_string", "Allowed memory size"),
     ("memory_array", "Allowed memory size"),
