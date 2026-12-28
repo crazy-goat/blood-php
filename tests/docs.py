@@ -481,6 +481,9 @@ try:
     broken_class = 'fn broken(mut c: php.Class) { c.method("n()", add) }\n'
     version = int(subprocess.run([php[0], "-n", "-r", "echo PHP_VERSION_ID;"], check=True, capture_output=True, text=True).stdout)
     for line, cause in broken_starts.items():
+        # PHP 8.2 has no types for constants.
+        if version < 80300 and cause.endswith("has a type that the parent does not allow"):
+            continue
         with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
             f.write("\n".join([head, added, f"    {line}\n", *parts[2:], broken_class]))
         subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True, stdout=subprocess.DEVNULL)

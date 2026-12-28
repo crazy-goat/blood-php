@@ -100,7 +100,7 @@ foreach (['Types', 'Plain'] as $n) {
     $results[$n] = json_decode(str_replace('TypesSaving', 'PlainSaving', json_encode($out)), true);
 }
 check($results['Types'], $results['Plain'], 'classes');
-// PHP 8.2 and old releases of PHP 8.3 run the abstract method, so PHP code gets a different error there. A newer PHP writes the name "any".
+// PHP 8.2 and old releases of PHP 8.3 and 8.4 run the abstract method, so PHP code gets a different error there. A newer PHP writes the name "any".
 check(str_starts_with($got = $error(fn() => Types\Magic::any()), 'Error: Cannot call abstract method Magic::'), true, "abstract __callStatic: $got");
 
 // PHP refuses the same child classes.

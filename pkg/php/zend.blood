@@ -538,7 +538,7 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     }
     let ex = call
     let func = get_u64(ex, CALL_FUNC)
-    // PHP 8.2 and old releases of PHP 8.3 call an abstract static method __callStatic.
+    // PHP 8.2 and old releases of PHP 8.3 and 8.4 call an abstract static method __callStatic.
     if get_u32(func, FUNC_FLAGS) & ACC_ABSTRACT != 0 {
         throw_error("Cannot call abstract method ${function_name(ex)}()")
         return 1

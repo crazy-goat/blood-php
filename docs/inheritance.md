@@ -86,7 +86,7 @@ m.class("Demo\\Square", square)
 
 - `c.extends(name)` sets the parent. It is a class of PHP, or one that you added before, and it is not `final`.
 - `this` has only the properties that the class itself adds, with numbers from 0. For a property of the parent, use `this.object().property(name)` and `this.object().set_property(name, value)`.
-- A class can declare a constant or a property of its parent again. The rules of PHP apply: the visibility is not stricter, and a property has the same type. A constant can have fewer types than the one of the parent.
+- A class can declare a constant or a property of its parent again. The rules of PHP apply: the visibility is not stricter, and a property has the same type. A constant can have fewer types than the one of the parent. PHP 8.2 has no types for constants, so there the start does not compare them.
 - `this.call_parent(name, args)` calls the method of the parent, as `parent::name()` in PHP.
 - As in PHP, a constructor does not call the constructor of the parent. Use `this.call_parent("__construct", args)`.
 - A child of `stdClass` accepts dynamic properties.
