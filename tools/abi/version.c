@@ -48,7 +48,7 @@ SAME(offsetof(zend_function, common.scope), 16);
 SAME(offsetof(zend_class_entry, name), 8);
 SAME(offsetof(zend_class_entry, parent), 16);
 SAME(offsetof(zend_property_info, offset), 0);
-SAME(offsetof(zend_property_info, flags), 4);
+SAME(offsetof(zend_property_info, ce), 32);
 SAME(offsetof(zend_class_entry, ce_flags), 28);
 SAME(offsetof(zend_object, properties_table), 40);
 SAME(offsetof(zend_object, ce), 16);
@@ -149,6 +149,8 @@ int main(void)
     U64("CLASS_METHODS", offsetof(zend_class_entry, function_table));
     printf("/// zend_class_entry.properties_info\n");
     U64("CLASS_PROPERTIES", offsetof(zend_class_entry, properties_info));
+    printf("/// zend_class_entry.constants_table\n");
+    U64("CLASS_CONSTANTS", offsetof(zend_class_entry, constants_table));
     printf("/// The type of a zval with a reference.\n");
     U32("IS_REFERENCE_EX", IS_REFERENCE_EX);
     printf("/// The flag of a type with the text of class names.\n");

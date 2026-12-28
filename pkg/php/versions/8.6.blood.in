@@ -13,6 +13,8 @@ const CLASS_FUNCTIONS: u64 = 512
 const CLASS_METHODS: u64 = 72
 /// zend_class_entry.properties_info
 const CLASS_PROPERTIES: u64 = 128
+/// zend_class_entry.constants_table
+const CLASS_CONSTANTS: u64 = 184
 /// The type of a zval with a reference.
 const IS_REFERENCE_EX: u32 = 778u32
 /// The flag of a type with the text of class names.

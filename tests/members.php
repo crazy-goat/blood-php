@@ -13,6 +13,7 @@ namespace Plain {
         public function rename(string $name): void { $this->name = $name; }
         private function secret(int $n): string { return 'secret ' . $n + $this->id; }
         public static function log(): array { return self::$log; }
+        public static function change_log(string $class, array $log): array { $class::$log = $log; return $class::$log; }
         final protected static function static_part(): int { return 8; }
     }
     final class Point {
@@ -85,6 +86,7 @@ namespace {
         'child of a child' => function ($s) use ($square) { $o = new ($square($s, 'More'))('m', 3); return [$o, $o->describe(), $o->parts(), $o->twice()]; },
         'private method in a child' => fn($s) => (new ($square($s))('a'))->own_secret(),
         'static' => fn($s) => [("$s\\Shape")::$made, ("$s\\Shape")::log(), $square($s)::$made], 'late' => fn($s) => ("$s\\Shape")::$late, 'late set' => function ($s) { $c = "$s\\Shape"; $c::$late = 'now'; return ("$s\\Shape")::$late; },
+        'private static through a child' => fn($s) => [$square($s)::change_log($square($s), ['new']), ("$s\\Shape")::log()],
         'static type' => function ($s) { $c = "$s\\Shape"; $c::$made = 'x'; }, 'private static' => fn($s) => ("$s\\Shape")::$log, 'protected static' => fn($s) => ("$s\\Shape")::$last,
         'static reference' => function ($s) use ($square) { $c = "$s\\Shape"; $r = &$c::$made; $r = 40; new ($square($s))('r'); return [$r, ("$s\\Shape")::$made]; },
         'protected property' => fn($s) => (new ($square($s))('a'))->name, 'readonly again' => fn($s) => (new ($square($s))('a'))->rename('b'), 'write' => function ($s) use ($square) { $o = new ($square($s))('a'); $o->name = 1; },

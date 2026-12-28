@@ -120,6 +120,29 @@ broken_starts[
         c.constant("private A", .Null)
     }"""
 ] = 'class Bad: "private A": the class already has this constant'
+broken_starts[
+    """m.class("Bad") { c =>
+        c.extends("Exception")
+        c.property("private ?string trace = null")
+    }"""
+] = "class Bad: the class Exception already has the property trace"
+broken_starts[
+    """m.class("Base") { c =>
+        c.extends("Exception")
+        c.constant("A", .Null)
+    }
+    m.class("Bad") { c =>
+        c.extends("Base")
+        c.constant("A", .Null)
+    }"""
+] = "class Bad: the class Base already has the constant A"
+broken_starts[
+    """m.class("abstract Base") { c =>
+        c.extends("Exception")
+        c.abstract_method("f(): int")
+    }
+    m.exception("Bad", "Base")"""
+] = "class Bad: the abstract method f of a parent is missing"
 test = r"""
 echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";

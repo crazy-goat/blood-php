@@ -111,5 +111,7 @@ fn http_error_status(mut this: php.Object, mut _args: php.Args) -> php.Value { .
 
 - A class does not allow dynamic properties.
 - A class can extend only an exception class. Other parents and interfaces come later. See the [roadmap](../ROADMAP.md).
+- An exception class cannot have a property or a constant with a name that its parent already has. This includes the private properties of `Exception`: `string`, `trace` and `previous`.
+- If a child class in PHP code adds hooks to a property (PHP 8.4), `this` does not use the hooks. Use `this.object().property("name")` for such a property.
 - A constant has no declared type, and its value cannot be an array.
 - Static methods cannot be abstract.

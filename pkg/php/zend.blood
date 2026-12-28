@@ -37,7 +37,7 @@ const CALL_HELD: u64 = 16
 const CALL_PREVIOUS: u64 = 48
 const CLASS_NAME: u64 = 8
 const CLASS_PARENT: u64 = 16
-const PROPERTY_INFO_FLAGS: u64 = 4
+const PROPERTY_INFO_CLASS: u64 = 32
 const CLASS_FLAGS: u64 = 28
 const FUNC_NAME: u64 = 8
 const FUNC_SCOPE: u64 = 16
@@ -1124,18 +1124,35 @@ priv fn exception_class(name: str) -> u64 needs { Runtime, Threads, std.Unsafe }
     if is_a(class, get_u64(Runtime.throwable().raw(), 0)) { class } else { 0 }
 }
 
-/// The first name in the Property records that is also a property of `parent`, if it is not private there.
-priv fn inherited_property(parent: u64, records: u64, count: u64) -> Option<str> needs { Runtime, std.Unsafe } {
+/// The first name in the records that is also in `table`, a HashTable of the parent.
+priv fn inherited_name(table: u64, records: u64, size: u64, count: u64) -> Option<str> needs { Runtime, std.Unsafe } {
     for i in 0..count {
-        let at = records + i * PROPERTY_SIZE
-        let name = property_name(at)
-        let text = std.bytes.of_str(name)
-        let len = std.ffi.CSize.from_u64(text.len())
-        text.push(0u8)
-        let .Some(found) = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(parent + CLASS_PROPERTIES), text.view_of(), len) else { continue }
-        if get_u32(get_u64(found.raw(), 0), PROPERTY_INFO_FLAGS) & ACC_PRIVATE == 0 { return .Some(name) }
+        let name = property_name(records + i * size)
+        let text = with_nul(name)
+        let found = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(table), text.view_of(), std.ffi.CSize.from_u64(name.len()))
+        if found is .Some(_) { return .Some(name) }
     }
     .None
+}
+
+/// The name of an abstract method of the class.
+priv fn abstract_method(class: u64) -> Option<str> needs { Runtime, std.Unsafe } {
+    let table = class + CLASS_METHODS
+    for i in 0..get_u32(table, ARRAY_USED).to_u64() {
+        let bucket = get_u64(table, ARRAY_DATA) + i * BUCKET_SIZE
+        if get_u8(bucket, ZVAL_TYPE) == 0u8 { continue }
+        let function = get_u64(bucket, 0)
+        if get_u32(function, FUNC_FLAGS) & ACC_ABSTRACT != 0 {
+            return .Some(std.text.from_utf8_lossy(string_bytes(get_u64(function, FUNC_NAME)).view_of()))
+        }
+    }
+    .None
+}
+
+/// Shows why PHP cannot start.
+priv fn refuse_class(record: u64, problem: str) -> bool needs { Runtime, std.Unsafe } {
+    report_start(E_CORE_ERROR, "class ${c_text(get_u64(record, 0))}: $problem")
+    false
 }
 
 /// Gives false after a message about a problem.
@@ -1148,17 +1165,21 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, 
     }
     let table = get_u64(record, CLASS_RECORD_FUNCTIONS)
     if base != 0 {
-        let taken = inherited_property(base, get_u64(table - HEADER_SIZE, 0), get_u64(table - HEADER_SIZE, HEADER_COUNT) + get_u64(record, CLASS_RECORD_STATICS))
-        if taken is .Some(name) {
-            report_start(E_CORE_ERROR, "class ${c_text(get_u64(record, 0))}: the class ${c_text(parent)} already has the property $name")
-            return false
-        }
+        // PHP gives an equal name the place of the parent, also if it is private there.
+        let count = get_u64(table - HEADER_SIZE, HEADER_COUNT) + get_u64(record, CLASS_RECORD_STATICS)
+        let taken = inherited_name(base + CLASS_PROPERTIES, get_u64(table - HEADER_SIZE, 0), PROPERTY_SIZE, count)
+        if taken is .Some(name) { return refuse_class(record, "the class ${c_text(parent)} already has the property $name") }
+        taken = inherited_name(base + CLASS_CONSTANTS, get_u64(record, CLASS_RECORD_CONSTANTS), CLASS_CONSTANT_SIZE, get_u64(record, CLASS_RECORD_CONSTANT_COUNT))
+        if taken is .Some(name) { return refuse_class(record, "the class ${c_text(parent)} already has the constant $name") }
     }
     let template = permanent(CLASS_SIZE)
     set_u64(template, CLASS_NAME, interned_string(get_u64(record, 0), get_u64(record, CLASS_RECORD_LEN)))
     set_u64(template, CLASS_FUNCTIONS, table)
     let above: Option<std.ffi.Ptr<u8>> = if base == 0 { .None } else { .Some(std.ffi.Ptr.from_raw<u8>(base)) }
     let class = Runtime.register_class(std.ffi.Ptr.from_raw<u8>(template), above)
+    if get_u64(record, CLASS_RECORD_FLAGS).to_u32() & ACC_ABSTRACT == 0 {
+        if abstract_method(class.raw()) is .Some(name) { return refuse_class(record, "the abstract method $name of a parent is missing") }
+    }
     set_u32(class.raw(), CLASS_FLAGS, get_u32(class.raw(), CLASS_FLAGS) | get_u64(record, CLASS_RECORD_FLAGS).to_u32() | ACC_NO_DYNAMIC_PROPERTIES)
     for i in 0..get_u64(record, CLASS_RECORD_CONSTANT_COUNT) {
         let at = get_u64(record, CLASS_RECORD_CONSTANTS) + i * CLASS_CONSTANT_SIZE

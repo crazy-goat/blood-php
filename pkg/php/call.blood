@@ -293,6 +293,9 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
         let found = find_class(std.bytes.of_str(class).view_of(), 0)
         let zval = new_zval(value)
         let text = with_nul(name)
+        // PHP checks the visibility again, so it must get the class that declares the property.
+        let info = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(found + CLASS_PROPERTIES), text.view_of(), std.ffi.CSize.from_u64(name.len()))
+        if info is .Some(at) { found = get_u64(get_u64(at.raw(), 0), PROPERTY_INFO_CLASS) }
         let _ = Runtime.set_static_property(std.ffi.Ptr.from_raw<u8>(found), text.view_of(), std.ffi.CSize.from_u64(name.len()), mut zval)
         Runtime.release(mut zval)
         !has_exception()
@@ -463,7 +466,7 @@ priv fn set_scope(class: u64) -> u64 needs { Threads, std.Unsafe } {
 }
 
 /// C must get an address also for an empty name.
-priv fn with_nul(name: str) -> Vec<u8> {
+fn with_nul(name: str) -> Vec<u8> {
     let out = std.bytes.of_str(name)
     out.push(0u8)
     out

@@ -35,6 +35,7 @@ fn shape(mut c: php.Class) needs { php.Php } {
     c.method("rename(string name): void", rename)
     c.method("private secret(int n): string", secret)
     c.static_method("log(): array", shape_log)
+    c.static_method("change_log(string class, array log): array", change_log)
     c.static_method("final protected static_part(): int", static_part)
 }
 
@@ -68,6 +69,12 @@ fn rename(mut this: php.Object, mut args: php.Args) -> php.Value {
 fn secret(mut this: php.Object, mut args: php.Args) -> php.Value { .Str(std.bytes.of_str("secret ${args.int(0) + this.int(1)}")) }
 
 fn shape_log(mut _args: php.Args) -> php.Value needs { php.Php } { result(php.static_property("Types\\Shape", "log")) }
+
+/// Uses the private static property through the name of a child class.
+fn change_log(mut args: php.Args) -> php.Value needs { php.Php } {
+    if !php.set_static_property(text_of(args.bytes(0)), "log", copy(args.items[1])) { return .Thrown }
+    result(php.static_property(text_of(args.bytes(0)), "log"))
+}
 
 fn static_part(mut _args: php.Args) -> php.Value { .Int(8) }
 
