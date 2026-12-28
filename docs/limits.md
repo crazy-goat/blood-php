@@ -2,7 +2,7 @@
 
 - A class cannot have a parent or an interface.
 - An object cannot be an argument or a result.
-- A function cannot return a reference, and a variadic parameter does not accept unknown named arguments.
+- A function cannot return a reference. A parameter with the type `callable` cannot be by reference.
 - Windows and macOS on Intel are not supported.
 - The CI tests only Linux. Run `tests/run.sh` on macOS before a release.
 - PHP cannot interrupt a call to an extension. If a call continues for more than 2 seconds after `max_execution_time`, PHP stops the process. The setting `hard_timeout` changes these 2 seconds. This is also true for extensions in C.
@@ -10,6 +10,6 @@
 
 ## Speed
 
-A call to an extension in Blood costs more than a call to an extension in C, because the package copies the arguments. For a method, it also copies all properties of the object. On an Apple silicon Mac, a small function call takes about 75 ns and a method call about 130 ns.
+A call to an extension in Blood costs more than a call to an extension in C, because the package copies the arguments. For a method, it also copies all properties of the object. On an Apple silicon Mac, a call to a small function takes about 125 ns in an extension with 3 functions, and about 400 ns in an extension with 100 functions and 50 constants. The reason is that `describe` runs for each call.
 
 Use an extension for work that takes much longer than the call itself.

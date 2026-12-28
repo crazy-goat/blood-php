@@ -31,13 +31,14 @@ Fatal error: The extension did not start: "demo_repeat(strin text): string": the
 | `bool` | `args.bool(0)` | `.Bool(true)` | `true`, `false` |
 | `string` | `args.bytes(0)` | `.Str(bytes)` | `'text'`, `"line\n"` |
 | `array` | `args.array(0)` | `.Array(array)` | `[]` |
+| `callable` | `args.callable(0)` | `.Callable(callable)` | |
 | `null` | | `.Null` | `null` |
 | `void` | | `.Null` | |
 | `never` | | an error | |
 
 Arguments have numbers from 0. Write a number as a decimal number. Constants of your module and expressions cannot be default values.
 
-`true` and `false` are also types. Only a result can be `void` or `never`.
+`true` and `false` are also types. Only a result can be `void` or `never`. For `callable`, see [Calls to PHP](calls.md).
 
 PHP converts arguments with its usual rules. For example, `"12"` becomes `12` for an `int` parameter. With `declare(strict_types=1)`, PHP throws `TypeError`.
 
@@ -111,4 +112,6 @@ fn sum(mut args: php.Args) -> php.Value {
 m.function("demo_sum(int ...numbers): int", sum)
 ```
 
-`args.len()` is the number of all arguments. A variadic parameter can also be by reference: `mixed &...vars`. A variadic parameter does not accept unknown named arguments.
+`args.len()` is the number of all arguments. A variadic parameter can also be by reference: `mixed &...vars`.
+
+If PHP code uses unknown names, for example `demo_sum(1, extra: 2)`, these arguments are in the array `args.named`. PHP checks their types too.

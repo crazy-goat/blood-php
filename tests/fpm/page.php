@@ -37,6 +37,9 @@ switch ($_GET['action']) {
         try { blood_reverse(new Text(function () { try { types_summary([PHP_INT_MAX, 1]); } catch (Error) {} return 'ab'; })); } catch (Error $e) { need(false, 'inner trap reached the outer call'); }
         restore_error_handler();
         break;
+    case 'callback_exit': Types\map(function () { echo 'exited'; exit; }, range(1, 1000)); need(false, 'no exit');
+    // PHP does not come back to Blood, so the memory of the call stays. The list is short because of this.
+    case 'callback_fatal': Types\map(function () { eval('class Same {} class Same {}'); }, range(1, 10)); need(false, 'no fatal error');
     case 'exit': blood_reverse(new Text(function () { echo 'exited'; exit; })); need(false, 'no exit');
     case 'fatal': blood_reverse(new Text(function () { ini_set('memory_limit', '3M'); return str_repeat('x', 50 << 20); })); need(false, 'no fatal error');
     // Each call is short, because PHP stops the process if one call continues for 2 s after the limit (hard_timeout).

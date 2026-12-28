@@ -1,0 +1,101 @@
+# Calls to PHP
+
+A Blood function can call PHP functions and callbacks. Such a function has `needs { php.Php }`.
+
+## Callbacks
+
+Use the type `callable` in the signature:
+
+```blood
+fn map(mut args: php.Args) -> php.Value needs { php.Php } {
+    let out = php.Array.new()
+    for item in args.array(1).items {
+        let .Int(n) = item.value else { return .BadArg { arg: 1u32, message: "must contain only int values" } }
+        let .Some(result) = args.callable(0).call([.Int(n)]) else { return .Thrown }
+        out.push(result)
+    }
+    .Array(out)
+}
+```
+
+```blood
+m.function("demo_map(callable f, array list): array", map)
+```
+
+`describe` also needs `php.Php` then:
+
+```text
+fn describe(mut m: php.Module) needs { php.Php } {
+```
+
+```php
+print_r(demo_map(fn($x) => $x * 10, [1, 2]));
+```
+
+PHP checks the callback before your function runs. For a wrong callback, it throws `TypeError` with the usual message.
+
+A callable is valid until your function ends.
+
+## PHP functions
+
+`php.call` calls a function or a static method by its name:
+
+```blood
+fn upper(mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(result) = php.call("strtoupper", [.Str(args.bytes(0).to_vec())]) else { return .Thrown }
+    .Str(result.bytes().to_vec())
+}
+```
+
+```blood
+m.function("demo_upper(string text): string", upper)
+```
+
+`php.function("name")` gives a callable for more kinds of calls:
+
+| Call | Use |
+| --- | --- |
+| `f.call(arguments)` | A normal call |
+| `f.call_named(arguments, named)` | `named` is a `php.Array`. Its keys are the names of the parameters. |
+| `f.call_refs(mut arguments)` | For functions that change their arguments, such as `sort` and `preg_match`. `arguments` gets the new values. |
+
+PHP converts the arguments as in a file without `strict_types`. A result that is an object or a resource gives an `Error`.
+
+## Exceptions
+
+If the PHP code throws, the call gives `.None`. Then return `.Thrown`, and the caller gets the exception. Your function cannot catch the exception yet.
+
+If your function does not stop, more calls to PHP also give `.None`. The caller still gets the exception, and not your result.
+
+## The end of a request
+
+If the PHP code calls `exit`, the call gives `.None`. Return `.Thrown`, as for an exception. PHP then ends the request.
+
+After most fatal errors, for example a time limit, PHP does not come back to your function. It ends the request, and the next request works. But the memory that your function used stays in use until the process ends. In our test with a list of 1000 numbers, this was about 160 KB for each fatal error. Because of this, set `pm.max_requests` in PHP-FPM.
+
+After a memory limit error, PHP can come back. The call then gives `.None`.
+
+## Tests without PHP
+
+In a Blood test, provide your own layer for `php.Php`:
+
+```blood
+layer FakePhp: php.Php {
+    fn call(_target: php.Callable, mut args: Vec<php.Data>, _named: php.Array, _refs: bool) -> Option<php.Data> {
+        .Some(.Int(args[0].int() * 2))
+    }
+}
+
+test "map calls the function for each item" {
+    provide { FakePhp } {
+        let list = php.Array.new()
+        list.push(.Int(4))
+        let args = php.args([.Callable(php.function("any")), .Array(list)])
+        let .Array(out) = map(mut args) else {
+            assert false
+            return
+        }
+        assert out.items[0].value.int() == 8
+    }
+}
+```

@@ -7,8 +7,7 @@ const LABEL: u64 = 2
 const HISTORY: u64 = 3
 const NOTE: u64 = 4
 
-fn counter() -> php.Class {
-    let c = php.class("Blood\\Counter")
+fn counter(mut c: php.Class) {
     c.property("private int count = 0")
     c.property("int step = 1")
     c.property("public string label = 'none'")
@@ -21,7 +20,6 @@ fn counter() -> php.Class {
     c.method("reset(): void", reset)
     c.method("__toString(): string", to_string)
     c.static_method("sum(array numbers): int", sum)
-    c
 }
 
 fn construct(mut this: php.Object, mut args: php.Args) -> php.Value {
@@ -68,8 +66,7 @@ fn sum(mut args: php.Args) -> php.Value {
 }
 
 /// A class with all property types and no constructor.
-fn bag() -> php.Class {
-    let c = php.class("BloodBag")
+fn bag(mut c: php.Class) {
     c.property("array items = []")
     c.property("bool open = true")
     c.property("float weight = 1.5")
@@ -79,18 +76,15 @@ fn bag() -> php.Class {
     c.method("has_owner(): bool", has_owner)
     c.method("break_type(): void", break_type)
     c.method("break_trap(): void", break_trap)
-    c
 }
 
 /// A class with a destructor.
-fn end() -> php.Class {
-    let c = php.class("BloodEnd")
+fn end(mut c: php.Class) {
     c.property("bool ended = false")
     c.property("?float note = null")
     c.property("int last = 0")
     c.method("change(): void", change)
     c.method("__Destruct()", destruct)
-    c
 }
 
 /// Changes two properties. PHP can refuse the first one.
@@ -137,8 +131,7 @@ test "a method changes its object" {
 }
 
 /// The class for tests/parameters.php: references, variadic methods and all kinds of property types.
-fn mixer() -> php.Class {
-    let c = php.class("Types\\Mixer")
+fn mixer(mut c: php.Class) {
     c.property("int|string|null union = 1")
     c.property("mixed any = 'any'")
     c.property("null nothing = null")
@@ -149,7 +142,6 @@ fn mixer() -> php.Class {
     c.method("fail(mixed &value): int", fail_method)
     c.static_method("replace(int|string &v, mixed new): mixed", replace)
     c.static_method("fill_all(mixed new, mixed &...vars): int", fill)
-    c
 }
 
 /// Exchanges the value of a property and a variable.
