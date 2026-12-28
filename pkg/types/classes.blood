@@ -86,8 +86,18 @@ fn bag() -> php.Class {
 fn end() -> php.Class {
     let c = php.class("BloodEnd")
     c.property(php.bool_or("ended", false))
+    c.property(php.float("note").or_null())
+    c.property(php.int_or("last", 0))
+    c.method("change", [], .Void, change)
     c.method("__Destruct", [], .Void, destruct)
     c
+}
+
+/// Changes two properties. PHP can refuse the first one.
+fn change(mut this: php.Object, _args: php.Args) -> php.Value {
+    this.set(1, .Null)
+    this.set(2, .Int(1))
+    .Null
 }
 
 fn destruct(mut this: php.Object, _args: php.Args) -> php.Value {

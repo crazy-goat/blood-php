@@ -155,7 +155,7 @@ def test_interrupted(actions):
     f = Fpm(1, True)
     for action, want in actions:
         pid = request("action=work")
-        rounds = 1 if action == "timeout" else 200
+        rounds = 3 if action == "timeout" else 200
         bodies = []
         rss = []
         for i in range(rounds):
@@ -169,11 +169,13 @@ def test_interrupted(actions):
         check(not bad, f"{action}: {rounds} times, the same worker continues {[str(b)[:200] for b in bad[:2]]}")
         growth = rss[-1] - rss[0]
         check(growth <= 4096, f"{action}: RSS growth in the last {rounds - rounds // 2} rounds: {growth} KB")
-    check(not f.crashes(), f"no worker crashed {f.crashes()[:3]}")
-    before = sum(f.rss().values())
-    request("action=trap&n=10000")
-    growth = sum(f.rss().values()) - before
+    before = f.rss()
+    answer = request("action=trap&n=10000")
+    after = f.rss()
+    check(str(answer).startswith("OK ") and before.keys() == after.keys(), f"10000 traps in one request: {str(answer)[:200]}")
+    growth = sum(after.values()) - sum(before.values())
     check(growth <= 10240, f"10000 traps: {growth} KB")
+    check(not f.crashes(), f"no worker crashed {f.crashes()[:3]}")
     f.stop()
 
 

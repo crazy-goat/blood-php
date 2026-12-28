@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs the tests on all supported PHP versions, NTS and ZTS, in the official PHP images.
+# Runs the tests on all supported PHP versions, NTS and ZTS, in the PHP images from tools/php-image.sh.
 #   tests/matrix.sh                    all versions
 #   tests/matrix.sh 8.3-nts 8.4-zts    only these variants
 # It needs Docker. Blood builds the libraries here; the container links and tests them.

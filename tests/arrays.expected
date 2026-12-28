@@ -1,4 +1,4 @@
-20103 comparisons OK
+20108 comparisons OK
 TypeError: types_array(): Argument #1 ($v) must be of type array, int given
 TypeError: types_array(): Argument #1 ($v) must be of type array, null given
 TypeError: types_array(): Argument #1 ($v) must be of type array, string given

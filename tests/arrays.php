@@ -1,4 +1,5 @@
 <?php
+require __DIR__ . '/rss.php';
 // Compares the array functions of blood_types with plain PHP.
 function same(mixed $got, mixed $want, string $what): void {
     static $n = 0;
@@ -17,7 +18,7 @@ foreach ([[], [1, 2, 3], [null, true, false, 1.5, -0.0, NAN, INF, "a\0b", '', []
     $r = types_array($a);
     same($r, rebuild($a), "case $i");
     // The result must be a normal array: change it and compare again.
-    if (!isset($a[PHP_INT_MAX])) { $w = rebuild($a); $r[] = 'n'; $w[] = 'n'; $r['q'] = 1; $w['q'] = 1; unset($r[1], $w[1]); same($r, $w, "changed case $i"); }
+    if (!isset($a[PHP_INT_MAX])) { $w = $a === $refs ? rebuild($a) : $a; $r[] = 'n'; $w[] = 'n'; $r['q'] = 1; $w['q'] = 1; unset($r[1], $w[1]); same($r, $w, "changed case $i"); }
 }
 $r = types_array($refs); $r[0] = 99; $r['k']['i'] = 99; same([$x, $inner], [5, ['i' => 1]], 'references stay unchanged');
 
@@ -47,6 +48,8 @@ foreach (['0', '12', '-7', '-0', '', '-', '007', '1x', ' 1', '+1', '1.0', '92233
         same($got(), $want(), "push after '$k'"); }
 }
 $w = [1, 2, 3]; unset($w[2]); $got = types_push($w, 'k'); $w['k'] = null; $w[] = 1; $w[] = 2; same($got, $w, 'push after unset');
+foreach ([[1, 2, 3], [5 => 'a', 9 => 'b'], ['k' => 1, 4 => 2], [PHP_INT_MAX - 1 => 1]] as $w) { array_pop($w); $r = types_array($w); $r[] = 'n'; $w[] = 'n'; same($r, $w, 'next key after a call'); }
+$w = [PHP_INT_MAX => 1]; unset($w[PHP_INT_MAX]); $r = types_array($w); $r[] = 'n'; $w[] = 'n'; same($r, $w, 'the largest key is free again');
 $deep = []; for ($i = 1; $i < 256; $i++) $deep = [$deep]; same(types_array($deep), $deep, 'depth 256');
 same('', '', 'count');
 
@@ -55,8 +58,8 @@ foreach ([fn() => types_array(5), fn() => types_array(null), fn() => types_array
     fn() => types_array([[STDIN]]), fn() => types_array([$deep]), fn() => types_array($loop), fn() => types_summary([1, 'x']), fn() => types_summary([PHP_INT_MAX, 1])] as $f) echo error($f), "\n";
 echo new ReflectionFunction('types_array_or_empty'), new ReflectionFunction('types_maybe_array');
 $run = function () use ($deep) { for ($i = 0; $i < 20000; $i++) { types_array(["k$i" => ["a$i", [$i]], 5 => "v$i"]); types_keys(); error(fn() => types_array(["s$i", new stdClass])); } };
-$run(); gc_collect_cycles(); $m = memory_get_usage(); $rss = (int) shell_exec('ps -o rss= -p ' . getmypid()); $run(); gc_collect_cycles();
-$m = memory_get_usage() - $m; $rss = (int) shell_exec('ps -o rss= -p ' . getmypid()) - $rss;
+$run(); gc_collect_cycles(); $m = memory_get_usage(); $rss = rss(); $run(); gc_collect_cycles();
+$m = memory_get_usage() - $m; $rss = rss() - $rss;
 if ($m > 0 || $rss > 1024) { echo "FAIL memory growth: $m bytes, RSS $rss KB\n"; exit(1); }
 $big = range(1, 100000); $t = hrtime(true); for ($i = 0; $i < 20; $i++) types_array($big); fprintf(STDERR, "100000 ints, in and out: %.2f ms", (hrtime(true) - $t) / 2e7);
 $t = hrtime(true); for ($i = 0; $i < 20; $i++) rebuild($big); fprintf(STDERR, "; the same loop in PHP: %.2f ms\n", (hrtime(true) - $t) / 2e7);

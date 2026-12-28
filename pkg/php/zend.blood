@@ -525,6 +525,11 @@ priv fn new_array(a: Array) -> Zval needs { Runtime, std.Unsafe } {
             }
         }
     }
+    // As in PHP, the next key stays the same after `unset`.
+    if a.started {
+        let next = if a.next is .Some(n) { n } else { std.i64.MAX }
+        std.ffi.MutPtr.from_raw<i64>(table.raw() + ARRAY_NEXT).write(next)
+    }
     out
 }
 

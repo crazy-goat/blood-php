@@ -73,8 +73,8 @@ namespace {
     $x = false; $o = new BloodEnd; $o->ended = &$x; unset($o); echo 'destructor: ', var_export($x, true), "\n";
     // PHP refuses null for `note`, because the reference also has the type float.
     final class Holder { public float $x = 0.0; }
-    $o = new Blood\Counter(3); $o->add(); $h = new Holder; $h->x = &$o->note;
-    try { $o->reset(); echo "FAIL no TypeError\n"; } catch (TypeError $e) { echo 'refused: ', $e->getMessage(), "\n"; } var_dump($o->note, $o->count());
+    $o = new BloodEnd; $o->note = 0.5; $h = new Holder; $h->x = &$o->note;
+    try { $o->change(); echo "FAIL no TypeError\n"; } catch (TypeError $e) { echo 'refused: ', $e->getMessage(), "\n"; } var_dump($o->note, $o->last); // PHP must not write `last` after the exception.
     $work = function () { for ($i = 0; $i < 30000; $i++) { $o = new Blood\Counter($i, "l$i"); $o->add(); $o->add(); $p = clone $o; $p->add(); (string) $p; try { $p->add(-$i - 99); } catch (Error) {} } };
     $work(); $m = memory_get_usage(); $work(); echo 'memory growth: ', memory_get_usage() - $m, " bytes\n";
     $o = new Blood\Counter; $t = hrtime(true); for ($i = 0; $i < 300000; $i++) $o->count(); $a = (hrtime(true) - $t) / 3e5;

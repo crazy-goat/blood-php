@@ -55,7 +55,7 @@ try:
     subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True)
     start = subprocess.run(php, capture_output=True, text=True)
     message = "The extension did not start: Blood trap: assertion_failed in php:php.Module.constant at "
-    if start.returncode < 0 or message not in start.stdout + start.stderr:
+    if start.returncode <= 0 or message not in start.stdout + start.stderr:
         sys.exit(f"FAIL  start with a trap: status {start.returncode}\n{start.stdout}{start.stderr}")
     print("ok    start with a trap:", (start.stdout + start.stderr).strip().splitlines()[0])
 finally:
