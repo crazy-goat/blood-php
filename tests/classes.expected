@@ -49,4 +49,11 @@ bool(true)
 float(2.5)
 string(2) "me"
 unset: BloodBag::put(): Blood trap: assertion_failed in php:php.Object.get at FILE:LINE
+string(13) "Blood\Counter" interned
+string(8) "BloodBag" interned
+string(11) "ArrayObject" interned
+destructor: true
+refused: Cannot assign null to reference held by property Holder::$x of type float
+float(0.5)
+int(0)
 memory growth: 0 bytes

@@ -50,7 +50,7 @@ jobs:
         run: |
           curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - run: tests/matrix.sh "$VERSION-cli" "$VERSION-zts"
+      - run: tests/matrix.sh "$VERSION-nts" "$VERSION-zts"
         env:
           VERSION: ${{ matrix.php }}
       - if: failure()

@@ -7,7 +7,7 @@ function same(mixed $got, mixed $want, string $what): void {
     $n++;
 }
 function rebuild(array $a): array { $r = []; foreach ($a as $k => $v) $r[$k] = is_array($v) ? rebuild($v) : $v; return $r; }
-function error(callable $f): string { try { $f(); return 'no error'; } catch (Throwable $e) { return get_class($e) . ': ' . $e->getMessage(); } }
+function error(callable $f): string { try { $f(); return 'no error'; } catch (Throwable $e) { return get_class($e) . ': ' . preg_replace('/ at \S+\.blood:\d+/', ' at FILE:LINE', $e->getMessage()); } }
 
 $x = 5; $inner = ['i' => 1]; $refs = [&$x, 'k' => &$inner, 3 => [&$x]];
 $holes = range(0, 9); unset($holes[0], $holes[4], $holes[9]);
@@ -39,6 +39,14 @@ same(types_summary([1, 2, 'k' => 4]), ['count' => 3, 'sum' => 7, 'even' => [2, 4
 same(types_find(['a' => 'x', 'b' => 5], 'a'), 'x', 'find'); same(types_find(['a' => 'x', 'b' => 5], 'b'), null, 'find int'); same(types_find([], 'a'), null, 'find none');
 $w = [-5 => 'negative']; $w[] = true; $w[10] = null; $w[] = 0.5; $w['12'] = 1; $w[''] = 2; $w['x'] = 4;
 same(types_keys(), $w, 'keys');
+// Keys and the next free key.
+foreach (['0', '12', '-7', '-0', '', '-', '007', '1x', ' 1', '+1', '1.0', '9223372036854775806', '9223372036854775808', '-9223372036854775808', '-9223372036854775809', '99999999999999999999'] as $k) {
+    same(types_find([$k => 'x', 'other' => 'y'], $k), 'x', "find key '$k'");
+    foreach ([['a' => 1], [3 => 1], [-3 => 1]] as $w) { $got = fn() => types_push($w, $k); $want = function () use ($w, $k) { $w[$k] = null; $w[] = 1; $w[] = 2; return $w; };
+        if ($k === '9223372036854775806') { same(substr(error($got), 0, 6), 'Error:', 'no key is left'); same(substr(error($want), 0, 6), 'Error:', 'no key is left in PHP'); continue; }
+        same($got(), $want(), "push after '$k'"); }
+}
+$w = [1, 2, 3]; unset($w[2]); $got = types_push($w, 'k'); $w['k'] = null; $w[] = 1; $w[] = 2; same($got, $w, 'push after unset');
 $deep = []; for ($i = 1; $i < 256; $i++) $deep = [$deep]; same(types_array($deep), $deep, 'depth 256');
 same('', '', 'count');
 
@@ -48,6 +56,7 @@ foreach ([fn() => types_array(5), fn() => types_array(null), fn() => types_array
 echo new ReflectionFunction('types_array_or_empty'), new ReflectionFunction('types_maybe_array');
 $run = function () use ($deep) { for ($i = 0; $i < 20000; $i++) { types_array(["k$i" => ["a$i", [$i]], 5 => "v$i"]); types_keys(); error(fn() => types_array(["s$i", new stdClass])); } };
 $run(); gc_collect_cycles(); $m = memory_get_usage(); $rss = (int) shell_exec('ps -o rss= -p ' . getmypid()); $run(); gc_collect_cycles();
-echo 'memory growth: ', memory_get_usage() - $m, " bytes, RSS growth below 1 MB: ", var_export((int) shell_exec('ps -o rss= -p ' . getmypid()) - $rss < 1024, true), "\n";
+$m = memory_get_usage() - $m; $rss = (int) shell_exec('ps -o rss= -p ' . getmypid()) - $rss;
+if ($m > 0 || $rss > 1024) { echo "FAIL memory growth: $m bytes, RSS $rss KB\n"; exit(1); }
 $big = range(1, 100000); $t = hrtime(true); for ($i = 0; $i < 20; $i++) types_array($big); fprintf(STDERR, "100000 ints, in and out: %.2f ms", (hrtime(true) - $t) / 2e7);
 $t = hrtime(true); for ($i = 0; $i < 20; $i++) rebuild($big); fprintf(STDERR, "; the same loop in PHP: %.2f ms\n", (hrtime(true) - $t) / 2e7);

@@ -11,18 +11,19 @@ trap 'rm -rf "$out"' EXIT
 compile='gcc -w $(php-config --includes) /abi/version.c -o /version && /version'
 versions=${VERSIONS:-8.2 8.3 8.4 8.5 8.6}
 for v in $versions; do
-    for kind in cli zts; do
-        docker run --rm -v "$PWD/tools/abi:/abi:ro" "php:$v-$kind" sh -c "$compile" > "$out/$v-$kind" &
+    for kind in nts zts; do
+        image=$(tools/php-image.sh "$v-$kind")
+        docker run --rm -v "$PWD/tools/abi:/abi:ro" "$image" sh -c "$compile" > "$out/$v-$kind" &
     done
 done
 wait
 for v in $versions; do
-    [ -s "$out/$v-cli" ] || { echo "PHP $v: the headers do not agree with tools/abi/version.c" >&2; exit 1; }
-    cmp "$out/$v-cli" "$out/$v-zts"
+    [ -s "$out/$v-nts" ] || { echo "PHP $v: the headers do not agree with tools/abi/version.c" >&2; exit 1; }
+    cmp "$out/$v-nts" "$out/$v-zts"
     if [ "$1" = --check ]; then
-        cmp "$out/$v-cli" "pkg/php/versions/$v.blood.in"
+        cmp "$out/$v-nts" "pkg/php/versions/$v.blood.in"
     else
-        cp "$out/$v-cli" "pkg/php/versions/$v.blood.in"
+        cp "$out/$v-nts" "pkg/php/versions/$v.blood.in"
     fi
     echo "ok    PHP $v"
 done

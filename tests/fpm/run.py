@@ -167,11 +167,13 @@ def test_interrupted(actions):
                 rss.append(sum(f.rss().values()))
         bad = [b for b in bodies if not b or want not in b]
         check(not bad, f"{action}: {rounds} times, the same worker continues {[str(b)[:200] for b in bad[:2]]}")
-        print(f"      RSS growth in the last {rounds - rounds // 2} rounds: {rss[-1] - rss[0]} KB")
+        growth = rss[-1] - rss[0]
+        check(growth <= 4096, f"{action}: RSS growth in the last {rounds - rounds // 2} rounds: {growth} KB")
     check(not f.crashes(), f"no worker crashed {f.crashes()[:3]}")
     before = sum(f.rss().values())
     request("action=trap&n=10000")
-    print(f"      10000 traps: {sum(f.rss().values()) - before} KB")
+    growth = sum(f.rss().values()) - before
+    check(growth <= 10240, f"10000 traps: {growth} KB")
     f.stop()
 
 

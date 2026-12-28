@@ -35,15 +35,22 @@ pub fn Array.set_int(mut a: Array, key: i64, move value: Data) {
     a.items.push(Entry { key: .Int(key), value })
 }
 
-/// Adds `value` with a string key. PHP changes a decimal key such as "12" to an int.
+/// Adds `value` with a string key. As in PHP, a decimal key such as "12" becomes an int.
 /// If a key occurs more than once, PHP gets the last value.
 pub fn Array.set(mut a: Array, key: str, move value: Data) {
-    a.items.push(Entry { key: .Str(std.bytes.of_str(key)), value })
+    let bytes = std.bytes.of_str(key)
+    if decimal_key(bytes.view_of()) is .Some(n) {
+        a.set_int(n, value)
+        return
+    }
+    a.items.push(Entry { key: .Str(bytes), value })
 }
 
-/// The value of string key `key`. This looks at every entry.
+/// The value of string key `key`, or of the int key for a decimal key such as "12".
+/// This looks at every entry.
 pub fn Array.get(a: Array, key: str) -> Option<view Data> {
     let want = std.bytes.of_str(key)
+    if decimal_key(want.view_of()) is .Some(n) { return a.get_int(n) }
     let i = a.items.len()
     while i > 0 {
         i -= 1
@@ -64,4 +71,33 @@ pub fn Array.get_int(a: Array, key: i64) -> Option<view Data> {
         }
     }
     .None
+}
+
+/// The int key that PHP uses for the string key `key`: a decimal i64 without "+", spaces, "-0" or
+/// zeros at the start.
+fn decimal_key(key: [u8]) -> Option<i64> {
+    let negative = key.len() > 0 && key[0] == 45u8
+    let first: u64 = if negative { 1 } else { 0 }
+    let digits = key.len() - first
+    // 19 digits always fit in a u64.
+    if digits == 0 || digits > 19 { return .None }
+    if key[first] == 48u8 && key.len() > 1 { return .None }
+    let n: u64 = 0
+    for i in first..key.len() {
+        if key[i] < 48u8 || key[i] > 57u8 { return .None }
+        n = n * 10 + (key[i] - 48u8).to_u64()
+    }
+    let max = std.i64.MAX.to_u64()
+    if n <= max { return .Some(if negative { 0 - n.to_i64() } else { n.to_i64() }) }
+    if negative && n == max + 1 { .Some(std.i64.MIN) } else { .None }
+}
+
+test "decimal keys" {
+    assert decimal_key(std.bytes.of_str("0").view_of()) is .Some(0)
+    assert decimal_key(std.bytes.of_str("-12").view_of()) is .Some(-12)
+    assert decimal_key(std.bytes.of_str("9223372036854775807").view_of()) == .Some(std.i64.MAX)
+    assert decimal_key(std.bytes.of_str("-9223372036854775808").view_of()) == .Some(std.i64.MIN)
+    for text in ["", "-", "-0", "012", "1x", " 1", "+1", "9223372036854775808", "-9223372036854775809", "99999999999999999999"] {
+        assert decimal_key(std.bytes.of_str(text).view_of()) is .None
+    }
 }

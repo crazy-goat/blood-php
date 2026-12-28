@@ -33,4 +33,4 @@ printf("built-in levenshtein() on ASCII (bytes): %.3f ms\n", $time(fn($a, $b) =>
 printf("Blood, same ASCII input: %.3f ms\n", $time(fn($a, $b) => blood_levenshtein($b, strrev($b)), 100));
 $rss = fn() => (int)shell_exec('ps -o rss= -p ' . getmypid());
 $r = $rss(); for ($i = 0; $i < 300000; $i++) blood_levenshtein('zażółć', 'zazolc'); for ($i = 0; $i < 300; $i++) blood_levenshtein($a, $b);
-printf("RSS before %d KB, after 300300 calls %d KB\n", $r, $rss());
+$growth = $rss() - $r; printf("RSS growth after 300300 calls: %d KB\n", $growth); if ($growth > 1024) { echo "FAIL memory\n"; exit(1); }

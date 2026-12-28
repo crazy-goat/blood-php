@@ -82,6 +82,19 @@ fn bag() -> php.Class {
     c
 }
 
+/// A class with a destructor.
+fn end() -> php.Class {
+    let c = php.class("BloodEnd")
+    c.property(php.bool_or("ended", false))
+    c.method("__Destruct", [], .Void, destruct)
+    c
+}
+
+fn destruct(mut this: php.Object, _args: php.Args) -> php.Value {
+    this.set(0, .Bool(true))
+    .Null
+}
+
 fn put(mut this: php.Object, args: php.Args) -> php.Value {
     if !this.is_null(4) && this.array(0).len().to_i64() >= this.int(4) { return .Bool(false) }
     let items = this.array(0).to_owned()

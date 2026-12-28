@@ -21,7 +21,7 @@ fn add(mut this: php.Object, _args: php.Args) -> php.Value {
 }
 ```
 
-Add the class in `get_module` with `m.class(counter())`.
+Add the class in `describe` with `m.class(counter())`.
 
 ## Properties
 
@@ -34,6 +34,8 @@ You describe a property like a parameter. Properties have numbers from 0, in the
 The state of an object is in its PHP properties. Because of this, `clone`, `serialize` and `var_dump` work.
 
 `this` is a copy of the properties. The package writes the changed properties to PHP after the method. If the method gives an error, the object does not change.
+
+PHP can refuse a new value, for example if the property is a reference to a property with a different type. Then PHP throws `TypeError`, and the properties with a lower number can have their new values.
 
 ## Methods
 

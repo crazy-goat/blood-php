@@ -26,12 +26,14 @@ if os.path.exists("pkg/demo"):
 package, extension = blocks("docs/first-extension.md", "blood")
 readme = blocks("README.md", "blood")[0]
 extension = extension.replace(
-    "    provide {",
+    "    m\n}",
     '    m.function("demo_double", [php.int("n")], .Int, double)\n'
     '    m.function("demo_squares", [php.array("a")], .Array, squares)\n'
-    "    m.class(counter())\n" + textwrap.indent(blocks("docs/constants.md", "blood")[0], "    ") + "    provide {",
+    "    m.class(counter())\n" + textwrap.indent(blocks("docs/constants.md", "blood")[0], "    ") + "    m\n}",
 )
 parts = [extension, readme[readme.index("fn double") :], *blocks("docs/arrays.md", "blood"), *blocks("docs/classes.md", "blood")]
+# A trap at the start must stop PHP with a message.
+broken_start = 'm.constant("DEMO_LIST", .Array(php.Array.new()))'
 test = r"""
 echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
@@ -48,6 +50,14 @@ try:
     subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True)
     php = [os.environ.get("PHP", "php"), "-n", "-d", f"extension={os.getcwd()}/out/demo.so", "-r", test]
     got = subprocess.run(php, check=True, capture_output=True, text=True).stdout
+    with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
+        f.write("\n".join(parts).replace("    m\n}", f"    {broken_start}\n    m\n}}", 1))
+    subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True)
+    start = subprocess.run(php, capture_output=True, text=True)
+    message = "The extension did not start: Blood trap: assertion_failed in php:php.Module.constant at "
+    if start.returncode < 0 or message not in start.stdout + start.stderr:
+        sys.exit(f"FAIL  start with a trap: status {start.returncode}\n{start.stdout}{start.stderr}")
+    print("ok    start with a trap:", (start.stdout + start.stderr).strip().splitlines()[0])
 finally:
     shutil.rmtree("pkg/demo")
 if got != want:
