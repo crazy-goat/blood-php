@@ -109,7 +109,7 @@ pub fn Class.add_case_value(mut c: Class, name: str, move value: Data) {
     match read_name(name, false, 0u32) {
         .Ok(read) => {
             c.check_constant(name, read.name)
-            c.cases.push(ClassConstant { name: read.name, access: ACC_PUBLIC | constant_flags(read.attributes), value, attributes: read.attributes, type_: Types { bits: 0, classes: "" } })
+            c.cases.push(ClassConstant { name: read.name, access: ACC_PUBLIC | constant_flags(read.attributes), value, attributes: read.attributes, type_: Types { bits: 0, classes: "", iterable: false } })
         }
         .Err(problem) => c.fail(name, problem),
     }

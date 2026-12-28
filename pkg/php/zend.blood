@@ -1272,10 +1272,16 @@ priv fn class_table(c: Class) -> u64 needs { Runtime, std.Unsafe } {
     table
 }
 
+/// The type_mask of a zend_type, without the bits for a list. PHP shows `iterable` in place of `Traversable|array`
+/// with TYPE_ITERABLE.
+priv fn type_flags(types: u32, classes: str, iterable: bool) -> u32 {
+    types | if classes != "" { TYPE_NAME } else { 0u32 } | if iterable { TYPE_ITERABLE } else { 0u32 }
+}
+
 priv fn put_property(at: u64, default: u64, p: Property) needs { Runtime, std.Unsafe } {
     set_u64(at, 0, permanent_text(p.param.name))
     set_u64(at, PROPERTY_LEN, p.param.name.len())
-    set_u32(at, PROPERTY_MASK, p.param.types | if p.param.classes != "" { TYPE_NAME } else { 0u32 })
+    set_u32(at, PROPERTY_MASK, type_flags(p.param.types, p.param.classes, p.param.iterable))
     set_u64(at, PROPERTY_CLASSES, permanent_text(p.param.classes))
     set_u32(at, PROPERTY_ACCESS, p.access)
     set_u64(at, PROPERTY_ATTRIBUTES, attribute_table(p.param.attributes, []))
@@ -1292,7 +1298,7 @@ priv fn class_constants(constants: Vec<ClassConstant>) -> u64 needs { Runtime, s
         put_data(at + CONSTANT_VALUE, constants[i].value)
         set_u32(at, CLASS_CONSTANT_ACCESS, constants[i].access)
         let classes = constants[i].type_.classes
-        set_u32(at, CLASS_CONSTANT_MASK, constants[i].type_.bits | if classes != "" { TYPE_NAME } else { 0u32 })
+        set_u32(at, CLASS_CONSTANT_MASK, type_flags(constants[i].type_.bits, classes, constants[i].type_.iterable))
         set_u64(at, CLASS_CONSTANT_CLASSES, permanent_text(classes))
         set_u64(at, CLASS_CONSTANT_ATTRIBUTES, attribute_table(constants[i].attributes, []))
     }
@@ -1508,14 +1514,16 @@ priv fn new_class_entry(record: u64, parent: u64) -> std.ffi.Ptr<u8> needs { Run
     Runtime.register_class(std.ffi.Ptr.from_raw<u8>(template), if parent == 0 { .None } else { .Some(std.ffi.Ptr.from_raw<u8>(parent)) })
 }
 
-/// The names of the abstract static methods in the function table, in lowercase. Removes ACC_STATIC from them.
+/// The names of the abstract static methods in the function table, in lowercase. PHP gets them without `abstract`,
+/// and with a function, which PHP needs then.
 priv fn abstract_statics(table: u64) -> Vec<str> needs { Runtime, std.Unsafe } {
     let out = Vec.new<str>()
     for i in 0..function_count(table) {
         let entry = table + i * FUNCTION_SIZE
         let flags = get_u32(entry, FUNCTION_FLAGS)
         if flags & ACC_ABSTRACT == 0 || flags & ACC_STATIC == 0 { continue }
-        set_u32(entry, FUNCTION_FLAGS, flags ^ ACC_STATIC)
+        set_u32(entry, FUNCTION_FLAGS, flags ^ ACC_ABSTRACT)
+        set_u64(entry, 8, Runtime.entry().raw())
         out.push(std.text.ascii_lower_str(c_text(get_u64(entry, 0))))
     }
     out
@@ -1528,31 +1536,22 @@ priv fn method_of(class: u64, name: str) -> u64 needs { Runtime, std.Unsafe } {
     if Runtime.find_string(std.ffi.Ptr.from_raw<u8>(class + CLASS_METHODS), key.view_of(), std.ffi.CSize.from_u64(name.len())) is .Some(found) { get_u64(found.raw(), 0) } else { 0 }
 }
 
-/// Changes ACC_STATIC of a zend_function. Does nothing for 0.
-priv fn set_static(function: u64, on: bool) needs { std.Unsafe } {
-    if function == 0 { return }
-    let flags = get_u32(function, FUNC_FLAGS)
-    if (flags & ACC_STATIC != 0) != on { set_u32(function, FUNC_FLAGS, flags ^ ACC_STATIC) }
-}
-
 /// Gives false after a message about a problem.
 priv fn register_class(record: u64) -> bool needs { Runtime, Version, Pointers, Threads, std.Unsafe } {
     // PHP does not check this for an extension. The new class replaces the old one without a message.
     if started_class(c_text(get_u64(record, 0))) != 0 { return refuse_class(record, "PHP already has a class with this name") }
     let .Some(parent) = parent_class(record) else { return false }
     let interface = get_u64(record, CLASS_RECORD_KIND) == IS_INTERFACE
-    // PHP shows a warning for an abstract static method of a class, so PHP gets the flag after the registration.
+    // PHP shows a warning for an abstract static method of a class, so the method becomes abstract after the registration.
     let hidden = if interface { Vec.new<str>() } else { abstract_statics(get_u64(record, CLASS_RECORD_FUNCTIONS)) }
-    // PHP compares the methods with the ones of the parent, so these change too.
     for name in hidden {
         let function = method_of(parent, name)
-        if function != 0 && get_u32(function, FUNC_FLAGS) & ACC_STATIC == 0 { return refuse_class(record, "the method $name of the parent is not static") }
-        set_static(function, false)
+        if function != 0 && get_u32(function, FUNC_FLAGS) & ACC_ABSTRACT == 0 { return refuse_class(record, "the method $name of the parent is not abstract") }
     }
     let class = new_class_entry(record, parent)
     for name in hidden {
-        set_static(method_of(parent, name), true)
-        set_static(method_of(class.raw(), name), true)
+        let function = method_of(class.raw(), name)
+        set_u32(function, FUNC_FLAGS, get_u32(function, FUNC_FLAGS) | ACC_ABSTRACT)
     }
     // Before the interfaces, because PHP compares their methods with these.
     complete_types(get_u64(record, CLASS_RECORD_FUNCTIONS), class.raw() + CLASS_METHODS)
@@ -1584,7 +1583,7 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Version, Pointers, 
 }
 
 /// Gives false after a message about a problem.
-priv fn declare_constants(record: u64, class: std.ffi.Ptr<u8>) -> bool needs { Runtime, Version, Pointers, std.Unsafe } {
+priv fn declare_constants(record: u64, class: std.ffi.Ptr<u8>) -> bool needs { Runtime, Version, Threads, Pointers, std.Unsafe } {
     let all = std.ffi.Ptr.from_raw<u8>(class.raw() + CLASS_CONSTANTS)
     for i in 0..get_u64(record, CLASS_RECORD_CONSTANT_COUNT) {
         let at = get_u64(record, CLASS_RECORD_CONSTANTS) + i * CLASS_CONSTANT_SIZE
@@ -1608,7 +1607,7 @@ priv fn declare_constants(record: u64, class: std.ffi.Ptr<u8>) -> bool needs { R
 }
 
 /// Whether the constant at the record `at` has only types that the zend_class_constant `old` of the parent has.
-priv fn constant_type_fits(old: u64, at: u64, class: u64) -> bool needs { Runtime, Pointers, std.Unsafe } {
+priv fn constant_type_fits(old: u64, at: u64, class: u64) -> bool needs { Runtime, Threads, Pointers, std.Unsafe } {
     // Before PHP 8.3, a constant has no type.
     if CONSTANT_INFO_TYPE == 0 { return true }
     let mask = get_u32(old, CONSTANT_INFO_TYPE + TYPE_MASK)
@@ -1620,7 +1619,16 @@ priv fn constant_type_fits(old: u64, at: u64, class: u64) -> bool needs { Runtim
     if new.mask & ARG_TYPES == 0 && new_names.len() == 0 { return false }
     if new.mask & ARG_TYPES & (mask ^ ARG_TYPES) != 0 { return false }
     if mask & MAY_BE_OBJECT != 0 { return true }
-    for name in new_names { if !names.contains(name) { return false } }
+    for name in new_names {
+        let fits = names.contains(name)
+        // A child of a class in the old type is also possible.
+        let own = started_class(name)
+        for old_name in names {
+            let other = started_class(old_name)
+            if own != 0 && other != 0 && is_a(own, other) { fits = true }
+        }
+        if !fits { return false }
+    }
     true
 }
 
@@ -1717,9 +1725,7 @@ priv fn property_type(mask: u32, classes: u64) -> ZendType needs { Runtime, Poin
     // PHP has a type such as `(A&B)|null` as a union with one entry.
     if types.len() == 1 && (rest & ARG_TYPES == 0 || !std.text.contains(types[0], "&")) {
         let only = class_type(types[0])
-        // PHP shows `iterable` in place of `Traversable|array`.
-        let iterable = if types[0] == "Traversable" && rest & MAY_BE_ARRAY != 0 { TYPE_ITERABLE } else { 0u32 }
-        return ZendType { class: only.class, mask: rest | only.mask | iterable, extra: 0 }
+        return ZendType { class: only.class, mask: rest | only.mask, extra: 0 }
     }
     ZendType { class: type_list(types), mask: rest | TYPE_UNION, extra: 0 }
 }

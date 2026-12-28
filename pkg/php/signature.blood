@@ -4,11 +4,11 @@ namespace php
 
 /// A parameter or a property. `types` is a set of MAY_BE bits. `classes` has the class names, with "|"
 /// between them. An intersection type is one of them, with "&" between its names.
-pub struct Param { name: str, types: u32, classes: str, default: Option<Data>, by_ref: bool, variadic: bool, attributes: Vec<Attribute> }
+pub struct Param { name: str, types: u32, classes: str, default: Option<Data>, by_ref: bool, variadic: bool, attributes: Vec<Attribute>, iterable: bool }
 
 struct Signature { attributes: Vec<Attribute>, access: u32, name: str, params: Vec<Param>, result: Types }
 
-struct Types { bits: u32, classes: str }
+struct Types { bits: u32, classes: str, iterable: bool }
 
 struct PropertySignature { param: Param, access: u32 }
 
@@ -61,10 +61,10 @@ struct Reader { text: Vec<u8>, at: u64, problem: Option<str>, in_class: bool }
 fn read_signature(text: str, namespaces: bool, allowed: u32) -> Result<Signature, str> {
     let r = reader(text, !namespaces)
     let attributes = r.attributes()
-    let access = r.modifiers(allowed)
+    let access = r.modifiers(allowed, true)
     let name = r.word()
     if name == "" { r.fail("the name is missing") } else { r.check_name(name, namespaces) }
-    let out = Signature { attributes, access, name, params: Vec.new<Param>(), result: Types { bits: 0, classes: "" } }
+    let out = Signature { attributes, access, name, params: Vec.new<Param>(), result: Types { bits: 0, classes: "", iterable: false } }
     r.expect(40u8, "\"(\" is missing after the name")
     while r.problem is .None && !r.take(41u8) {
         let p = r.param()
@@ -100,7 +100,7 @@ fn read_signature(text: str, namespaces: bool, allowed: u32) -> Result<Signature
 fn read_property(text: str, allowed: u32, always: u32) -> Result<PropertySignature, str> {
     let r = reader(text, true)
     let attributes = r.attributes()
-    let access = r.modifiers(allowed) | always
+    let access = r.modifiers(allowed, false) | always
     let param = r.param()
     if param.attributes.len() > 0 { r.fail("the attributes must be before the modifiers") }
     param.attributes = attributes
@@ -116,7 +116,7 @@ fn read_property(text: str, allowed: u32, always: u32) -> Result<PropertySignatu
 fn read_name(text: str, namespaces: bool, allowed: u32) -> Result<Named, str> {
     let r = reader(text, true)
     let attributes = r.attributes()
-    let access = r.modifiers(allowed)
+    let access = r.modifiers(allowed, false)
     let name = r.word()
     if name == "" { r.fail("the name is missing") } else { r.check_name(name, namespaces) }
     if r.end() is .Some(problem) { return .Err(problem) }
@@ -127,8 +127,8 @@ fn read_name(text: str, namespaces: bool, allowed: u32) -> Result<Named, str> {
 fn read_class_constant(text: str) -> Result<ConstantSignature, str> {
     let r = reader(text, true)
     let attributes = r.attributes()
-    let access = r.modifiers(VISIBILITY | ACC_FINAL)
-    let type_ = Types { bits: 0, classes: "" }
+    let access = r.modifiers(VISIBILITY | ACC_FINAL, false)
+    let type_ = Types { bits: 0, classes: "", iterable: false }
     let start = r.at
     let name = r.word()
     r.space()
@@ -161,8 +161,8 @@ fn read_enum(text: str) -> Result<Named, str> {
 }
 
 /// Reads the words before a name or a type, such as "final protected". A method or a constant can also have
-/// the name of a modifier.
-priv fn Reader.modifiers(mut r: Reader, allowed: u32) -> u32 {
+/// the name of a modifier. In a property or a constant, "(" can start a type.
+priv fn Reader.modifiers(mut r: Reader, allowed: u32, method: bool) -> u32 {
     let out = 0u32
     while r.problem is .None {
         r.space()
@@ -176,7 +176,7 @@ priv fn Reader.modifiers(mut r: Reader, allowed: u32) -> u32 {
             bit = bit << 10
         }
         r.space()
-        if bit == 0 || r.at >= r.text.len() || r.peek() == 40u8 {
+        if bit == 0 || r.at >= r.text.len() || (method && r.peek() == 40u8) {
             r.at = start
             break
         }
@@ -302,7 +302,7 @@ priv fn Reader.param(mut r: Reader) -> Param {
     let name = r.word()
     if name == "" { r.fail("a name is missing after a type") } else { r.check_name(name, false) }
     if by_ref && types & MAY_BE_CALLABLE != 0 { r.fail("the type callable cannot be by reference") }
-    let out = Param { name, types, classes: set.classes, default: .None, by_ref, variadic, attributes }
+    let out = Param { name, types, classes: set.classes, default: .None, by_ref, variadic, attributes, iterable: set.iterable }
     if r.take(61u8) {
         if variadic { r.fail("the variadic parameter ${out.name} cannot have a default value") }
         let value = r.value()
@@ -317,7 +317,7 @@ priv fn Reader.param(mut r: Reader) -> Param {
 /// A type. It can be a union. Only a result can be `void`, `never` or `static`.
 priv fn Reader.type_set(mut r: Reader, result: bool) -> Types {
     let nullable = r.take(63u8)
-    let out = Types { bits: 0, classes: "" }
+    let out = Types { bits: 0, classes: "", iterable: false }
     // PHP accepts `object|iterable`, but not `object|Traversable`.
     let iterable = false
     loop {
@@ -355,6 +355,8 @@ priv fn Reader.type_set(mut r: Reader, result: bool) -> Types {
             r.fail("the type $name cannot be in a union or have a question mark")
         }
         if nullable && more { r.fail("write |null in place of the question mark in a union") }
+        // PHP keeps the short form only for `iterable` and `?iterable`.
+        out.iterable = is_name(name, "iterable") && !more && out.bits == MAY_BE_ARRAY && out.classes == "Traversable"
         if !more { break }
     }
     if out.bits & MAY_BE_RESOURCE != 0 && out.classes != "" { r.fail("the type resource is not possible together with a class; write mixed") }

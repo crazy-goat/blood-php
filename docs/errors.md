@@ -32,7 +32,7 @@ For PHP-FPM, set `pm.max_requests`, so that PHP-FPM starts new workers from time
 If a signature or a constant is wrong, PHP cannot load the extension. PHP shows the cause and stops:
 
 ```text
-Fatal error: The extension did not start: "DEMO_LIST": a constant cannot be an array
+Fatal error: The extension did not start: class Broken: "n()": the result type is missing
 ```
 
 PHP also stops if `describe` traps. The message then shows the place of the trap.

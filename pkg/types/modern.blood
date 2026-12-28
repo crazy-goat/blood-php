@@ -2,7 +2,7 @@ namespace types
 
 /// The classes for tests/modern.php: constants with types and arrays, `private(set)`, `final` properties, and
 /// abstract static methods. The test has the same classes in PHP.
-fn modern(mut m: php.Module) {
+fn modern(mut m: php.Module) needs { php.Php } {
     m.constant("Types\\LIST_OF", .Array(nested()))
     m.constant("TYPES_NO_ITEMS", .Array(php.Array.new()))
     m.interface("Types\\Naming") { c =>
@@ -30,6 +30,22 @@ fn modern(mut m: php.Module) {
         c.static_method("hidden(): array") { _args => .Array(three_words()) }
         c.abstract_method("static named(): string")
     }
+    m.class("abstract Types\\Magic") { c =>
+        c.constant("private (\\Countable&\\Traversable)|null HIDDEN", .Null)
+        c.constant("?\\Countable COUNTED", .Null)
+        c.property("iterable short = []")
+        c.property("?iterable short_null = null")
+        c.property("iterable|int with_int = 1")
+        c.property("iterable|null with_null = null")
+        c.property("\\Traversable|array long = []")
+        c.property("private (\\Countable&\\Traversable)|null both = null")
+        c.abstract_method("static __callStatic(string name, array args): mixed")
+        c.abstract_method("static __set_state(array data): object")
+    }
+    m.class("abstract Types\\MagicChild") { c =>
+        c.extends("Types\\Magic")
+        c.constant("?\\ArrayIterator COUNTED", .Null)
+    }
     if php.PHP_VERSION >= 80400u32 {
         m.class("Types\\Account") { c =>
             c.property("private(set) int balance = 0")
@@ -49,8 +65,24 @@ fn modern(mut m: php.Module) {
         }
     }
     if php.PHP_VERSION >= 80500u32 {
-        m.class("Types\\Shared") { c => c.static_property("private(set) int total = 3") }
+        m.class("Types\\Shared") { c =>
+            c.static_property("private(set) int total = 3")
+            c.static_property("protected(set) int part = 4")
+            c.static_property("protected private(set) int inner = 5")
+            c.static_method("put(string name, int value): mixed", put_shared)
+        }
+        m.class("Types\\SharedChild") { c =>
+            c.extends("Types\\Shared")
+            c.static_method("put_child(string name, int value): mixed", put_shared)
+        }
+        m.class("Types\\SharedOther") { c => c.static_method("put_other(string name, int value): mixed", put_shared) }
     }
+}
+
+/// Changes a static property of `Types\Shared` and gives the new value.
+fn put_shared(mut args: php.Args) -> php.Value needs { php.Php } {
+    if !php.set_static_property("Types\\Shared", text_of(args.bytes(0)), .Int(args.int(1))) { return .Thrown }
+    .Int(args.int(1))
 }
 
 fn three_words() -> php.Array {

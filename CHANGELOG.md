@@ -12,6 +12,7 @@
 
 - Constants with a type, `"final int LIMIT"`, and constants with an array as the value, also global ones.
 - `private(set)`, `protected(set)` and `final` for properties (PHP 8.4), and abstract static methods.
+- Reflection shows `iterable` for a property with this type, and not `Traversable|array`.
 - `php.PHP_VERSION`, for a feature that only a new PHP has.
 - Intersection types, such as `A&B` and `(A&B)|null`, and the types `parent` and `object|iterable`.
 - Examples: the function `blood_hello` in `pkg/hello`, `pkg/money`, a class with operators, and `pkg/search`, a full-text index.

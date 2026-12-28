@@ -95,7 +95,7 @@ parts = [
     *blocks("docs/classes.md", "blood"),
     *blocks("docs/php-versions.md", "blood"),
 ]
-# A mistake in the description must stop PHP with a message. The first two messages are in the documentation.
+# A mistake in the description must stop PHP with a message.
 broken_starts = {
     'm.function("demo_repeat(strin text): string", repeat)': (
         '"demo_repeat(strin text): string": the package does not know the type strin here; for a class, write \\strin'
@@ -159,7 +159,7 @@ for parent, child, cause in (
         "the property a has a stricter visibility for a write than in the parent",
     ),
     ('property("int a")', 'property("protected(set) int a")', "the property a has a stricter visibility for a write than in the parent"),
-    ('method("f(): int", add)', 'abstract_method("static f(): int")', "the method f of the parent is not static"),
+    ('method("f(): int", add)', 'abstract_method("static f(): int")', "the method f of the parent is not abstract"),
 ):
     code = f"""m.class("Base") {{ c => c.{parent} }}
     m.class("abstract Child") {{ c =>
@@ -487,6 +487,19 @@ try:
         output = start.stdout + start.stderr
         if start.returncode <= 0 or f"Fatal error: The extension did not start: {cause}" not in output:
             sys.exit(f"FAIL  start with {line}: status {start.returncode}\n{output}")
+    # PHP itself refuses these methods.
+    for method, cause in (
+        ("static __get(string n): int", "Method Bad::__get() cannot be static"),
+        ("static __construct()", "Method Bad::__construct() cannot be static"),
+        ("__callStatic(string n, array a): int", "Method Bad::__callStatic() must be static"),
+    ):
+        line = f"""    m.class("abstract Bad") {{ c => c.abstract_method("{method}") }}\n"""
+        with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
+            f.write("\n".join([head, added, line, *parts[2:]]))
+        subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True, stdout=subprocess.DEVNULL)
+        start = subprocess.run(php, capture_output=True, text=True)
+        if start.returncode == 0 or cause not in start.stdout + start.stderr:
+            sys.exit(f"FAIL  {method}: status {start.returncode}\n{start.stdout}{start.stderr}")
     # PHP itself shows the problem with a missing extension.
     with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
         f.write("\n".join([head, added, '    m.depends("missing")\n', *parts[2:]]))

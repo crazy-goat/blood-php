@@ -14,18 +14,32 @@ $code = 'namespace Plain; const NESTED = ' . var_export($nested, true) . ';
     abstract class Child extends Model implements Naming {
         const ' . $typed('int') . ' KEY = 5; const ' . $typed('array') . ' ITEMS = [];
         abstract static function table(parent|int|null $value = 1): string; static function hidden(): array { return ["a", "b", ""]; } abstract static function named(): string;
-    }';
+    }
+    abstract class Magic {
+        private const ' . $typed('(\Countable&\Traversable)|null') . ' HIDDEN = null; const ' . $typed('?\Countable') . ' COUNTED = null;
+        public iterable $short = []; public ?iterable $short_null = null; public iterable|int $with_int = 1; public iterable|null $with_null = null; public \Traversable|array $long = [];
+        private ' . '(\Countable&\Traversable)|null' . ' $both = null;
+        abstract static function __callStatic(string $name, array $args): mixed; abstract static function __set_state(array $data): object;
+    }
+    abstract class MagicChild extends Magic { const ' . $typed('?\ArrayIterator') . ' COUNTED = null; }';
 if (PHP_VERSION_ID >= 80400) $code .= 'class Account {
         private(set) int $balance = 0; protected private(set) int $secret = 1; public protected(set) string $owner = "me"; public(set) int $open = 1; final string $kind = "account";
         private(set) readonly int $once; public(set) readonly int $free; readonly int $normal; final static int $count = 0;
         function add(int $by): static { $this->balance += $by; $this->once = $by; return $this; }
     }';
-if (PHP_VERSION_ID >= 80500) $code .= 'class Shared { private(set) static int $total = 3; }';
+if (PHP_VERSION_ID >= 80500) $code .= 'class Shared {
+        private(set) static int $total = 3; protected(set) static int $part = 4; protected private(set) static int $inner = 5;
+        static function put(string $name, int $value): mixed { return Shared::$$name = $value; }
+    }
+    class SharedChild extends Shared { static function put_child(string $name, int $value): mixed { return Shared::$$name = $value; } }
+    class SharedOther { static function put_other(string $name, int $value): mixed { return Shared::$$name = $value; } }
+    function static_set(string $class, string $name, int $value): void { $class::$$name = $value; }';
 eval($code);
 
 // Reflection: the constants, the methods and the properties.
-$clean = fn(string $text) => str_replace(['Types\\', 'Plain\\', 'self', 'parent'], ['', '', 'Model', 'Model'], $text);
-$classes = ['Naming', 'Model', 'Child', ...PHP_VERSION_ID >= 80400 ? ['Account'] : [], ...PHP_VERSION_ID >= 80500 ? ['Shared'] : []];
+// A message of PHP can have the internal name of a protected property, with "\0*\0".
+$clean = fn(string $text) => str_replace(['Types\\', 'Plain\\', 'self', 'parent', "\0*\0"], ['', '', 'Model', 'Model', ''], $text);
+$classes = ['Naming', 'Model', 'Child', 'Magic', 'MagicChild', ...PHP_VERSION_ID >= 80400 ? ['Account'] : [], ...PHP_VERSION_ID >= 80500 ? ['Shared', 'SharedChild'] : []];
 $show = function (string $name) use ($clean) {
     $class = new ReflectionClass($name); $out = [$class->isAbstract(), $class->isInstantiable()];
     foreach ($class->getReflectionConstants() as $c) $out['constants'][$c->name] = [$c->getModifiers(), $c->getValue(), PHP_VERSION_ID >= 80300 ? $clean((string) $c->getType()) : '', $clean($c->class)];
@@ -70,6 +84,16 @@ foreach (['Types', 'Plain'] as $n) {
             }
             $o = new $class; $out["$k add"] = [$o->add(3)->balance, $error(fn() => $o->add(1)), $o->balance];
         }
+    }
+    eval("class {$n}Magic extends $n\\MagicChild { static function __callStatic(string \$name, array \$args): mixed { return [\$name, \$args]; } static function __set_state(array \$data): object { return (object) \$data; } }");
+    $magic = "{$n}Magic"; $out['magic'] = [$magic::any(1, 'b'), (array) $magic::__set_state(['a' => 1]), $error(fn() => "$n\\Magic"::any()), $error(fn() => "$n\\Magic"::__set_state([]))];
+    if (PHP_VERSION_ID >= 80500) {
+        foreach (['Shared::put', 'SharedChild::put', 'SharedChild::put_child', 'SharedOther::put_other'] as $method) {
+            foreach (['total', 'part', 'inner'] as $k => $name) {
+                $out["$method $name"] = [$error(function () use ($n, $method, $name, $k, &$got) { $got = "$n\\$method"($name, 20 + $k); }), $got, "$n\\Shared"::$total, "$n\\Shared"::$part];
+            }
+        }
+        foreach (['total', 'part', 'inner'] as $name) $out["function $name"] = $error(fn() => "$n\\static_set"("$n\\Shared", $name, 1));
     }
     if (PHP_VERSION_ID >= 80500) { $shared = "$n\\Shared"; $out['static'] = [$error(function () use ($shared) { $shared::$total = 1; }), $shared::$total]; }
     $results[$n] = json_decode(str_replace('TypesSaving', 'PlainSaving', json_encode($out)), true);

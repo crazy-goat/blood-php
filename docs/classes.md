@@ -33,7 +33,7 @@ You describe a property as in PHP, without `$`: `"private ?string label = null"`
 - Change a property with `this.set(0, value)`.
 - A property without a default value has no value at first. Use `this.is_set(0)` before you read it.
 
-From PHP 8.4, a property can be `final`, and can have a stricter visibility for a write: `"private(set) int count = 0"` or `"protected private(set) int count = 0"`. For a static property, PHP has this from version 8.5. An older PHP does not start, and shows which version it needs. See [One source for all versions](php-versions.md#one-source-for-all-versions).
+From PHP 8.4, a property can be `final`, and can have a stricter visibility for a write: `"private(set) int count = 0"` or `"protected private(set) int count = 0"`. A static property can be `final` from PHP 8.4, and can have a stricter visibility for a write from PHP 8.5. An older PHP does not start, and shows which version it needs. See [One source for all versions](php-versions.md#one-source-for-all-versions).
 
 A `readonly` property gets its value one time, usually in the constructor: `"readonly string name"`. If a method sets it again, PHP throws `Error`.
 
