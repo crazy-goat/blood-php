@@ -74,7 +74,7 @@ m.function("demo_dictionary_total(\\Demo\\Dictionary ...$$all): int", dictionary
 
 ## `clone`, `serialize` and `==`
 
-- PHP cannot clone the object. To permit it, use `c.native_with_clone` in place of `c.native`, and make the value of the new object. This code cannot call PHP. If it traps, PHP gets an `Error`, and the old object also loses its value. So check for problems before `clone`, and do not trap in this code.
+- PHP cannot clone the object. To permit it, use `c.native_with_clone` in place of `c.native`, and make the value of the new object. This code cannot call PHP. If it traps, PHP gets an `Error`, and the old object also loses its value. The memory of the value stays in use until the process ends. So check for problems before `clone`, and do not trap in this code.
 
   ```blood
   c.native_with_clone { (words: Words) -> Words => Words { list: words.list.clone() } }
