@@ -23,6 +23,8 @@ switch ($_GET['action']) {
     case 'settings':
         need(Types\settings()[0] === 4096 && Types\settings()[7] === 'pool' && Types\settings()[8] === 9, 'settings of the pool: ' . json_encode(Types\settings()));
         need(ini_set('blood_types.int', '1') === false && ini_set('blood_types.positive', '-1') === false && ini_set('blood_types.positive', '8') === '9' && Types\settings()[8] === 8, 'ini_set');
+        // The values of the last request are gone.
+        need(Types\count_calls() === 1 && Types\state('old') === 'nothing', 'values of a request'); Types\set_state('old', [str_repeat('x', 100000), new ArrayObject]);
         ob_start(); phpinfo(INFO_MODULES); $info = ob_get_clean();
         need(str_contains($info, '<tr><td class="e">Library </td><td class="v">Blood &amp; PHP 100% </td></tr>') && str_contains($info, '<td class="v">a &lt;b&gt; text</td>'), 'phpinfo');
         break;

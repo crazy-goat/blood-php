@@ -191,7 +191,11 @@ fn setting_data(text: u64, kind: u8) -> Data needs { Runtime, std.Unsafe } {
 /// PHP calls this when the process ends.
 @c_fn("php_ext_shutdown")
 fn shutdown_entry(_type: i32, number: i32) -> i32 {
-    provide { Runtime } { Runtime.remove_settings(number) }
+    provide { Runtime, std.Unsafe } {
+        // PHP already removed the module from its list, so this does not check HEADER_HOOKS.
+        if Runtime.describe(CALL_HOOK, HOOK_END) == 0 { report_hook("PHP extension", "on_end") }
+        Runtime.remove_settings(number)
+    }
     0
 }
 

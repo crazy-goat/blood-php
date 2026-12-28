@@ -9,8 +9,13 @@ const MODULE_ZTS: u64 = 9
 const MODULE_FUNCTIONS: u64 = 40
 const MODULE_STARTUP: u64 = 48
 const MODULE_SHUTDOWN: u64 = 56
+const MODULE_REQUEST_START: u64 = 64
+const MODULE_REQUEST_END: u64 = 72
 const MODULE_INFO: u64 = 80
 const MODULE_VERSION: u64 = 88
+const MODULE_GLOBALS_SIZE: u64 = 96
+/// The address of the globals, or for ZTS the address of their number.
+const MODULE_GLOBALS: u64 = 104
 const MODULE_NUMBER: u64 = 152
 const ARG_SIZE: u64 = 32
 const ARG_CLASSES: u64 = 8
@@ -152,7 +157,7 @@ const E_CORE_WARNING: i32 = 32
 /// Before the zend_function_entry table: for a class, its Property records, their number and their
 /// Default records, and the position of the class. For the module, its Class records and their number, then its Constant records
 /// and their number.
-const HEADER_SIZE: u64 = 64
+const HEADER_SIZE: u64 = 80
 const HEADER_COUNT: u64 = 8
 const HEADER_DEFAULTS: u64 = 16
 const HEADER_CLASS: u64 = 24
@@ -162,6 +167,7 @@ const HEADER_SETTINGS: u64 = 32
 const HEADER_SETTING_COUNT: u64 = 40
 const HEADER_ROWS: u64 = 48
 const HEADER_ROW_COUNT: u64 = 56
+const HEADER_HOOKS: u64 = 64
 
 /// A property: address and length of the name, type and access flags.
 const PROPERTY_SIZE: u64 = 40
@@ -324,6 +330,13 @@ pub extern service Runtime {
     fn change_setting() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, i32) -> i32>;
     @c_symbol("php_ext_shutdown")
     fn shutdown() -> std.ffi.CFn<fn(i32, i32) -> i32>;
+    @c_symbol("php_ext_request_start")
+    fn request_start() -> std.ffi.CFn<fn(i32, i32) -> i32>;
+    @c_symbol("php_ext_request_end")
+    fn request_end() -> std.ffi.CFn<fn(i32, i32) -> i32>;
+    /// Shows the exception as an error of this kind, and removes it.
+    fn show_exception(exception: std.ffi.Ptr<u8>, kind: i32) -> i32 = "zend_exception_error";
+    fn update(table: std.ffi.Ptr<u8>, @ptr key: [u8], len: std.ffi.CSize, mut value: Zval) -> std.ffi.Ptr<u8> = "zend_hash_str_update";
     @c_symbol("php_ext_info")
     fn info() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>;
 
@@ -415,6 +428,10 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     }
     if call == CALL_CHECK {
         run_check(ret, describe)
+        return 1
+    }
+    if call == CALL_HOOK {
+        run_hook(ret, describe)
         return 1
     }
     let ex = call
@@ -1088,8 +1105,13 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
     set_u64(table - HEADER_SIZE, HEADER_ROWS, row_table(m.rows))
     set_u64(table - HEADER_SIZE, HEADER_ROW_COUNT, m.rows.len())
     set_u64(module, MODULE_INFO, Runtime.info().raw())
-    if m.settings.len() > 0 { set_u64(module, MODULE_SHUTDOWN, Runtime.shutdown().raw()) }
-    if m.classes.len() + m.constants.len() + m.settings.len() > 0 { set_u64(module, MODULE_STARTUP, Runtime.startup().raw()) }
+    set_u64(table - HEADER_SIZE, HEADER_HOOKS, m.hooks)
+    set_u64(module, MODULE_SHUTDOWN, Runtime.shutdown().raw())
+    set_u64(module, MODULE_REQUEST_START, Runtime.request_start().raw())
+    set_u64(module, MODULE_REQUEST_END, Runtime.request_end().raw())
+    set_u64(module, MODULE_GLOBALS_SIZE, STATE_SIZE)
+    set_u64(module, MODULE_GLOBALS, permanent(STATE_SIZE))
+    if m.classes.len() + m.constants.len() + m.settings.len() + m.hooks > 0 { set_u64(module, MODULE_STARTUP, Runtime.startup().raw()) }
     set_u64(module, MODULE_VERSION, permanent_text(m.version))
     set_u64(module, 160, build_id(ZTS).as_ptr())
     std.ffi.MutPtr.from_raw<u8>(module)
@@ -1192,6 +1214,9 @@ fn register_entry(number: i32) -> i32 {
             for i in 0..get_u64(header, HEADER_COUNT) {
                 if !register_class(get_u64(header, 0) + i * CLASS_RECORD_SIZE) { return 2 }
             }
+        }
+        if get_u64(header, HEADER_HOOKS) & HOOK_START != 0 && Runtime.describe(CALL_HOOK, HOOK_START) == 0 {
+            report_hook(c_text(get_u64(module_with_number(number), 32)), "on_start")
         }
         1
     }

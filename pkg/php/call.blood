@@ -79,6 +79,11 @@ pub service Php {
         false
     }
     fn throw_error(_message: str) { let _ = no_php() }
+    fn state(_name: str, _direct: bool) -> Option<Data> {
+        let _ = no_php()
+        .None
+    }
+    fn set_state(_name: str, move _value: Option<Data>) { let _ = no_php() }
     fn caught() -> Option<Ref> {
         let _ = no_php()
         .None
@@ -315,6 +320,34 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
     }
 
     fn throw_error(message: str) { throw_error(message) }
+
+    fn state(name: str, direct: bool) -> Option<Data> {
+        let frame = current_call()
+        let values = get_u64(module_state(get_u64(get_u64(frame, CALL_FUNC), FUNC_MODULE)), 0)
+        if values == 0 { return .None }
+        let text = with_nul(name)
+        let .Some(found) = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(values), text.view_of(), std.ffi.CSize.from_u64(name.len())) else { return .None }
+        if direct { return .Some(ref_data(frame, found.raw(), true)) }
+        read_data(frame, found.raw(), true, 0u32)
+    }
+
+    fn set_state(name: str, move value: Option<Data>) {
+        let frame = current_call()
+        let at = module_state(get_u64(get_u64(frame, CALL_FUNC), FUNC_MODULE))
+        if get_u64(at, 0) == 0 { set_u64(at, 0, Runtime.new_array(8).raw()) }
+        let table = std.ffi.Ptr.from_raw<u8>(get_u64(at, 0))
+        let text = with_nul(name)
+        let len = std.ffi.CSize.from_u64(name.len())
+        // PHP code in a destructor can change the values, so the old value stays until the call ends.
+        if Runtime.find_string(table, text.view_of(), len) is .Some(old) { let _ = ref_data(frame, old.raw(), true) }
+        match value {
+            .Some(v) => {
+                let zval = new_zval(v)
+                let _ = Runtime.update(table, text.view_of(), len, mut zval)
+            }
+            .None => { let _ = Runtime.remove(table, text.view_of(), len) }
+        }
+    }
 
     fn caught() -> Option<Ref> {
         let frame = current_call()

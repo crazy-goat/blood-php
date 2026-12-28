@@ -1,0 +1,63 @@
+namespace types
+
+/// For tests/state.php. The setting blood_types.hooks selects what the four functions do.
+fn lifecycle(mut m: php.Module) needs { php.Php } {
+    m.setting("blood_types.hooks", text(""))
+    m.on_start() { => process_hook("start") }
+    m.on_end() { => process_hook("end") }
+    m.on_request_start() { => request_hook("request start") }
+    m.on_request_end() { => request_hook("request end") }
+    m.function("Types\\state(string name): mixed", get_state)
+    m.direct_function("Types\\direct_state(string name): mixed", get_direct_state)
+    m.function("Types\\set_state(string name, mixed value): void", keep_state)
+    m.direct_function("Types\\set_direct_state(string name, mixed value): void", keep_direct_state)
+    m.function("Types\\unset_state(string name): void", remove_state)
+    m.function("Types\\count_calls(): int", count_calls)
+}
+
+fn process_hook(name: str) needs { php.Php } {
+    if text_of(php.setting_bytes("blood_types.hooks").view_of()) == "trap" { assert name == "" }
+}
+
+fn request_hook(name: str) needs { php.Php } {
+    let mode = text_of(php.setting_bytes("blood_types.hooks").view_of())
+    if mode == "trap" { assert name == "" }
+    if mode != "" && mode != "trap" {
+        if name == "request start" { php.set_state("started", .Bool(true)) }
+        let count = if php.state("requests") is .Some(n) { n.int() } else { 0 }
+        php.set_state("requests", .Int(count + 1))
+        // The function `mode` comes from the test. An exception must not stop the request.
+        let _ = php.call(mode, [text("$name ${count + 1}")])
+    }
+}
+
+fn get_state(mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(value) = php.state(text_of(args.bytes(0))) else { return .Str(std.bytes.of_str("nothing")) }
+    result(.Some(value))
+}
+
+fn get_direct_state(mut args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(value) = php.state_direct(text_of(args.ref(0).bytes().view_of())) else { return .Null }
+    result(.Some(value))
+}
+
+fn keep_state(mut args: php.Args) -> php.Value needs { php.Php } {
+    php.set_state(text_of(args.bytes(0)), copy(args.items[1]))
+    .Null
+}
+
+fn keep_direct_state(mut args: php.Args) -> php.Value needs { php.Php } {
+    php.set_state(text_of(args.ref(0).bytes().view_of()), copy(args.items[1]))
+    .Null
+}
+
+fn remove_state(mut args: php.Args) -> php.Value needs { php.Php } {
+    php.unset_state(text_of(args.bytes(0)))
+    .Null
+}
+
+fn count_calls(mut _args: php.Args) -> php.Value needs { php.Php } {
+    let n = if php.state("calls") is .Some(old) { old.int() + 1 } else { 1 }
+    php.set_state("calls", .Int(n))
+    .Int(n)
+}

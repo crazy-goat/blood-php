@@ -15,6 +15,7 @@ In a new clone, `blood lint` and `blood test` need the file `pkg/php/php_version
 - `tests/oracle` is the same extension in C, with the macros of PHP. `arguments`, `types` and `settings` must give the same output in Blood and in C.
 - `tests/docs.py` builds the examples from this documentation.
 - `calls` compares callbacks and calls from Blood with the same calls in PHP. It also ends requests in the middle of a call.
+- `state` checks the values of a request, and the code at the start and the end, in separate processes.
 - `signatures` and `parameters` compare Blood with the same functions in PHP: types, conversions, references and errors.
 - `arrays`, `classes` and `levenshtein` compare Blood with plain PHP code, also with random data.
 - The PHP-FPM tests send many requests. They also stop calls in the middle, with a memory limit, a time limit, `exit` and a trap.

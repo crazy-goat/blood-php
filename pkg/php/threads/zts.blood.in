@@ -20,3 +20,10 @@ priv fn globals_at(offset: u64) -> u64 needs { Threads, std.Unsafe } {
     // Since PHP 8.6 the offset is negative.
     Threads.thread_globals().raw().wrapping_add(std.ffi.Ptr.from_raw<u64>(offset).read())
 }
+
+/// Address of the globals of a module for this thread, from the field MODULE_GLOBALS.
+fn module_globals(field: u64) -> u64 needs { Threads, std.Unsafe } {
+    let list = std.ffi.Ptr.from_raw<u64>(Threads.thread_globals().raw()).read()
+    let number = std.ffi.Ptr.from_raw<u32>(field).read().to_u64()
+    std.ffi.Ptr.from_raw<u64>(list + (number - 1) * 8).read()
+}
