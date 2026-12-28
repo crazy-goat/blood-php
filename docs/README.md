@@ -7,6 +7,7 @@ Start with [Your first extension](first-extension.md).
 | [Your first extension](first-extension.md) | A small extension, step by step |
 | [Functions](functions.md) | Parameters, optional parameters, results |
 | [Arrays](arrays.md) | Read and make PHP arrays |
+| [Constants](constants.md) | Global constants |
 | [Classes](classes.md) | Properties, constructor, methods, static methods |
 | [Errors](errors.md) | Exceptions and traps |
 | [Build](build.md) | Build for your machine and for a different machine |

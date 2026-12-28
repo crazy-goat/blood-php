@@ -1,0 +1,9 @@
+<?php
+// Compares the constants of blood_types with the values in pkg/types/types.blood.
+$want = ['TYPES_INT' => PHP_INT_MIN, 'TYPES_FLOAT' => -0.5, 'TYPES_TRUE' => true, 'TYPES_FALSE' => false, 'TYPES_NULL' => null, 'Types\Deep\TEXT' => "a\0ż", 'TYPES_EMPTY' => ''];
+$got = get_defined_constants(true)['blood_types'];
+if ($got !== $want) { echo "FAIL list\n"; var_dump($got); exit(1); }
+foreach ($want as $name => $value) if (constant($name) !== $value) { echo "FAIL $name\n"; exit(1); }
+if (\Types\Deep\TEXT !== "a\0ż" || TYPES_INT !== PHP_INT_MIN) { echo "FAIL direct use\n"; exit(1); }
+if (@define('TYPES_INT', 1) !== false || TYPES_INT !== PHP_INT_MIN) { echo "FAIL new definition\n"; exit(1); }
+echo count($want), " constants OK\n";

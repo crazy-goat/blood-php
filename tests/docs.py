@@ -29,15 +29,16 @@ extension = extension.replace(
     "    provide {",
     '    m.function("demo_double", [php.int("n")], .Int, double)\n'
     '    m.function("demo_squares", [php.array("a")], .Array, squares)\n'
-    "    m.class(counter())\n    provide {",
+    "    m.class(counter())\n" + textwrap.indent(blocks("docs/constants.md", "blood")[0], "    ") + "    provide {",
 )
 parts = [extension, readme[readme.index("fn double") :], *blocks("docs/arrays.md", "blood"), *blocks("docs/classes.md", "blood")]
 test = r"""
 echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
-try { demo_repeat("a", -1); } catch (ValueError $e) { echo $e->getMessage(); }
+try { demo_repeat("a", -1); } catch (ValueError $e) { echo $e->getMessage(), " "; }
 """
-want = "abababxx 42 [1,4,9] 7 demo_repeat(): Argument #2 ($times) must be greater than or equal to 0"
+test += "echo DEMO_LIMIT, ' ', \\Demo\\VERSION;"
+want = "abababxx 42 [1,4,9] 7 demo_repeat(): Argument #2 ($times) must be greater than or equal to 0 100 1.2"
 os.makedirs("pkg/demo")
 try:
     with open("pkg/demo/package.blood", "w", encoding="utf-8") as f:

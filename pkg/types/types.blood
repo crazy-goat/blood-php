@@ -23,6 +23,13 @@ pub fn get_module() -> std.ffi.MutPtr<u8> {
     m.function("types_summary", [php.array("numbers")], .Array, summary)
     m.function("types_find", [php.array("v"), php.string("key")], .MaybeStr, find)
     m.function("types_keys", [], .Array, keys)
+    m.constant("TYPES_INT", .Int(std.i64.MIN))
+    m.constant("TYPES_FLOAT", .Float(-0.5))
+    m.constant("TYPES_TRUE", .Bool(true))
+    m.constant("TYPES_FALSE", .Bool(false))
+    m.constant("TYPES_NULL", .Null)
+    m.constant("Types\\Deep\\TEXT", .Str(std.bytes.of_str("a\0ż")))
+    m.constant("TYPES_EMPTY", .Str(Vec.new<u8>()))
     m.class(counter())
     m.class(bag())
     provide { php.Runtime, std.Unsafe } { m.register() }
