@@ -267,7 +267,7 @@ for line, cause in (
     ),
     ('m.resource<i64>("")', '"resource": the name of the resource type is missing'),
     ('m.resource<i64>("demo note")', '"demo note": the extension already has this resource type'),
-    ('m.class("Bad") { c => c.property("resource a") }', '"resource a": a property cannot have the type resource; write mixed'),
+    ('m.class("Bad") { c => c.property("resource a") }', 'class Bad: "resource a": a property cannot have the type resource; write mixed'),
     ('m.interface("Bad") { c => c.native<i64>() }', 'class Bad: "native": only a class can have a native value'),
     ('m.add_enum("Bad") { c => c.native<i64>() }', 'class Bad: "native": only a class can have a native value'),
     (
