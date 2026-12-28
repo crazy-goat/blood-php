@@ -32,6 +32,7 @@ fn types_module() -> php.Module {
     m.function("Types\\numbers(int a = 0, int b = -9223372036854775807, float c = 3, float d = .5, float e = -1.5E-3, float f = 1e+20, float g = NAN): string", describe)
     m.function("Types\\words(BOOL a = TRUE, ?bool $$b = Null, string c = '', string d = 'a\\nb\\'\\\\', ): string", describe)
     m.function("Types\\escapes(string a = \"\\n\\t\\r\\v\\e\\f\\\\\\$$\\\"\", string b = \"\\101\\x41\\x4a!\\q\\60\", string c = \"żółć\"): string", describe)
+    m.function("Types\\bytes(string a = \"\\xff\\x80\\377\\0\\X41\\$$\", float b = 9223372036854775808): string", same)
     m.constant("TYPES_INT", .Int(std.i64.MIN))
     m.constant("TYPES_FLOAT", .Float(-0.5))
     m.constant("TYPES_TRUE", .Bool(true))

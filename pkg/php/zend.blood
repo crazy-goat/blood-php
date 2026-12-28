@@ -930,25 +930,38 @@ fn php_literal(v: Data) -> str {
     }
 }
 
-/// Single quotes, or double quotes if there is a NUL, because the C text ends at a NUL.
+/// Single quotes, or double quotes with `\xNN` if the bytes are not UTF-8 or have a NUL. The C text
+/// ends at a NUL, and a `str` holds only UTF-8.
 priv fn string_literal(bytes: [u8]) -> str {
-    let nul = false
-    for b in bytes { if b == 0u8 { nul = true } }
-    let quote: u8 = if nul { 34u8 } else { 39u8 }
+    let escape = !is_utf8(bytes)
+    for b in bytes { if b == 0u8 { escape = true } }
+    let quote: u8 = if escape { 34u8 } else { 39u8 }
     let out = Vec.new<u8>()
     out.push(quote)
     for b in bytes {
-        if b == 0u8 {
-            for c in std.bytes.of_str("\\x00") { out.push(c) }
+        if escape && (b == 0u8 || b >= 128u8) {
+            out.push(92u8)
+            out.push(120u8)
+            out.push(hex_letter(b / 16u8))
+            out.push(hex_letter(b % 16u8))
         } else {
             // Backslash, the quote, and the dollar sign inside double quotes.
-            if b == 92u8 || b == quote || (nul && b == 36u8) { out.push(92u8) }
+            if b == 92u8 || b == quote || (escape && b == 36u8) { out.push(92u8) }
             out.push(b)
         }
     }
     out.push(quote)
     std.text.from_utf8_lossy(out.view_of())
 }
+
+priv fn is_utf8(bytes: [u8]) -> bool {
+    try {
+        std.bytes.validate_utf8(bytes)?
+        true
+    } catch { std.Malformed { .. } => false }
+}
+
+priv fn hex_letter(n: u8) -> u8 { if n < 10u8 { 48u8 + n } else { 87u8 + n } }
 
 priv fn permanent(size: u64) -> u64 needs { Runtime } {
     Runtime.calloc(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(size)).raw()
@@ -979,4 +992,6 @@ test "default values become PHP literals" {
     assert php_literal(.Float(std.f64.NEG_INFINITY)) == "-INF"
     assert php_literal(.Str(std.bytes.of_str("it's \\"))) == "'it\\'s \\\\'"
     assert php_literal(.Str([36u8, 0u8])) == "\"\\$$\\x00\""
+    assert php_literal(.Str([255u8, 65u8, 128u8])) == "\"\\xffA\\x80\""
+    assert php_literal(.Str(std.bytes.of_str("ż"))) == "'ż'"
 }

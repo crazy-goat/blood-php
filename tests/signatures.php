@@ -4,6 +4,7 @@ namespace Plain;
 function numbers(int $a = 0, int $b = -9223372036854775807, float $c = 3, float $d = .5, float $e = -1.5E-3, float $f = 1e+20, float $g = NAN): string { return ''; }
 function words(BOOL $a = TRUE, ?bool $b = Null, string $c = '', string $d = 'a\nb\'\\', ): string { return ''; }
 function escapes(string $a = "\n\t\r\v\e\f\\\$\"", string $b = "\101\x41\x4a!\q\60", string $c = "żółć"): string { return ''; }
+function bytes(string $a = "\xff\x80\377\0\X41\$", float $b = 9223372036854775808): string { return $a; }
 
 function describe(string $function): array {
     $f = new \ReflectionFunction($function);
@@ -20,10 +21,16 @@ function values(string $function): string {
         is_float($v) => sprintf('float %u;', unpack('q', pack('d', $v))[1]), is_string($v) => 'string ' . strlen($v) . ' ' . $v . ';' };
     return $out;
 }
-foreach (['numbers', 'words', 'escapes'] as $f) {
+foreach (['numbers', 'words', 'escapes', 'bytes'] as $f) {
     [$got, $want] = [describe("Types\\$f"), describe("Plain\\$f")];
     if ($got !== $want) { echo "FAIL reflection of $f\n"; var_dump($got, $want); exit(1); }
+    if ($f === 'bytes') continue; // It gives back its first argument.
     [$got, $want] = ["Types\\$f"(), values("Plain\\$f")];
     if ($got !== $want) { echo "FAIL default values of $f\n"; var_dump($got, $want); exit(1); }
+}
+// PHP itself reads the default value of an argument that the caller leaves out.
+foreach ([[], ['b' => 1.0]] as $arguments) {
+    [$got, $want] = [\Types\bytes(...$arguments), bytes(...$arguments)];
+    if ($got !== $want) { echo 'FAIL bytes: ', bin2hex($got), ' and not ', bin2hex($want), "\n"; exit(1); }
 }
 echo "signatures OK\n";

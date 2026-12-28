@@ -78,7 +78,7 @@ pub fn Data.array(d: Data) -> view Array {
 /// overflow, also becomes an `Error` in PHP, but the memory of that call stays in use until the
 /// process ends.
 pub enum Value {
-    /// For a `Maybe` result type and for `Void`.
+    /// For a result type such as `?int`, and for `void`.
     Null
     Int(i64)
     Float(f64)
@@ -114,7 +114,7 @@ pub fn module(name: str, version: str) -> Module {
 
 /// Adds a function. `signature` is as in PHP: "repeat(string text, int times = 2): string".
 pub fn Module.function(mut m: Module, signature: str, run: fn(Args) -> Value) {
-    match read_signature(signature) {
+    match read_signature(signature, true) {
         .Ok(s) => m.functions.push(Function { name: s.name, params: s.params, result: s.result, run: .Plain(run) }),
         .Err(problem) => m.fail(signature, problem),
     }

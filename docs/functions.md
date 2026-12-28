@@ -12,7 +12,7 @@ repeat(string text, int times = 2): string
 
 - Leave out the `$` before a name. In a Blood string, `$` has a special meaning. If you want to write it, write `$$text`.
 - The result type is necessary. For a function without a result, write `: void`.
-- A name can have a namespace: `"Demo\\repeat(string text): string"`.
+- The name of a function can have a namespace: `"Demo\\repeat(string text): string"`.
 - Put optional parameters after the required ones.
 
 If a signature is wrong, PHP does not start. It shows the signature and the problem:

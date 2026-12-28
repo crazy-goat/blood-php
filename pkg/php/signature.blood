@@ -12,15 +12,17 @@ struct PropertySignature { param: Param, private: bool }
 /// The place in a signature. After the first problem, `at` is the end of the text.
 struct Reader { text: Vec<u8>, at: u64, problem: Option<str> }
 
-/// Reads for example "repeat(string text, int times = 2): string".
-fn read_signature(text: str) -> Result<Signature, str> {
+/// Reads for example "repeat(string text, int times = 2): string". Only the name of a plain function can
+/// have a namespace.
+fn read_signature(text: str, namespaces: bool) -> Result<Signature, str> {
     let r = reader(text)
     let name = r.word()
-    if name == "" { r.fail("the name is missing") }
+    if name == "" { r.fail("the name is missing") } else { r.check_name(name, namespaces) }
     let out = Signature { name, params: Vec.new<Param>(), result: 0 }
     r.expect(40u8, "\"(\" is missing after the name")
     while r.problem is .None && !r.take(41u8) {
         let p = r.param()
+        if p.name == "this" { r.fail("a parameter cannot have the name this") }
         for q in out.params {
             if q.name == p.name { r.fail("two parameters have the name ${p.name}") }
         }
@@ -107,12 +109,27 @@ priv fn Reader.expect(mut r: Reader, b: u8, message: str) {
     if !r.take(b) { r.fail(message) }
 }
 
-/// A name, or an empty text. A name can have a namespace.
+/// A name, or an empty text. It can have backslashes; `check_name` looks at their places.
 priv fn Reader.word(mut r: Reader) -> str {
     r.space()
     let out = Vec.new<u8>()
     while is_name_byte(r.peek(), out.len() == 0) { out.push(r.next()) }
     std.text.from_utf8_lossy(out.view_of())
+}
+
+/// A backslash is only correct in a namespace, between two names.
+priv fn Reader.check_name(mut r: Reader, name: str, namespaces: bool) {
+    let bytes = std.bytes.of_str(name)
+    let first = true
+    for b in bytes {
+        // The start of each part follows the same rule as the start of a name.
+        if b == 92u8 && (first || !namespaces) || !is_name_byte(b, first) {
+            r.fail("the name $name is not correct")
+            return
+        }
+        first = b == 92u8
+    }
+    if first { r.fail("the name $name is not correct") }
 }
 
 priv fn is_name_byte(b: u8, first: bool) -> bool {
@@ -131,9 +148,9 @@ priv fn is_name(text: str, lower: str) -> bool {
 /// A type, a name and an optional default value.
 priv fn Reader.param(mut r: Reader) -> Param {
     let types = r.type_set(false)
-    let _ = r.take(36u8)
+    if r.take(36u8) && !is_name_byte(r.peek(), true) { r.fail("a name is missing after the dollar sign") }
     let name = r.word()
-    if name == "" { r.fail("a name is missing after a type") }
+    if name == "" { r.fail("a name is missing after a type") } else { r.check_name(name, false) }
     let out = Param { name, types, default: .None }
     if r.take(61u8) {
         let value = r.value()
@@ -209,18 +226,20 @@ priv fn Reader.number(mut r: Reader, negative: bool) -> Data {
         return .Null
     }
     let wrong = "the number $text is not correct"
+    if !float {
+        // In PHP, a zero at the start means an octal number.
+        if r.text[first] == 48u8 && r.at > first + 1 {
+            r.fail(wrong)
+            return .Null
+        }
+        try { return .Int(std.num.parse_i64(text)?) } catch {
+            std.Malformed { .. } => r.fail(wrong)
+            // PHP also reads an int that is too large as a float.
+            std.Overflow { .. } => { float = true }
+        }
+    }
     if float {
         try { return .Float(std.num.parse_f64(text)?) } catch { std.Malformed { .. } => r.fail(wrong) }
-        return .Null
-    }
-    // In PHP, a zero at the start means an octal number.
-    if r.text[first] == 48u8 && r.at > first + 1 {
-        r.fail(wrong)
-        return .Null
-    }
-    try { return .Int(std.num.parse_i64(text)?) } catch {
-        std.Malformed { .. } => r.fail(wrong)
-        std.Overflow { .. } => r.fail(wrong)
     }
     .Null
 }
@@ -283,7 +302,7 @@ priv fn Reader.escape(mut r: Reader, mut out: Vec<u8>) {
         if n > 255 { r.fail("the largest octal character is \\377") } else { out.push(n.to_u8()) }
         return
     }
-    if e == 120u8 && r.at + 1 < r.text.len() && hex_digit(r.text[r.at + 1]) < 16u8 {
+    if (e == 120u8 || e == 88u8) && r.at + 1 < r.text.len() && hex_digit(r.text[r.at + 1]) < 16u8 {
         r.at += 1
         let n: u32 = 0
         let count: u32 = 0
@@ -310,14 +329,14 @@ priv fn hex_digit(b: u8) -> u8 {
 }
 
 priv fn problem_of(text: str) -> str {
-    match read_signature(text) {
+    match read_signature(text, true) {
         .Ok(_) => "none",
         .Err(problem) => problem,
     }
 }
 
 test "a signature has a name, parameters and a result" {
-    let .Ok(s) = read_signature(" Demo\\repeat ( string text , ?INT $$times = -2, ) : ?string ") else {
+    let .Ok(s) = read_signature(" Demo\\repeat ( string text , ?INT $$times = -2, ) : ?string ", true) else {
         assert false
         return
     }
@@ -352,10 +371,23 @@ test "a wrong signature gives a problem" {
     assert problem_of("f(int a = null): int") == "the default value of a has a different type"
     assert problem_of("f(int a = 0x10): int") == "write numbers as decimal numbers, for example 255 or 1.5e3"
     assert problem_of("f(int a = 010): int") == "the number 010 is not correct"
-    assert problem_of("f(int a = 9223372036854775808): int") == "the number 9223372036854775808 is not correct"
+    assert problem_of("f(int a = 9223372036854775808): int") == "the default value of a has a different type"
     assert problem_of("f(float a = 1.2.3): int") == "the number 1.2.3 is not correct"
     assert problem_of("f(array a = [1]): int") == "an array can only have the default value []"
     assert problem_of("f(string a = 'x): int") == "the end of a string is missing"
+    assert problem_of("a\\b\\c(): int") == "none"
+    assert problem_of("\\a(): int") == "the name \\a is not correct"
+    assert problem_of("a\\(): int") == "the name a\\ is not correct"
+    assert problem_of("a\\\\b(): int") == "the name a\\\\b is not correct"
+    assert problem_of("a\\1b(): int") == "the name a\\1b is not correct"
+    assert read_signature("a\\b(): int", false) is .Err(_)
+    assert read_property("int a\\b = 1") is .Err(_)
+    assert read_property("int $$ b = 1") is .Err(_)
+    assert read_property("private int b = 1") is .Ok(_)
+    assert problem_of("f(int a\\b): int") == "the name a\\b is not correct"
+    assert problem_of("f(int $$ a): int") == "a name is missing after the dollar sign"
+    assert problem_of("f(int $$this): int") == "a parameter cannot have the name this"
+    assert problem_of("f(float a = 9223372036854775808): int") == "none"
     assert problem_of("f(): int;") == "unexpected text: ;"
     assert problem_of("__construct(): void") == "__construct cannot have a result type"
 }
