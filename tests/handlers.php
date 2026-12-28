@@ -36,6 +36,7 @@ foreach ($ops as $op => $run) if ($op !== '.' && $op !== 'xor') {
     check(get_class($run(new Odd(fn() => new ArrayObject), 7)), 'ArrayObject', "$op gives a new object");
     $kept = new ArrayObject; check(error(fn() => $run($give($kept), 7)), 'Error: Types\Odd::{operator}(): The result must be a new object', "$op gives an old object"); check($kept->count(), 0, 'the old object');
 }
+check(error(fn() => (new Odd(fn() => true)) == 1), 'Error: Types\Odd::{compare}(): The extension returned a value of a wrong type', 'a failed comparison without an error');
 // No result: as without the code.
 set_error_handler(function ($k, $m) { $GLOBALS['warning'] = $m; return true; });
 check(error(fn() => new Odd('none') + 1), 'TypeError: Unsupported operand types: Types\Odd + int', 'no operator');

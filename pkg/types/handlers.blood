@@ -114,6 +114,7 @@ fn odd(mut c: php.Class) needs { php.Php } {
     c.operators { _op, left, right => odd_result(left, right) }
     c.compare { left, right =>
         let .Some(value) = odd_result(left, right) else { return .Default }
+        if value is .Bool(_) { return .Failed(.Int(0)) }
         if value is .Int(_) { .Greater } else { .Failed(value) }
     }
     c.casts { this, _to => odd_result(.Ref(this), .Null) }

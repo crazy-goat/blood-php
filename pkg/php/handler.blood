@@ -37,7 +37,8 @@ pub fn Class.compare(mut c: Class, run: (Data, Data) -> Order) {
                 .Greater => .Some(.Int(1)),
                 .Unordered => .Some(.Int(1)),
                 .Default => .None,
-                .Failed(value) => .Some(value),
+                // An int is not an error. Null has the wrong type, so PHP gets an `Error`.
+                .Failed(value) => .Some(if value is .Int(_) { .Null } else { value }),
             }
         }
         return

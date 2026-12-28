@@ -95,6 +95,7 @@ The values in your code are as in a [function](functions.md). An object is a `ph
 - PHP uses it for `==`, `!=`, `<`, `<=`, `>`, `>=` and `<=>`, and in functions such as `sort`, `max` and `in_array`. It does not use it for `===`.
 - PHP can swap the sides, because it runs `$a > $b` as `$b < $a`.
 - PHP does not run your code if both sides are the same object. Then they are equal.
+- If both sides are objects, PHP asks only the class of the object on the left side.
 - `.Unordered` is for values that have no order. Then `==`, `<` and `>` are all false.
 - `.Default` compares as PHP does without your code: the properties of two objects, or the object after a cast.
 - `.Failed` gives an error to PHP, for example `.Failed(.Error("..."))`.
