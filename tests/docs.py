@@ -404,6 +404,14 @@ try:
     start = subprocess.run(php, capture_output=True, text=True)
     if 'because required module "missing" is not loaded' not in start.stdout + start.stderr:
         sys.exit(f"FAIL  missing extension: status {start.returncode}\n{start.stdout}{start.stderr}")
+    # PHP keeps its own constant, and the attribute must not go to it.
+    with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
+        f.write("\n".join([head, added, '    m.constant("#[Demo\\\\Mark] E_ALL", .Int(1))\n', *parts[2:]]))
+    subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True, stdout=subprocess.DEVNULL)
+    php[-1] = "echo E_ALL > 1 ? 'kept' : 'changed', PHP_VERSION_ID < 80500 ? 0 : count((new ReflectionConstant('E_ALL'))->getAttributes());"
+    start = subprocess.run(php, capture_output=True, text=True)
+    if "Constant E_ALL already defined" not in start.stdout + start.stderr or not start.stdout.endswith("kept0"):
+        sys.exit(f"FAIL  constant of PHP: status {start.returncode}\n{start.stdout}{start.stderr}")
     print("ok    errors at the start")
 finally:
     shutil.rmtree("pkg/demo")
