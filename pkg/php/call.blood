@@ -74,6 +74,7 @@ pub service Php {
         let _ = no_php()
         false
     }
+    fn throw_error(_message: str) { let _ = no_php() }
     fn caught() -> Option<Ref> {
         let _ = no_php()
         .None
@@ -300,6 +301,8 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
         Runtime.release(mut zval)
         !has_exception()
     }
+
+    fn throw_error(message: str) { throw_error(message) }
 
     fn caught() -> Option<Ref> {
         let frame = current_call()

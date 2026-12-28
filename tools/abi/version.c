@@ -54,6 +54,7 @@ SAME(offsetof(zend_property_info, type), 40);
 SAME(_ZEND_TYPE_LIST_BIT, 4194304);
 #ifdef ZEND_ACC_VIRTUAL
 SAME(ZEND_ACC_VIRTUAL, 512);
+SAME(ZEND_PROPERTY_HOOK_GET, 0);
 #endif
 SAME(offsetof(zend_class_constant, value.u2.constant_flags), 12);
 SAME(sizeof(zend_module_dep), 32);

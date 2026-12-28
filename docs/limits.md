@@ -1,6 +1,6 @@
 # Limits
 
-- A class cannot have a parent or an interface.
+- For the limits of classes and enums, see [Classes](classes.md#limits) and [Enums](enums.md#limits).
 - Intersection types, such as `A&B`, are not possible.
 - A function cannot return a reference. A parameter with the type `callable` cannot be by reference.
 - Windows and macOS on Intel are not supported.

@@ -9,6 +9,9 @@ pub struct Class {
     /// The name of the parent, or empty.
     parent: str
     interfaces: Vec<str>
+    /// For an enum: the type of the values, or 0, and the cases.
+    backing: u32
+    cases: Vec<ClassConstant>
     constants: Vec<ClassConstant>
     properties: Vec<Property>
     statics: Vec<Property>
@@ -19,7 +22,7 @@ pub struct Class {
 
 /// `Exception` is a class from `Module.exception`, with an exception class as its parent.
 @derive(Copy, Eq)
-pub enum ClassKind { Class, Exception, Interface }
+pub enum ClassKind { Class, Exception, Interface, Enum }
 
 pub struct Property { param: Param, access: u32 }
 
@@ -27,7 +30,7 @@ pub struct ClassConstant { name: str, access: u32, value: Data }
 
 fn new_class(name: str, access: u32, move task: Task) -> Class {
     Class {
-        name: name.clone(), access, kind: .Class, parent: "", interfaces: Vec.new<str>(), constants: Vec.new<ClassConstant>(), properties: Vec.new<Property>(),
+        name: name.clone(), access, kind: .Class, parent: "", interfaces: Vec.new<str>(), backing: 0u32, cases: Vec.new<ClassConstant>(), constants: Vec.new<ClassConstant>(), properties: Vec.new<Property>(),
         statics: Vec.new<Property>(), methods: Vec.new<Function>(), problem: .None, task,
     }
 }
@@ -37,6 +40,7 @@ fn new_class(name: str, access: u32, move task: Task) -> Class {
 pub fn Class.extends(mut c: Class, parent: str) {
     if c.task.running { return }
     if parent == "" { c.fail("extends", "the name of the parent is missing") }
+    if c.kind == .Enum { c.fail(parent, "an enum cannot have a parent") }
     if c.kind == .Interface {
         c.add_interface(parent)
         return
@@ -48,6 +52,11 @@ pub fn Class.extends(mut c: Class, parent: str) {
 /// The class implements an interface of PHP, such as "Countable", or one that the extension added before.
 pub fn Class.implements(mut c: Class, interface: str) {
     if c.task.running { return }
+    if c.kind == .Enum {
+        for wrong in ["serializable", "unitenum", "backedenum"] {
+            if is_name(plain_name(interface), wrong) { c.fail(interface, "an enum cannot implement this interface") }
+        }
+    }
     if interface == "" { c.fail("implements", "the name of the interface is missing") }
     if c.kind == .Interface { c.fail(interface, "an interface cannot implement; use extends") }
     c.add_interface(interface)
@@ -72,6 +81,48 @@ priv fn Class.add_interface(mut c: Class, name: str) {
     c.interfaces.push(name.clone())
 }
 
+/// Adds a case without a value to an enum.
+pub fn Class.add_case(mut c: Class, name: str) { c.add_case_value(name, .Null) }
+
+/// Adds a case to an enum with values, for example `c.add_case_value("Hearts", .Str(...))`.
+pub fn Class.add_case_value(mut c: Class, name: str, move value: Data) {
+    if c.task.running { return }
+    if c.kind != .Enum { c.fail(name, "only an enum can have a case") }
+    let right = match value {
+        .Null => c.backing == 0u32,
+        .Int(_) => c.backing == IS_LONG.to_u32(),
+        .Str(_) => c.backing == IS_STRING.to_u32(),
+        _ => false,
+    }
+    if !right { c.fail(name, "the value of the case does not have the type of the enum") }
+    for other in c.cases {
+        if other.value is .Int(n) && value is .Int(_) {
+            if value.int() == n { c.fail(name, "the case ${other.name} has the same value") }
+        }
+        if other.value is .Str(text) && value is .Str(_) {
+            if value.bytes() == text { c.fail(name, "the case ${other.name} has the same value") }
+        }
+    }
+    match read_name(name, false, 0u32) {
+        .Ok(read) => {
+            c.check_constant(name, read.name)
+            c.cases.push(ClassConstant { name: read.name, access: ACC_PUBLIC, value })
+        }
+        .Err(problem) => c.fail(name, problem),
+    }
+}
+
+/// A constant and a case cannot have the same name.
+priv fn Class.check_constant(mut c: Class, signature: str, name: str) {
+    if is_name(name, "class") { c.fail(signature, "a constant cannot have the name class") }
+    for other in c.constants {
+        if other.name == name { c.fail(signature, "the class already has this constant") }
+    }
+    for other in c.cases {
+        if other.name == name { c.fail(signature, "the enum already has this case") }
+    }
+}
+
 /// Adds a constant, for example "LIMIT" or "final protected LIMIT". It is public without a visibility.
 /// The value cannot be an array.
 pub fn Class.constant(mut c: Class, signature: str, move value: Data) {
@@ -82,11 +133,8 @@ pub fn Class.constant(mut c: Class, signature: str, move value: Data) {
     match read_name(signature, false, VISIBILITY | ACC_FINAL) {
         .Ok(read) => {
             if c.kind == .Interface && read.access & (ACC_PROTECTED | ACC_PRIVATE) != 0 { c.fail(signature, "a constant of an interface must be public") }
-            if is_name(read.name, "class") { c.fail(signature, "a constant cannot have the name class") }
+            c.check_constant(signature, read.name)
             if read.access & ACC_FINAL != 0 && read.access & ACC_PRIVATE != 0 { c.fail(signature, "a private constant cannot be final") }
-            for other in c.constants {
-                if other.name == read.name { c.fail(signature, "the class already has this constant") }
-            }
             c.constants.push(ClassConstant { name: read.name, access: visible(read.access), value })
         }
         .Err(problem) => c.fail(signature, problem),
@@ -121,12 +169,22 @@ pub fn Class.static_property(mut c: Class, signature: str) {
 
 priv fn Class.check_property(mut c: Class, signature: str, name: str) {
     if c.kind == .Interface { c.fail(signature, "an interface cannot have a property") }
+    if c.kind == .Enum { c.fail(signature, "an enum cannot have a property") }
     for p in c.properties {
         if p.param.name == name { c.fail(signature, "the class already has this property") }
     }
     for p in c.statics {
         if p.param.name == name { c.fail(signature, "the class already has this property") }
     }
+}
+
+/// PHP adds `cases` to an enum, and `from` and `tryFrom` to one with values. It forbids most of the special methods.
+priv fn enum_method(name: str, values: bool) -> bool {
+    if values && (is_name(name, "from") || is_name(name, "tryfrom")) { return false }
+    for wrong in ["cases", "__construct", "__destruct", "__clone", "__sleep", "__wakeup", "__get", "__set", "__unset", "__isset", "__tostring", "__debuginfo", "__serialize", "__unserialize", "__set_state"] {
+        if is_name(name, wrong) { return false }
+    }
+    true
 }
 
 /// The flags with a visibility.
@@ -186,6 +244,8 @@ priv fn Class.add(mut c: Class, signature: str, kind: Kind, direct: bool) {
     if c.kind == .Interface {
         allowed = ACC_PUBLIC | ACC_STATIC
         if kind != .Abstract { c.fail(signature, "an interface can have only abstract methods") }
+    } else if c.kind == .Enum && kind == .Abstract {
+        c.fail(signature, "an enum cannot have an abstract method")
     } else if kind == .Abstract { allowed = ACC_PUBLIC | ACC_PROTECTED }
     match read_signature(signature, false, allowed) {
         .Ok(s) => {
@@ -193,6 +253,7 @@ priv fn Class.add(mut c: Class, signature: str, kind: Kind, direct: bool) {
             if s.access & ACC_FINAL != 0 && s.access & ACC_PRIVATE != 0 && !is_name(s.name, "__construct") {
                 c.fail(signature, "a private method cannot be final")
             }
+            if c.kind == .Enum && !enum_method(s.name, c.backing != 0u32) { c.fail(signature, "an enum cannot have the method ${s.name}") }
             c.methods.push(Function { name: s.name, params: s.params, result: s.result, kind, direct, access: visible(s.access) })
         }
         .Err(problem) => c.fail(signature, problem),

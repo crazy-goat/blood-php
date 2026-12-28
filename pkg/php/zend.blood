@@ -166,7 +166,7 @@ const PROPERTY_CLASSES: u64 = 24
 const PROPERTY_PLACE: u64 = 32
 
 /// A class: address and length of the name, and its function table.
-const CLASS_RECORD_SIZE: u64 = 80
+const CLASS_RECORD_SIZE: u64 = 104
 const CLASS_RECORD_LEN: u64 = 8
 const CLASS_RECORD_FUNCTIONS: u64 = 16
 /// Address of the name of the parent, or 0.
@@ -179,10 +179,15 @@ const CLASS_RECORD_CONSTANTS: u64 = 48
 const CLASS_RECORD_CONSTANT_COUNT: u64 = 56
 /// Address of the names of the interfaces, with "|" between them.
 const CLASS_RECORD_INTERFACES: u64 = 64
-/// IS_INTERFACE, IS_EXCEPTION, or 0 for a different class.
+/// For an enum: the type of the values, then the address and the number of the cases. The records are as for constants.
+const CLASS_RECORD_BACKING: u64 = 80
+const CLASS_RECORD_CASES: u64 = 88
+const CLASS_RECORD_CASE_COUNT: u64 = 96
+/// IS_INTERFACE, IS_EXCEPTION, IS_ENUM, or 0 for a different class.
 const CLASS_RECORD_KIND: u64 = 72
 const IS_INTERFACE: u64 = 1
 const IS_EXCEPTION: u64 = 2
+const IS_ENUM: u64 = 3
 const CLASS_CONSTANT_SIZE: u64 = 48
 const CLASS_CONSTANT_ACCESS: u64 = 40
 
@@ -241,6 +246,10 @@ pub extern service Runtime {
     fn set_string(mut array: Zval, @ptr key: [u8], len: std.ffi.CSize, mut value: Zval) = "add_assoc_zval_ex";
     fn register_class(class: std.ffi.Ptr<u8>, parent: Option<std.ffi.Ptr<u8>>) -> std.ffi.Ptr<u8> = "zend_register_internal_class_ex";
     fn register_interface(class: std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8> = "zend_register_internal_interface";
+    fn register_enum(name: std.ffi.Ptr<u8>, backing: u8, functions: std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8> = "zend_register_internal_enum";
+    /// The same C function for a case without and with a value.
+    fn enum_case(class: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, value: Option<std.ffi.Ptr<u8>>) = "zend_enum_add_case_cstr";
+    fn enum_case_value(class: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mut value: Zval) = "zend_enum_add_case_cstr";
     fn implement(class: std.ffi.Ptr<u8>, interface: std.ffi.Ptr<u8>) = "zend_do_implement_interface";
     fn remove(table: std.ffi.Ptr<u8>, @ptr key: [u8], len: std.ffi.CSize) -> i32 = "zend_hash_str_del";
     fn declare_property(class: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mut default: Zval, access: i32, doc: Option<std.ffi.Ptr<u8>>, move type_: ZendType) -> std.ffi.Ptr<u8> = "zend_declare_typed_property";
@@ -1001,12 +1010,16 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
         set_u64(at, CLASS_RECORD_LEN, m.classes[i].name.len())
         let table = class_table(m.classes[i])
         let access = m.classes[i].access
+        if m.classes[i].kind == .Enum { access |= ACC_FINAL }
         set_u64(at, CLASS_RECORD_FLAGS, (access & (ACC_FINAL | ACC_ABSTRACT) | if access & ACC_READONLY != 0 { ACC_READONLY_CLASS } else { 0u32 }).to_u64())
         set_u64(at, CLASS_RECORD_STATICS, m.classes[i].statics.len())
         set_u64(at, CLASS_RECORD_CONSTANTS, class_constants(m.classes[i].constants))
         set_u64(at, CLASS_RECORD_CONSTANT_COUNT, m.classes[i].constants.len())
         set_u64(at, CLASS_RECORD_INTERFACES, permanent_text(std.text.join(m.classes[i].interfaces, "|")))
-        set_u64(at, CLASS_RECORD_KIND, if m.classes[i].kind == .Interface { IS_INTERFACE } else if m.classes[i].kind == .Exception { IS_EXCEPTION } else { 0 })
+        set_u64(at, CLASS_RECORD_KIND, if m.classes[i].kind == .Interface { IS_INTERFACE } else if m.classes[i].kind == .Exception { IS_EXCEPTION } else if m.classes[i].kind == .Enum { IS_ENUM } else { 0 })
+        set_u64(at, CLASS_RECORD_BACKING, m.classes[i].backing.to_u64())
+        set_u64(at, CLASS_RECORD_CASES, class_constants(m.classes[i].cases))
+        set_u64(at, CLASS_RECORD_CASE_COUNT, m.classes[i].cases.len())
         set_u64(table - HEADER_SIZE, HEADER_CLASS, i)
         set_u64(at, CLASS_RECORD_FUNCTIONS, table)
         if m.classes[i].parent != "" { set_u64(at, CLASS_RECORD_PARENT, permanent_text(m.classes[i].parent)) }
@@ -1223,18 +1236,37 @@ priv fn parent_class(record: u64) -> Option<u64> needs { Runtime, Threads, std.U
     .Some(class)
 }
 
-/// Gives false after a message about a problem.
-priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, std.Unsafe } {
-    let .Some(parent) = parent_class(record) else { return false }
-    let interface = get_u64(record, CLASS_RECORD_KIND) == IS_INTERFACE
+/// The new zend_class_entry, with the functions of the class.
+priv fn new_class_entry(record: u64, parent: u64) -> std.ffi.Ptr<u8> needs { Runtime, Pointers, std.Unsafe } {
+    let kind = get_u64(record, CLASS_RECORD_KIND)
     let table = get_u64(record, CLASS_RECORD_FUNCTIONS)
+    if kind == IS_ENUM {
+        let backing = get_u64(record, CLASS_RECORD_BACKING).to_u8()
+        let class = Runtime.register_enum(std.ffi.Ptr.from_raw<u8>(get_u64(record, 0)), backing, std.ffi.Ptr.from_raw<u8>(table))
+        for i in 0..get_u64(record, CLASS_RECORD_CASE_COUNT) {
+            let at = get_u64(record, CLASS_RECORD_CASES) + i * CLASS_CONSTANT_SIZE
+            let name = std.ffi.Ptr.from_raw<u8>(get_u64(at, 0))
+            if backing == 0u8 { Runtime.enum_case(class, name, .None) } else {
+                let value = default_zval(at + CONSTANT_VALUE)
+                Runtime.enum_case_value(class, name, mut value)
+            }
+        }
+        return class
+    }
     let template = permanent(CLASS_SIZE)
     set_u64(template, CLASS_NAME, interned_string(get_u64(record, 0), get_u64(record, CLASS_RECORD_LEN)))
     set_u64(template, CLASS_FUNCTIONS, table)
     // PHP compares this flag with the parent during the registration.
     set_u32(template, CLASS_FLAGS, get_u64(record, CLASS_RECORD_FLAGS).to_u32() & ACC_READONLY_CLASS)
-    let above: Option<std.ffi.Ptr<u8>> = if parent == 0 { .None } else { .Some(std.ffi.Ptr.from_raw<u8>(parent)) }
-    let class = if interface { Runtime.register_interface(std.ffi.Ptr.from_raw<u8>(template)) } else { Runtime.register_class(std.ffi.Ptr.from_raw<u8>(template), above) }
+    if kind == IS_INTERFACE { return Runtime.register_interface(std.ffi.Ptr.from_raw<u8>(template)) }
+    Runtime.register_class(std.ffi.Ptr.from_raw<u8>(template), if parent == 0 { .None } else { .Some(std.ffi.Ptr.from_raw<u8>(parent)) })
+}
+
+/// Gives false after a message about a problem.
+priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, std.Unsafe } {
+    let .Some(parent) = parent_class(record) else { return false }
+    let interface = get_u64(record, CLASS_RECORD_KIND) == IS_INTERFACE
+    let class = new_class_entry(record, parent)
     // PHP needs the constants of the class first if a parent and an interface have the same one.
     if !declare_constants(record, class) { return false }
     let interfaces = c_text(get_u64(record, CLASS_RECORD_INTERFACES))

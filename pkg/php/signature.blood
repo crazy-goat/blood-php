@@ -78,6 +78,20 @@ fn read_name(text: str, namespaces: bool, allowed: u32) -> Result<Named, str> {
     .Ok(Named { name, access })
 }
 
+/// Reads for example "Demo\\Suit" or "Demo\\Suit: string". `access` is the type of the values: IS_LONG, IS_STRING, or 0.
+fn read_enum(text: str) -> Result<Named, str> {
+    let r = reader(text, true)
+    let name = r.word()
+    if name == "" { r.fail("the name is missing") } else { r.check_name(name, true) }
+    let backing = 0u32
+    if r.take(58u8) {
+        let word = r.word()
+        if is_name(word, "int") { backing = IS_LONG.to_u32() } else if is_name(word, "string") { backing = IS_STRING.to_u32() } else { r.fail("the values of an enum are int or string") }
+    }
+    if r.end() is .Some(problem) { return .Err(problem) }
+    .Ok(Named { name, access: backing })
+}
+
 /// Reads the words before a name or a type, such as "final protected". A method or a constant can also have
 /// the name of a modifier.
 priv fn Reader.modifiers(mut r: Reader, allowed: u32) -> u32 {

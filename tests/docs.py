@@ -33,6 +33,7 @@ large = blocks("docs/large-values.md", "blood")
 objects = blocks("docs/objects.md", "blood")
 exceptions = blocks("docs/exceptions.md", "blood")
 inherit = blocks("docs/inheritance.md", "blood")
+enums = blocks("docs/enums.md", "blood")
 head, tail = extension[:last], extension[last:]
 added = (
     '    m.function("demo_double(int n): int", double)\n'
@@ -40,6 +41,7 @@ added = (
     '    m.function("demo_kind(int|string|null v): string", kind)\n'
     + textwrap.indent(large[1] + large[3] + objects[1] + objects[3] + objects[5] + exceptions[1] + exceptions[3], "    ")
     + textwrap.indent('m.class("Demo\\\\WordList", word_list)\n' + inherit[2] + inherit[5] + inherit[6], "    ")
+    + textwrap.indent(enums[1] + enums[3], "    ")
     + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
     + '    m.class("Demo\\\\Ticket", ticket)\n'
@@ -68,6 +70,8 @@ parts = [
     inherit[1],
     inherit[3],
     inherit[4],
+    enums[0],
+    enums[2],
     *blocks("docs/arrays.md", "blood"),
     *blocks("docs/classes.md", "blood"),
 ]
@@ -190,6 +194,46 @@ broken_starts[
         c.static_property("int a")
     }"""
 ] = "class Bad: the property a is static only in the class or only in the parent"
+for line, cause in (
+    ('m.add_enum("Bad: float") { c => c.add_case("A") }', '"Bad: float": the values of an enum are int or string'),
+    ('m.add_enum("Bad") { c => c.add_case_value("A", .Int(1)) }', '"A": the value of the case does not have the type of the enum'),
+    ('m.add_enum("Bad: int") { c => c.add_case("A") }', '"A": the value of the case does not have the type of the enum'),
+    ('m.class("Bad") { c => c.add_case("A") }', '"A": only an enum can have a case'),
+    ('m.add_enum("Bad") { c => c.property("int a") }', '"int a": an enum cannot have a property'),
+    ('m.add_enum("Bad") { c => c.static_property("int a") }', '"int a": an enum cannot have a property'),
+    ('m.add_enum("Bad") { c => c.extends("Exception") }', '"Exception": an enum cannot have a parent'),
+    ('m.add_enum("Bad") { c => c.abstract_method("f(): int") }', '"f(): int": an enum cannot have an abstract method'),
+    ('m.add_enum("Bad") { c => c.implements("Countable") }', "the abstract method count of a parent or an interface is missing"),
+    ('m.add_enum("Bad") { c => c.add_case("Class") }', '"Class": a constant cannot have the name class'),
+    ('m.add_enum("Bad") { c => c.add_case("A B") }', '"A B": unexpected text: B'),
+    ('m.add_enum(": int") { c => c.add_case_value("A", .Int(1)) }', '": int": the name is missing'),
+    ('m.add_enum("Bad") { c => c.implements("Serializable") }', '"Serializable": an enum cannot implement this interface'),
+    ('m.add_enum("Bad") { c => c.implements("\\\\UnitEnum") }', '"\\UnitEnum": an enum cannot implement this interface'),
+    ('m.add_enum("Bad") { c => c.method("__get(string n): int", add) }', '"__get(string n): int": an enum cannot have the method __get'),
+    ('m.add_enum("Bad") { c => c.method("CASES(): int", add) }', '"CASES(): int": an enum cannot have the method CASES'),
+    (
+        'm.add_enum("Bad: int") { c => c.static_method("tryfrom(): int", double) }',
+        '"tryfrom(): int": an enum cannot have the method tryfrom',
+    ),
+):
+    broken_starts[line] = cause if cause.startswith('"Bad: ') or cause.startswith('": ') else f"class Bad: {cause}"
+for kind, first, second, cause in (
+    (": int", 'c.add_case_value("A", .Int(1))', 'c.add_case_value("B", .Int(1))', '"B": the case A has the same value'),
+    (
+        ": string",
+        'c.add_case_value("A", .Str(Vec.new<u8>()))',
+        'c.add_case_value("B", .Str(Vec.new<u8>()))',
+        '"B": the case A has the same value',
+    ),
+    ("", 'c.add_case("A")', 'c.add_case("A")', '"A": the enum already has this case'),
+    ("", 'c.add_case("A")', 'c.constant("A", .Int(1))', '"A": the enum already has this case'),
+):
+    broken_starts[
+        f"""m.add_enum("Bad{kind}") {{ c =>
+        {first}
+        {second}
+    }}"""
+    ] = f"class Bad: {cause}"
 test = r"""
 echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
@@ -210,6 +254,10 @@ test += "$s = new Demo\\Square; $s->side = 3; echo $s->describe(), $s->area(), $
 want = "abababxx 42 [1,4,9] 7 demo_repeat(): Argument #2 ($times) must be greater than or equal to 0 100 1.2 nullstring2[65,66]6[10,20]A"
 want += '6{"0":"a","1":0,"last":true}'
 want += "20200201Ada L13The balance is too low10JsonExceptionT-2gone4102onetwoshape has 5 letters91cm"
+test += (
+    "echo Demo\\Suit::from('H')->label(), demo_other_suit(Demo\\Suit::Hearts)->name, count(Demo\\Direction::cases()), Demo\\Suit::COUNT;"
+)
+want += "the suit HeartsSpades22"
 os.makedirs("pkg/demo")
 try:
     with open("pkg/demo/package.blood", "w", encoding="utf-8") as f:

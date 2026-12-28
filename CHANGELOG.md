@@ -8,6 +8,7 @@
 
 ### Added
 
+- Enums: `m.add_enum`, `c.add_case` and `c.add_case_value`. `php.enum_case` gives a case of any enum.
 - Inheritance and interfaces: `c.extends` for all classes that are not final, `c.implements`, `m.interface`, and `m.depends` for the classes of a different extension.
 - Classes: constants, static properties, `readonly` and `protected`, private and abstract methods, and `final`, `abstract` and `readonly` classes. An exception class can have properties and methods with `c.extends`.
 - Exceptions: `php.throw_new` and `.Throw` throw any exception class, `php.caught` catches an exception of PHP code, and `m.exception` adds an exception class.
