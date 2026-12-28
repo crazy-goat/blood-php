@@ -74,15 +74,15 @@ m.function("demo_dictionary_total(\\Demo\\Dictionary ...$$all): int", dictionary
 
 ## `clone`, `serialize` and `==`
 
-- PHP cannot clone the object. To permit it, use `c.native_with_clone` in place of `c.native`, and make the value of the new object. This code cannot call PHP. If it traps, PHP gets an `Error`, and the old object also loses its value. So check for problems before `clone`, and do not trap in this code.
+- PHP cannot clone the object. To permit it, use `c.native_with_clone` in place of `c.native`, and make the value of the new object. This code cannot call PHP. If it traps, PHP gets an `Error`, and the old object also loses its value. The memory of the value stays in use until the process ends. So check for problems before `clone`, and do not trap in this code.
 
   ```blood
   c.native_with_clone { (words: Words) -> Words => Words { list: words.list.clone() } }
   ```
 
 - PHP cannot serialize the object. To permit it, add the methods `__serialize` and `__unserialize`. `__unserialize` must call `set_native`.
-- `==` and `var_dump` use only the properties. So two objects with different values can be equal for `==`.
+- `==` and `var_dump` use only the properties. So two objects with different values can be equal for `==`. To compare the values, use [`c.compare`](operators.md#comparison).
 
 ## Child classes
 
-A child class, in PHP or in Blood, has the value of its parent and can use the methods of the parent. A child class cannot have a second value. For this reason, a class with a value cannot extend a class of PHP that has its own data, such as `Exception` or `ArrayObject`.
+A child class, in PHP or in Blood, has the value of its parent and can use the methods of the parent. A child class cannot have a second value. Also, a class with a value cannot extend a class of PHP that has its own data, such as `Exception` or `ArrayObject`.

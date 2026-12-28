@@ -9,6 +9,8 @@ const FUNC_MODULE: u64 = 96
 const CLASS_SIZE: u64 = 520
 /// zend_class_entry.info.internal.builtin_functions
 const CLASS_FUNCTIONS: u64 = 504
+/// zend_class_entry.info.internal.module
+const CLASS_MODULE: u64 = 512
 /// zend_class_entry.function_table
 const CLASS_METHODS: u64 = 64
 /// zend_class_entry.properties_info
@@ -28,6 +30,10 @@ const GLOBALS_EXCEPTION: u64 = 936
 const HANDLERS_HAS_PROPERTY: u64 = 72
 /// zend_object_handlers.get_constructor
 const HANDLERS_CONSTRUCTOR: u64 = 120
+/// zend_object_handlers.cast_object, do_operation and compare
+const HANDLERS_CAST: u64 = 136
+const HANDLERS_OPERATION: u64 = 176
+const HANDLERS_COMPARE: u64 = 184
 const HANDLERS_SIZE: u64 = 200
 /// zend_class_entry.create_object and default_object_handlers, or 0 before PHP 8.3
 const CLASS_CREATE: u64 = 384

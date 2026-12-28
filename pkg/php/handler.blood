@@ -1,0 +1,350 @@
+namespace php
+
+// What operators, comparisons and casts do for the objects of a class.
+
+/// An operator of PHP. `$$a += $$b` also uses `Add`, `$$a++` adds 1, and `-$$a` multiplies by -1.
+@derive(Copy, Eq)
+pub enum Operator { Add, Subtract, Multiply, Divide, Modulo, ShiftLeft, ShiftRight, Concat, BitOr, BitAnd, BitXor, Power, BitNot, BoolXor }
+
+/// The result of a comparison. `Unordered` is not equal, not less and not greater. `Default` compares as PHP does
+/// without your code. `Failed` has an error for PHP: `.Error`, `.Throw` or `.Thrown`.
+pub enum Order { Less, Equal, Greater, Unordered, Default, Failed(Value) }
+
+/// The type that PHP needs. For `Number`, give an int or a float.
+@derive(Copy, Eq)
+pub enum Cast { Int, Float, Bool, String, Number }
+
+/// Runs `run` for the operators with an object of the class on the left or on the right side. For `BitNot`, the
+/// right side is `.Null`. PHP limits the types of the result, and an object must be new. With `.None`, PHP does the same as without your code, usually a `TypeError`.
+pub fn Class.operators(mut c: Class, run: (Operator, Data, Data) -> Option<Value>) {
+    if c.task.running {
+        if c.task.function == RUNS_OPERATOR { c.task.result = run(operator_of(c.task.args.int(0)), c.task.args.items[1], c.task.args.items[2]) }
+        return
+    }
+    c.add_handler(HAS_OPERATORS, "operators")
+}
+
+/// Runs `run` for `==`, `<`, `<=>` and similar operators, and for functions such as `sort`. `===` does not use it.
+/// PHP can put the object on the left or on the right side.
+pub fn Class.compare(mut c: Class, run: (Data, Data) -> Order) {
+    if c.task.running {
+        if c.task.function == RUNS_COMPARE {
+            let order = run(c.task.args.items[1], c.task.args.items[2])
+            // PHP has the same number for `Greater` and for `Unordered`. It writes `a > b` as `b < a`.
+            c.task.result = match order {
+                .Less => .Some(.Int(-1)),
+                .Equal => .Some(.Int(0)),
+                .Greater => .Some(.Int(1)),
+                .Unordered => .Some(.Int(1)),
+                .Default => .None,
+                // An int is not an error. Null has the wrong type, so PHP gets an `Error`.
+                .Failed(value) => .Some(if value is .Int(_) { .Null } else { value }),
+            }
+        }
+        return
+    }
+    c.add_handler(HAS_COMPARE, "compare")
+}
+
+/// Runs `run` when PHP converts the object, for example for `(int) $$object` or `if ($$object)`. The result must have
+/// the type in `Cast`. With `.None`, PHP does the same as without your code: `String` calls `__toString`.
+pub fn Class.casts(mut c: Class, run: (Ref, Cast) -> Option<Value>) {
+    if c.task.running {
+        if c.task.function == RUNS_CAST { c.task.result = run(c.task.args.ref(1), cast_of(c.task.args.int(0))) }
+        return
+    }
+    c.add_handler(HAS_CASTS, "casts")
+}
+
+priv fn Class.add_handler(mut c: Class, bit: u64, name: str) {
+    if c.kind == .Interface || c.kind == .Enum { c.fail(name, "only a class can have this") }
+    if c.native & bit != 0 { c.fail(name, "the class already has this") }
+    c.native |= bit
+}
+
+priv fn operator_of(code: i64) -> Operator {
+    let all: Vec<Operator> = [.Add, .Subtract, .Multiply, .Divide, .Modulo, .ShiftLeft, .ShiftRight, .Concat, .BitOr, .BitAnd, .BitXor, .Power, .BitNot]
+    if code == 15 { .BoolXor } else { all[(code - 1).cast_unsigned()] }
+}
+
+priv fn cast_of(code: i64) -> Cast {
+    if code == IS_LONG.to_i64() { return .Int }
+    if code == IS_DOUBLE.to_i64() { return .Float }
+    if code == IS_STRING.to_i64() { return .String }
+    if code == CAST_BOOL { .Bool } else { .Number }
+}
+
+/// _IS_BOOL and _IS_NUMBER.
+const CAST_BOOL: i64 = 18
+const CAST_NUMBER: i64 = 19
+
+/// Bits in Class.native and in CLASS_RECORD_NATIVE.
+const HAS_OPERATORS: u64 = 8
+const HAS_COMPARE: u64 = 16
+const HAS_CASTS: u64 = 32
+const HAS_HANDLERS: u64 = 56
+
+/// In place of the position of a method in a Task.
+const RUNS_OPERATOR: u64 = 18446744073709551612
+const RUNS_COMPARE: u64 = 18446744073709551611
+const RUNS_CAST: u64 = 18446744073709551610
+
+/// `describe` gets this in place of a call, and the address of a block.
+const CALL_HANDLER: u64 = 5
+
+/// The block: a zend_execute_data, so the code can call PHP and keep objects. Then the result, the addresses of the
+/// two operands or 0, the operator or the type, the function for the Task, the record of the class, and the types that
+/// the result can have.
+const BLOCK_RESULT: u64 = 80
+const BLOCK_LEFT: u64 = 96
+const BLOCK_RIGHT: u64 = 104
+const BLOCK_CODE: u64 = 112
+const BLOCK_FUNCTION: u64 = 120
+const BLOCK_RECORD: u64 = 128
+const BLOCK_MASK: u64 = 136
+const BLOCK_SIZE: u64 = 144
+
+/// Space for a zend_function.
+const FUNCTION_SPACE: u64 = 512
+
+/// Three functions that only errors and backtraces show.
+fn handler_functions(class: u64) -> u64 needs { Runtime, Pointers, std.Unsafe } {
+    let out = permanent(3 * FUNCTION_SPACE)
+    let names = ["{operator}", "{compare}", "{cast}"]
+    for i in 0..3 {
+        let at = out + i * FUNCTION_SPACE
+        // ZEND_INTERNAL_FUNCTION
+        std.ffi.MutPtr.from_raw<u8>(at).write(1u8)
+        set_u32(at, FUNC_FLAGS, ACC_PUBLIC | ACC_STATIC)
+        set_u64(at, FUNC_NAME, class_text(names[i]))
+        set_u64(at, FUNC_SCOPE, class)
+        set_u64(at, FUNC_MODULE, get_u64(class, CLASS_MODULE))
+    }
+    out
+}
+
+fn run_handler(block: u64, describe: (mut Module) -> ()) needs { Runtime, Version, Threads, std.Unsafe } {
+    let code = get_u64(block, BLOCK_CODE).to_i64()
+    let function = get_u64(block, BLOCK_FUNCTION)
+    let items = Vec.new<Data>()
+    items.push(.Int(code))
+    for side in [BLOCK_LEFT, BLOCK_RIGHT] {
+        let at = get_u64(block, side)
+        if at == 0 {
+            items.push(.Null)
+            continue
+        }
+        let .Some(value) = read_data(block, at, true, 0) else {
+            throw_error("${function_name(block)}(): An operand $TOO_DEEP")
+            return
+        }
+        items.push(value)
+    }
+    let position = record_position(get_u64(block, BLOCK_RECORD))
+    let m = new_module(Task { running: true, class: position + 1, function, left: position, args: args(items), object: object([]), result: .None })
+    describe(mut m)
+    // The exception from a call to PHP goes to the caller.
+    if has_exception() { return }
+    let .Some(value) = std.mem.replace(mut m.task.result, .None) else { return }
+    let mask = get_u64(block, BLOCK_MASK).to_u32()
+    give_back(block, block + BLOCK_RESULT, value_mask(value) & mask != 0, value)
+}
+
+/// The types that the optimizer of PHP expects from an operator with an object (binary_op_result_type in
+/// zend_inference.c). PHP does not check them, and the JIT compiler damages the memory after a different type.
+priv fn operator_mask(code: i64, left: u64, right: u64, in_place: bool) -> u32 needs { std.Unsafe } {
+    let common = MAY_BE_OBJECT | MAY_BE_FALSE
+    match operator_of(code) {
+        .Concat => MAY_BE_STRING,
+        .BoolXor => MAY_BE_BOOL,
+        .BitNot => MAY_BE_OBJECT | MAY_BE_LONG,
+        .Modulo | .ShiftLeft | .ShiftRight | .BitOr | .BitAnd | .BitXor => common | MAY_BE_LONG,
+        .Add | .Subtract | .Multiply | .Divide | .Power => {
+            // `$a++` is the same call as `$a += 1`, but PHP expects an object.
+            let one = get_u8(right, ZVAL_TYPE) == IS_LONG && get_u64(right, 0) == 1
+            if in_place && one && (code == 1 || code == 2) { return MAY_BE_OBJECT }
+            if get_u8(left, ZVAL_TYPE) == IS_DOUBLE || get_u8(right, ZVAL_TYPE) == IS_DOUBLE { return common | MAY_BE_DOUBLE }
+            common | MAY_BE_LONG | MAY_BE_DOUBLE
+        }
+    }
+}
+
+priv fn cast_mask(code: i64) -> u32 {
+    if code == CAST_BOOL { return MAY_BE_BOOL }
+    if code == CAST_NUMBER { return MAY_BE_LONG | MAY_BE_DOUBLE }
+    1u32 << code.to_u32()
+}
+
+/// Runs the code of the class at `record`. The type of the result is 0 after an exception, or if the code gives
+/// no result. `mask` has the types that the result can have.
+priv fn call_handler(record: u64, function: u64, code: i64, left: u64, right: u64, mask: u32) -> Zval needs { Runtime, Threads, std.Unsafe } {
+    let globals = executor_globals()
+    let block = Runtime.emalloc(std.ffi.CSize.from_u64(BLOCK_SIZE)).raw()
+    for i in 0..BLOCK_SIZE / 8 { set_u64(block, i * 8, 0) }
+    set_u64(block, CALL_FUNC, get_u64(record, CLASS_RECORD_CALLS) + (RUNS_OPERATOR - function) * FUNCTION_SPACE)
+    let before = get_u64(globals, GLOBALS_CALL)
+    set_u64(block, CALL_PREVIOUS, before)
+    set_u64(block, BLOCK_LEFT, left)
+    set_u64(block, BLOCK_RIGHT, right)
+    set_u64(block, BLOCK_CODE, code.cast_unsigned())
+    set_u64(block, BLOCK_FUNCTION, function)
+    set_u64(block, BLOCK_RECORD, record)
+    set_u64(block, BLOCK_MASK, mask.to_u64())
+    set_u64(globals, GLOBALS_CALL, block)
+    if Runtime.describe(CALL_HANDLER, block) == 0 {
+        throw_error("${function_name(block)}(): Blood ${c_text(Runtime.trap_message().raw())}")
+    }
+    let out = std.ffi.Ptr.from_raw<Zval>(block + BLOCK_RESULT).read()
+    let held = get_u64(block, CALL_HELD)
+    if held != 0 {
+        let array = Zval { value: held, type_: IS_ARRAY_EX, extra: 0 }
+        Runtime.release(mut array)
+    }
+    // The JIT compiler destroys the object from an operator without a look at its counter.
+    if function == RUNS_OPERATOR && out.type_ & 255u32 == IS_OBJECT.to_u32() && !has_exception() {
+        if get_u32(out.value, 0) != 1u32 { throw_error("${function_name(block)}(): The result must be a new object") }
+    }
+    set_u64(globals, GLOBALS_CALL, before)
+    Runtime.efree(std.ffi.Ptr.from_raw<u8>(block))
+    if has_exception() {
+        Runtime.release(mut out)
+        out = Zval { value: 0, type_: 0, extra: 0 }
+        // The running PHP code did not see the exception, because the block was the current call.
+        Runtime.throw_again(.None)
+    }
+    out
+}
+
+/// The record of the class of the object in the zval at `at` that has the code for `bit`, or 0.
+priv fn operand_record(at: u64, bit: u64) -> u64 needs { Runtime, std.Unsafe } {
+    if at == 0 { return 0 }
+    if get_u8(at, ZVAL_TYPE) != IS_OBJECT { return 0 }
+    record_with(get_u64(get_u64(at, 0), OBJECT_CLASS), bit)
+}
+
+/// Keeps the operands while the code of the class runs, because that code can call PHP, and PHP can change the
+/// variables. Gives the address of two zvals. `right` can be 0.
+priv fn keep_operands(left: u64, right: u64) -> u64 needs { Runtime, std.Unsafe } {
+    let out = Runtime.emalloc(std.ffi.CSize.from_u64(2 * ZVAL_SIZE)).raw()
+    set_u64(out, ZVAL_SIZE, 0)
+    set_u64(out, ZVAL_SIZE + ZVAL_TYPE, 0)
+    for i in 0..2 {
+        let from = if i == 0 { left } else { right }
+        if from == 0 { continue }
+        let value = std.ffi.Ptr.from_raw<Zval>(from).read()
+        add_owner(value)
+        set_u64(out + i * ZVAL_SIZE, 0, value.value)
+        set_u32(out + i * ZVAL_SIZE, ZVAL_TYPE, value.type_)
+    }
+    out
+}
+
+priv fn drop_operands(held: u64) needs { Runtime, std.Unsafe } {
+    let left = std.ffi.Ptr.from_raw<Zval>(held).read()
+    let right = std.ffi.Ptr.from_raw<Zval>(held + ZVAL_SIZE).read()
+    Runtime.efree(std.ffi.Ptr.from_raw<u8>(held))
+    // This can run a destructor.
+    Runtime.release(mut left)
+    Runtime.release(mut right)
+}
+
+/// Asks the class of the left operand, and then the class of the right one.
+priv fn call_operands(bit: u64, function: u64, code: i64, left: u64, right: u64, mask: u32) -> Zval needs { Runtime, Threads, std.Unsafe } {
+    let first = operand_record(left, bit)
+    if first != 0 {
+        let out = call_handler(first, function, code, left, right, mask)
+        if out.type_ != 0u32 || has_exception() { return out }
+    }
+    let second = operand_record(right, bit)
+    if second == 0 || second == first { return Zval { value: 0, type_: 0, extra: 0 } }
+    call_handler(second, function, code, left, right, mask)
+}
+
+/// `$a++` comes as `$a += 1`.
+priv fn is_one(at: u64) -> bool needs { std.Unsafe } { at != 0 && get_u8(at, ZVAL_TYPE) == IS_LONG && get_i64(at, 0) == 1 }
+
+/// Gives 0, or -1 if PHP must continue without the class.
+@c_fn("php_ext_operator")
+fn operator_entry(code: u8, result: std.ffi.MutPtr<u8>, left: std.ffi.Ptr<u8>, right: Option<std.ffi.Ptr<u8>>) -> i32 {
+    provide { Runtime, Threads, std.Unsafe } {
+        let other = if right is .Some(r) { r.raw() } else { 0 }
+        let mask = operator_mask(code.to_i64(), left.raw(), other, result.raw() == left.raw())
+        let held = keep_operands(left.raw(), other)
+        let made = call_operands(HAS_OPERATORS, RUNS_OPERATOR, code.to_i64(), held, if other == 0 { 0 } else { held + ZVAL_SIZE }, mask)
+        drop_operands(held)
+        if has_exception() {
+            // The exception can come from a destructor of an operand, after the code gave a result.
+            Runtime.release(mut made)
+            // `$a += $b` keeps the old value.
+            if result.raw() != left.raw() { set_u32(result.raw(), ZVAL_TYPE, 0u32) }
+            return 0
+        }
+        if made.type_ == 0u32 {
+            // For `$a++`, PHP uses the variable as an object again, without a look at its type.
+            if result.raw() == left.raw() && is_one(other) && get_u8(left.raw(), ZVAL_TYPE) != IS_OBJECT {
+                throw_error("The object went away during its operator")
+                return 0
+            }
+            return -1
+        }
+        // `$a += $b` writes to the left operand.
+        let old = std.ffi.Ptr.from_raw<Zval>(left.raw()).read()
+        set_u64(result.raw(), 0, made.value)
+        set_u32(result.raw(), ZVAL_TYPE, made.type_)
+        if result.raw() == left.raw() { Runtime.release(mut old) }
+        0
+    }
+}
+
+@c_fn("php_ext_compare")
+fn compare_entry(left: std.ffi.Ptr<u8>, right: std.ffi.Ptr<u8>) -> i32 {
+    provide { Runtime, Threads, std.Unsafe } {
+        let held = keep_operands(left.raw(), right.raw())
+        let made = call_operands(HAS_COMPARE, RUNS_COMPARE, 0, held, held + ZVAL_SIZE, MAY_BE_LONG)
+        let out: i32 = 1
+        if !has_exception() {
+            out = if made.type_ == 0u32 { Runtime.compare_objects(std.ffi.Ptr.from_raw<u8>(held), std.ffi.Ptr.from_raw<u8>(held + ZVAL_SIZE)) } else { made.value.cast_signed().to_i32() }
+        }
+        drop_operands(held)
+        out
+    }
+}
+
+@c_fn("php_ext_cast")
+fn cast_entry(object: std.ffi.Ptr<u8>, result: std.ffi.MutPtr<u8>, code: i32) -> i32 {
+    provide { Runtime, Threads, std.Unsafe } {
+        let record = record_with(get_u64(object.raw(), OBJECT_CLASS), HAS_CASTS)
+        let known = code == IS_LONG.to_i32() || code == IS_DOUBLE.to_i32() || code == IS_STRING.to_i32() || code.to_i64() == CAST_BOOL || code.to_i64() == CAST_NUMBER
+        if record == 0 || !known { return Runtime.cast_object(object, result, code) }
+        let this = Runtime.emalloc(std.ffi.CSize.from_u64(ZVAL_SIZE)).raw()
+        set_u64(this, 0, object.raw())
+        set_u64(this, ZVAL_TYPE, IS_OBJECT_EX.to_u64())
+        let before = get_u32(object.raw(), 0)
+        let held = keep_operands(this, 0)
+        Runtime.efree(std.ffi.Ptr.from_raw<u8>(this))
+        let made = call_handler(record, RUNS_CAST, code.to_i64(), held, 0, cast_mask(code.to_i64()))
+        let status: i32 = 0
+        if made.type_ == 0u32 && !has_exception() {
+            // If this fails, PHP takes the class name for its message from the variable.
+            status = Runtime.cast_object(object, result, code)
+            if status != 0 && get_u32(object.raw(), 0) <= before && !has_exception() {
+                throw_error("The object of the class ${class_name(get_u64(object.raw(), OBJECT_CLASS))} went away during its conversion")
+            }
+            // The result of PHP can be a string, which must go after an exception from a destructor.
+            if status == 0 && !has_exception() { made = std.ffi.Ptr.from_raw<Zval>(result.raw()).read() }
+        }
+        drop_operands(held)
+        if has_exception() {
+            Runtime.release(mut made)
+            set_u64(result.raw(), 0, 0)
+            // For the other types, PHP would show a warning after -1.
+            if code == IS_STRING.to_i32() { return -1 }
+            set_u32(result.raw(), ZVAL_TYPE, if code.to_i64() == CAST_BOOL { IS_FALSE.to_u32() } else if code == IS_DOUBLE.to_i32() { IS_DOUBLE.to_u32() } else { IS_LONG.to_u32() })
+            return 0
+        }
+        if made.type_ == 0u32 { return status }
+        set_u64(result.raw(), 0, made.value)
+        set_u32(result.raw(), ZVAL_TYPE, made.type_)
+        0
+    }
+}

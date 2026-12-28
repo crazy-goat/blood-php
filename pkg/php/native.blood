@@ -37,8 +37,8 @@ pub fn Class.native_with_clone<T: std.Storable>(mut c: Class, copy_value: (T) ->
 
 priv fn Class.add_native(mut c: Class, native: u64) {
     if c.kind == .Interface || c.kind == .Enum { c.fail("native", "only a class can have a native value") }
-    if c.native != 0 { c.fail("native", "the class already has a native value") }
-    c.native = native
+    if c.native & NATIVE != 0 { c.fail("native", "the class already has a native value") }
+    c.native |= native
 }
 
 priv fn Class.free_native<T: std.Storable>(mut c: Class) {
@@ -162,25 +162,38 @@ fn is_native_call(call: u64) -> bool { call == CALL_FREE || call == CALL_COPY }
 
 /// Address of the box address of the object, or 0 if the class has no native value from this extension.
 fn native_slot(object: u64) -> u64 needs { Runtime, std.Unsafe } {
-    if get_u64(get_u64(object, OBJECT_CLASS), CLASS_CREATE) == Runtime.create_object().raw() { object - NATIVE_SIZE } else { 0 }
+    if record_with(get_u64(object, OBJECT_CLASS), NATIVE) == 0 { 0 } else { object - NATIVE_SIZE }
 }
 
-/// The class of the extension that `class` has its native value from.
-priv fn native_class(class: u64) -> u64 needs { Runtime, std.Unsafe } {
-    let out = class
-    loop {
-        let parent = get_u64(out, CLASS_PARENT)
-        if parent == 0 { return out }
-        if get_u64(parent, CLASS_CREATE) != Runtime.create_object().raw() { return out }
-        out = parent
+/// The class record with one of the bits, of `class` or of the nearest parent in this extension. Gives 0 if
+/// there is none.
+fn record_with(class: u64, bits: u64) -> u64 needs { Runtime, std.Unsafe } {
+    let create = Runtime.create_object().raw()
+    if get_u64(class, CLASS_CREATE) != create { return 0 }
+    // The first class with the function of this extension is from this extension.
+    let first = class
+    let parent = get_u64(first, CLASS_PARENT)
+    while parent != 0 && get_u64(parent, CLASS_CREATE) == create {
+        first = parent
+        parent = get_u64(first, CLASS_PARENT)
     }
-    out
+    let module = get_u64(first, CLASS_MODULE)
+    let records = get_u64(get_u64(module, MODULE_FUNCTIONS) - HEADER_SIZE, 0)
+    let at = class
+    loop {
+        // A class in PHP code, or from a different extension, has no record here.
+        if get_u8(at, 0) == INTERNAL_CLASS && get_u64(at, CLASS_MODULE) == module {
+            let record = records + get_u64(get_u64(at, CLASS_FUNCTIONS) - HEADER_SIZE, HEADER_CLASS) * CLASS_RECORD_SIZE
+            if get_u64(record, CLASS_RECORD_NATIVE) & bits != 0 { return record }
+        }
+        if at == first { return 0 }
+        at = get_u64(at, CLASS_PARENT)
+    }
+    0
 }
 
-/// The header of the function table of the class that has the native value.
-priv fn native_header(object: u64) -> u64 needs { Runtime, std.Unsafe } {
-    get_u64(native_class(get_u64(object, OBJECT_CLASS)), CLASS_FUNCTIONS) - HEADER_SIZE
-}
+/// The position of the class of the record.
+fn record_position(record: u64) -> u64 needs { std.Unsafe } { get_u64(get_u64(record, CLASS_RECORD_FUNCTIONS) - HEADER_SIZE, HEADER_CLASS) }
 
 /// Whether a method can run although the object has no value. For `run`.
 fn needs_no_native(name: str) -> bool { is_name(name, "__construct") || is_name(name, "__unserialize") }
@@ -189,27 +202,38 @@ fn run_native(call: u64, at: u64, describe: (mut Module) -> ()) needs { Runtime,
     let slot = at - NATIVE_SIZE
     let this = object([])
     this.native = get_u64(slot, if call == CALL_FREE { 0 } else { NATIVE_SOURCE })
-    let position = get_u64(native_header(at), HEADER_CLASS)
+    let position = record_position(record_with(get_u64(at, OBJECT_CLASS), NATIVE))
     let function = if call == CALL_FREE { FREES_NATIVE } else { COPIES_NATIVE }
     let m = new_module(Task { running: true, class: position + 1, function, left: position, args: args([]), object: this, result: .None })
     describe(mut m)
     if call == CALL_COPY { set_u64(slot, 0, m.task.object.native) }
 }
 
-/// Prepares the class for its native value. Children take this from the class. False after a message about a problem.
-fn register_native(record: u64, class: u64) -> bool needs { Runtime, std.Unsafe } {
+/// Prepares the class for its native value and its operators, comparisons and casts. Children take this from the class. False after a message about a problem.
+fn register_native(record: u64, class: u64) -> bool needs { Runtime, Pointers, std.Unsafe } {
     let native = get_u64(record, CLASS_RECORD_NATIVE)
-    if native == 0 { return true }
-    if get_u64(class, CLASS_CREATE) != 0 { return refuse_class(record, "the parent ${c_text(get_u64(record, CLASS_RECORD_PARENT))} already has its own data, so the class cannot have a native value") }
+    if native & (NATIVE | HAS_HANDLERS) == 0 { return true }
+    let parent = get_u64(class, CLASS_PARENT)
+    let parent_record = if parent == 0 { 0 } else { record_with(parent, NATIVE | HAS_HANDLERS) }
+    if get_u64(class, CLASS_CREATE) != 0 && parent_record == 0 { return refuse_class(record, "the parent ${c_text(get_u64(record, CLASS_RECORD_PARENT))} has its own data, so the class cannot have a native value, operators, compare or casts") }
+    if native & NATIVE != 0 && parent_record != 0 && record_with(parent, NATIVE) != 0 { return refuse_class(record, "the parent ${c_text(get_u64(record, CLASS_RECORD_PARENT))} already has a native value") }
     let handlers = permanent(HANDLERS_SIZE)
-    for i in 0..HANDLERS_SIZE / 8 { set_u64(handlers, i * 8, get_u64(Runtime.object_handlers().raw(), i * 8)) }
+    let from = if parent_record == 0 { Runtime.object_handlers().raw() } else { get_u64(parent_record, CLASS_RECORD_HANDLERS) }
+    for i in 0..HANDLERS_SIZE / 8 { set_u64(handlers, i * 8, get_u64(from, i * 8)) }
     set_u64(handlers, 0, NATIVE_SIZE)
     set_u64(handlers, HANDLERS_FREE, Runtime.free_object().raw())
-    set_u64(handlers, HANDLERS_CLONE, if native & NATIVE_CLONE != 0 { Runtime.clone_object().raw() } else { 0 })
-    set_u64(get_u64(record, CLASS_RECORD_FUNCTIONS) - HEADER_SIZE, HEADER_HANDLERS, handlers)
+    // Also an object without a native value has the memory before it.
+    if parent_record == 0 || native & NATIVE != 0 {
+        set_u64(handlers, HANDLERS_CLONE, if native & NATIVE == 0 || native & NATIVE_CLONE != 0 { Runtime.clone_object().raw() } else { 0 })
+    }
+    if native & HAS_OPERATORS != 0 { set_u64(handlers, HANDLERS_OPERATION, Runtime.operator().raw()) }
+    if native & HAS_COMPARE != 0 { set_u64(handlers, HANDLERS_COMPARE, Runtime.compare().raw()) }
+    if native & HAS_CASTS != 0 { set_u64(handlers, HANDLERS_CAST, Runtime.cast().raw()) }
+    if native & HAS_HANDLERS != 0 { set_u64(record, CLASS_RECORD_CALLS, handler_functions(class)) }
+    set_u64(record, CLASS_RECORD_HANDLERS, handlers)
     set_u64(class, CLASS_CREATE, Runtime.create_object().raw())
     if CLASS_HANDLERS != 0 { set_u64(class, CLASS_HANDLERS, handlers) }
-    if native & NATIVE_SERIALIZE == 0 { set_u32(class, CLASS_FLAGS, get_u32(class, CLASS_FLAGS) | ACC_NOT_SERIALIZABLE) }
+    if native & NATIVE != 0 && native & NATIVE_SERIALIZE == 0 { set_u32(class, CLASS_FLAGS, get_u32(class, CLASS_FLAGS) | ACC_NOT_SERIALIZABLE) }
     true
 }
 
@@ -222,7 +246,7 @@ priv fn new_native_object(class: u64) -> u64 needs { Runtime, std.Unsafe } {
     let object = block + NATIVE_SIZE
     Runtime.start_object(std.ffi.Ptr.from_raw<u8>(object), std.ffi.Ptr.from_raw<u8>(class))
     Runtime.start_properties(std.ffi.Ptr.from_raw<u8>(object), std.ffi.Ptr.from_raw<u8>(class))
-    set_u64(object, OBJECT_HANDLERS, get_u64(native_header(object), HEADER_HANDLERS))
+    set_u64(object, OBJECT_HANDLERS, get_u64(record_with(class, NATIVE | HAS_HANDLERS), CLASS_RECORD_HANDLERS))
     object
 }
 

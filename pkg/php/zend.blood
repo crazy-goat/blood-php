@@ -174,8 +174,6 @@ const HEADER_SETTING_COUNT: u64 = 40
 const HEADER_ROWS: u64 = 48
 const HEADER_ROW_COUNT: u64 = 56
 const HEADER_HOOKS: u64 = 64
-/// For a class with a native value: its zend_object_handlers.
-const HEADER_HANDLERS: u64 = 72
 
 /// A property: address and length of the name, type and access flags.
 const PROPERTY_SIZE: u64 = 40
@@ -188,7 +186,7 @@ const PROPERTY_CLASSES: u64 = 24
 const PROPERTY_PLACE: u64 = 32
 
 /// A class: address and length of the name, and its function table.
-const CLASS_RECORD_SIZE: u64 = 112
+const CLASS_RECORD_SIZE: u64 = 128
 const CLASS_RECORD_LEN: u64 = 8
 const CLASS_RECORD_FUNCTIONS: u64 = 16
 /// Address of the name of the parent, or 0.
@@ -207,6 +205,11 @@ const CLASS_RECORD_CASES: u64 = 88
 const CLASS_RECORD_CASE_COUNT: u64 = 96
 /// Bits such as NATIVE.
 const CLASS_RECORD_NATIVE: u64 = 104
+/// Addresses of the zend_object_handlers, and of the three functions from handler_functions, or 0.
+const CLASS_RECORD_HANDLERS: u64 = 112
+const CLASS_RECORD_CALLS: u64 = 120
+/// ZEND_INTERNAL_CLASS
+const INTERNAL_CLASS: u8 = 1u8
 /// IS_INTERFACE, IS_EXCEPTION, IS_ENUM, or 0 for a different class.
 const CLASS_RECORD_KIND: u64 = 72
 const IS_INTERFACE: u64 = 1
@@ -364,6 +367,17 @@ pub extern service Runtime {
     @c_symbol("php_ext_clone_object")
     fn clone_object() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8>>;
 
+    @c_symbol("php_ext_operator")
+    fn operator() -> std.ffi.CFn<fn(u8, std.ffi.MutPtr<u8>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>) -> i32>;
+    @c_symbol("php_ext_compare")
+    fn compare() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>) -> i32>;
+    @c_symbol("php_ext_cast")
+    fn cast() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.MutPtr<u8>, i32) -> i32>;
+    fn compare_objects(left: std.ffi.Ptr<u8>, right: std.ffi.Ptr<u8>) -> i32 = "zend_std_compare_objects";
+    fn cast_object(object: std.ffi.Ptr<u8>, result: std.ffi.MutPtr<u8>, code: i32) -> i32 = "zend_std_cast_object_tostring";
+    /// With `.None`, the running PHP code goes to its `catch` for the current exception.
+    fn throw_again(exception: Option<std.ffi.Ptr<u8>>) = "zend_throw_exception_internal";
+
     @c_symbol("php_ext_call")
     fn entry() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.MutPtr<u8>) -> ()>;
     /// The entry function of the extension, which calls `run`. A trap stops there and gives 0.
@@ -456,6 +470,10 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     }
     if call == CALL_HOOK {
         run_hook(ret, describe)
+        return 1
+    }
+    if call == CALL_HANDLER {
+        run_handler(ret, describe)
         return 1
     }
     if is_native_call(call) {
@@ -762,7 +780,7 @@ priv fn null_arg(ex: u64, info: u64, mask: u32, num: u32) -> Option<Data> needs 
 }
 
 /// The name of the running function, with its class.
-priv fn function_name(ex: u64) -> str needs { Runtime, std.Unsafe } {
+fn function_name(ex: u64) -> str needs { Runtime, std.Unsafe } {
     let func = get_u64(ex, CALL_FUNC)
     let name = std.text.from_utf8_lossy(string_bytes(get_u64(func, FUNC_NAME)).view_of())
     let class = get_u64(func, FUNC_SCOPE)
@@ -958,7 +976,7 @@ fn read_bytes(from: u64, len: u64) -> Vec<u8> needs { Runtime, std.Unsafe } {
 }
 
 /// Writes `value` to the result zval, or throws. `fits` is false if it does not agree with the result type.
-priv fn give_back(ex: u64, ret: u64, fits: bool, value: Value) needs { Runtime, std.Unsafe } {
+fn give_back(ex: u64, ret: u64, fits: bool, value: Value) needs { Runtime, std.Unsafe } {
     match value {
         .BadArg { arg, message } => {
             let format = c_format(message)
@@ -1028,7 +1046,7 @@ priv fn value_mask_of(value: Data) -> u32 {
 }
 
 /// The declared types that `value` agrees with.
-priv fn value_mask(value: Value) -> u32 {
+fn value_mask(value: Value) -> u32 {
     match value {
         .Null => MAY_BE_NULL | MAY_BE_VOID,
         .Int(_) => MAY_BE_LONG,
@@ -1505,7 +1523,7 @@ priv fn property_type(mask: u32, classes: u64) -> ZendType needs { Runtime, Poin
     ZendType { class: list, mask: (mask ^ TYPE_NAME) | TYPE_UNION, extra: 0 }
 }
 
-priv fn class_text(name: str) -> u64 needs { Runtime, Pointers, std.Unsafe } {
+fn class_text(name: str) -> u64 needs { Runtime, Pointers, std.Unsafe } {
     interned_string(permanent_text(name), name.len())
 }
 

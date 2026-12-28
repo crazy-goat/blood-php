@@ -65,6 +65,7 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     settings(mut m)
     lifecycle(mut m)
     native(mut m)
+    handlers(mut m)
     m.constant("TYPES_INT", .Int(std.i64.MIN))
     m.constant("TYPES_FLOAT", .Float(-0.5))
     m.constant("TYPES_TRUE", .Bool(true))

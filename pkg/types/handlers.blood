@@ -1,0 +1,144 @@
+namespace types
+
+/// For tests/operators.php and tests/handlers.php. tests/oracle/oracle.c has the class Types\Amount in C.
+fn handlers(mut m: php.Module) needs { php.Php } {
+    m.class("Types\\Amount", amount)
+    // For tests/handlers.php.
+    m.class("Types\\Odd", odd)
+    m.class("Types\\OddChild") { c =>
+        c.extends("Types\\Odd")
+        c.native<Other>()
+        c.compare { left, right => if left is .Ref(_) && right is .Ref(_) { .Equal } else { .Default } }
+        c.method("__construct(string mode, int n = 0)") { this, args =>
+            this.set(0, copy(args.items[0]))
+            this.set_native(Other { number: args.int(1) })
+            .Null
+        }
+        c.method("number(): int") { this, _args => .Int(this.with_native { (mut o: Other) -> i64 => o.number }) }
+        c.property("string mode = ''")
+    }
+    m.class("Types\\Total") { c =>
+        // A Blood value with operators, and no compare or casts.
+        c.native_with_clone { (o: Other) -> Other => Other { number: o.number } }
+        c.method("__construct(int n)") { this, args =>
+            this.set_native(Other { number: args.int(0) })
+            .Null
+        }
+        c.method("number(): int") { this, _args => .Int(this.with_native { (mut o: Other) -> i64 => o.number }) }
+        c.operators { op, left, right =>
+            if op != .Add { return .None }
+            let .Some(a) = total_of(left) else { return .Some(.Thrown) }
+            let .Some(b) = total_of(right) else { return .Some(.Thrown) }
+            let .Some(made) = php.new_object("Types\\Total", [.Int(a + b)]) else { return .Some(.Thrown) }
+            .Some(.Ref(made))
+        }
+    }
+}
+
+fn total_of(value: php.Data) -> Option<i64> needs { php.Php } {
+    if value is .Int(n) { return .Some(n) }
+    value.ref().with_native { (mut o: Other) -> i64 => o.number }
+}
+
+fn amount(mut c: php.Class) needs { php.Php } {
+    c.property("int n = 0")
+    c.method("__construct(int n)") { this, args =>
+        this.set(0, .Int(args.int(0)))
+        .Null
+    }
+    c.operators(amount_operator)
+    c.compare { left, right =>
+        if left is .Null || right is .Null { return .Unordered }
+        let .Some(a) = amount_side(left) else { return .Default }
+        let .Some(b) = amount_side(right) else { return .Default }
+        if a < b { .Less } else if a > b { .Greater } else { .Equal }
+    }
+    c.casts { this, to =>
+        let .Some(n) = amount_side(.Ref(this)) else { return .None }
+        match to {
+            .Int => .Some(.Int(n)),
+            .Number => .Some(.Int(n)),
+            .Float => .Some(.Float(n.to_f64() + 0.5)),
+            .Bool => .Some(.Bool(n > 0)),
+            .String => if n < 0 { .None } else { .Some(.Str(std.bytes.of_str("#$n"))) },
+        }
+    }
+}
+
+fn amount_side(value: php.Data) -> Option<i64> needs { php.Php } {
+    if value is .Int(n) { return .Some(n) }
+    let .Ref(object) = value else { return .None }
+    if !object.is_a("Types\\Amount") { return .None }
+    let .Some(n) = object.property("n") else { return .None }
+    .Some(n.int())
+}
+
+fn amount_operator(op: php.Operator, left: php.Data, right: php.Data) -> Option<php.Value> needs { php.Php } {
+    let .Some(x) = amount_side(left) else { return .None }
+    let y: i64 = 0
+    if op != .BitNot {
+        let .Some(n) = amount_side(right) else { return .None }
+        y = n
+    }
+    let n = match op {
+        .Add => x + y,
+        .Subtract => x - y,
+        .Multiply => x * y,
+        .Divide => { return .None }
+        .Modulo => {
+            if y == 0 { return .Some(php.throw_new("DivisionByZeroError", "no zero")) }
+            x % y
+        }
+        .ShiftLeft => x * 2 + y,
+        .ShiftRight => x / 2 - y,
+        .Concat => { return .Some(.Str(std.bytes.of_str("$x~$y"))) }
+        .BitOr => x | y,
+        .BitAnd => x & y,
+        .BitXor => x ^ y,
+        .Power => x * 100 + y,
+        .BitNot => -x - 1,
+        .BoolXor => { return .Some(.Bool((x != 0) != (y != 0))) }
+    }
+    let .Some(made) = php.new_object("Types\\Amount", [.Int(n)]) else { return .Some(.Thrown) }
+    .Some(.Ref(made))
+}
+
+/// Each problem that the code of a class can have. The property `mode` selects it.
+fn odd(mut c: php.Class) needs { php.Php } {
+    c.property("private string name = 'odd'")
+    c.property("mixed what = ''")
+    c.method("__construct(mixed what)") { this, args =>
+        this.set(1, copy(args.items[0]))
+        .Null
+    }
+    c.operators { _op, left, right => odd_result(left, right) }
+    c.compare { left, right =>
+        let .Some(value) = odd_result(left, right) else { return .Default }
+        if value is .Bool(_) { return .Failed(.Int(0)) }
+        if value is .Int(_) { .Greater } else { .Failed(value) }
+    }
+    c.casts { this, _to => odd_result(.Ref(this), .Null) }
+}
+
+fn odd_result(left: php.Data, right: php.Data) -> Option<php.Value> needs { php.Php } {
+    let side = right
+    if left is .Ref(o) { if o.is_a("Types\\Odd") { side = left } }
+    let object = side.ref()
+    let .Some(what) = object.property("what") else { return .Some(.Thrown) }
+    if what is .Ref(_) {
+        // A closure from the test.
+        let .Some(out) = php.call("call_user_func", [copy(what), copy(left), copy(right)]) else { return .Some(.Thrown) }
+        if out is .Str(text) { if text_of(text.view_of()) == "no result" { return .None } }
+        return .Some(result(.Some(out)))
+    }
+    let mode = text_of(what.bytes())
+    assert mode != "trap"
+    if mode == "none" { return .None }
+    if mode == "error" { return .Some(.Error("refused")) }
+    if mode == "array" { return .Some(.Array(php.Array.new())) }
+    if mode == "null" { return .Some(.Null) }
+    // The code is inside the class for private properties.
+    let .Some(name) = object.property("name") else { return .Some(.Thrown) }
+    if mode == "name" { return .Some(.Str(name.bytes().to_vec())) }
+    .Some(.Int(5))
+}
