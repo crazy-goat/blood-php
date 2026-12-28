@@ -4,6 +4,7 @@
 
 ### Added
 
+- Exceptions: `php.throw_new` and `.Throw` throw any exception class, `php.caught` catches an exception of PHP code, and `m.exception` adds an exception class.
 - Objects and resources: arguments, results, elements and properties. Blood can read and change properties, call methods, check classes and make objects with `php.new_object`.
 - The types `object`, `iterable`, `self`, `static` and class names in signatures.
 - `this.object()` gives the object of a method.

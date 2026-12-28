@@ -31,12 +31,13 @@ extension = extension.replace("fn describe(mut m: php.Module)", "fn describe(mut
 last = extension.index("\n}", extension.index("fn describe")) + 1
 large = blocks("docs/large-values.md", "blood")
 objects = blocks("docs/objects.md", "blood")
+exceptions = blocks("docs/exceptions.md", "blood")
 head, tail = extension[:last], extension[last:]
 added = (
     '    m.function("demo_double(int n): int", double)\n'
     '    m.function("demo_squares(array a): array", squares)\n'
     '    m.function("demo_kind(int|string|null v): string", kind)\n'
-    + textwrap.indent(large[1] + large[3] + objects[1] + objects[3] + objects[5], "    ")
+    + textwrap.indent(large[1] + large[3] + objects[1] + objects[3] + objects[5] + exceptions[1] + exceptions[3], "    ")
     + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
     + textwrap.indent(blocks("docs/constants.md", "blood")[0], "    ")
@@ -57,11 +58,16 @@ parts = [
     objects[0],
     objects[2],
     objects[4],
+    exceptions[0],
+    exceptions[2],
     *blocks("docs/arrays.md", "blood"),
     *blocks("docs/classes.md", "blood"),
 ]
 # A mistake in the description must stop PHP with a message. The first two messages are in the documentation.
 broken_starts = {
+    'm.exception("Demo\\\\Bad", "No\\\\Parent")': '"Demo\\Bad": PHP has no exception class No\\Parent that a class can extend',
+    'm.exception("Bad", "Throwable")': '"Bad": PHP has no exception class Throwable that a class can extend',
+    'm.exception("Bad", "stdClass")': '"Bad": PHP has no exception class stdClass that a class can extend',
     'm.function("demo_repeat(strin text): string", repeat)': (
         '"demo_repeat(strin text): string": the package does not know the type strin here; for a class, write \\strin'
     ),
@@ -82,9 +88,11 @@ test += "echo json_encode(demo_map(fn($x) => $x * 10, [1, 2])), demo_upper('a');
 test += "echo demo_total([1, 2, 3]), json_encode(demo_words(['a'], 1));"
 test += "$u = (object) ['first' => 'Ada', 'last' => 'L'];"
 test += "echo demo_next_day(demo_date('2020-01-31'))->format('Ymd'), demo_full_name($u), $u->greeted;"
+test += "echo demo_withdraw(5, 2); try { demo_withdraw(1, 2); } catch (Demo\\NoMoney $e) { echo $e->getMessage(); }"
+test += "try { demo_read_config('{'); } catch (InvalidArgumentException $e) { echo $e->getCode(), get_class($e->getPrevious()); }"
 want = "abababxx 42 [1,4,9] 7 demo_repeat(): Argument #2 ($times) must be greater than or equal to 0 100 1.2 nullstring2[65,66]6[10,20]A"
 want += '6{"0":"a","1":0,"last":true}'
-want += "20200201Ada L1"
+want += "20200201Ada L13The balance is too low10JsonException"
 os.makedirs("pkg/demo")
 try:
     with open("pkg/demo/package.blood", "w", encoding="utf-8") as f:

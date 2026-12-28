@@ -103,7 +103,7 @@ same('method as a callable', [Types\method_of($o, 'add')(1, 2), Types\method_of(
 same('date', Types\invoke(new DateTime('2020-01-02'), 'format', 'd.m.Y'), '02.01.2020');
 
 // New objects.
-same('create', [Types\create('DateTime', '2020-01-02')->format('Y'), Types\create('\Test\Child', 9)->fixed, get_class(Types\create('stdClass'))], ['2020', 9, 'stdClass']);
+same('create', [Types\create('DateTime', '2020-01-02')->format('Y'), Types\create('\Test\Child', 9)->fixed, get_class(Types\create('stdClass', 1))], ['2020', 9, 'stdClass']);
 same('create with an object', Types\create('ArrayObject', [$o])[0], $o);
 foreach (['Test\None' => 'Class "Test\None" not found', 'Countable' => 'Cannot instantiate interface Countable', 'Closure' => 'Instantiation of class Closure is not allowed'] as $c => $want) same("create $c", attempt(fn() => Types\create($c))[0], "Error: $want");
 same('load a class', $loaded, ['Test\None', ...array_slice($loaded, 1)]);

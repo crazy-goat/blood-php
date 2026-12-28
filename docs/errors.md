@@ -6,7 +6,7 @@
 | `.Error("The file is not valid")` | `Error` with your message |
 | A trap | `Error` with the function, the cause and the place in the source |
 
-Use `.BadArg` and `.Error` for problems that you expect.
+Use `.BadArg` and `.Error` for problems that you expect. For other exception classes, see [Exceptions](exceptions.md).
 
 ## Traps
 

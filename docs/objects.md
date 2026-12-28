@@ -82,7 +82,7 @@ m.function("demo_date(string text): DateTimeImmutable", date)
 
 `php.new_object` loads the class if this is necessary. If the class does not exist or the constructor throws, it gives `.None`. Then return `.Thrown`.
 
-It uses `ReflectionClass`. If the constructor is not public, or if you give arguments to a class without a constructor, PHP throws `ReflectionException`.
+As in PHP, a class without a constructor ignores the arguments. A constructor that is not public throws `Error`.
 
 ## How long an object is valid
 
