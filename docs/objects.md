@@ -21,6 +21,8 @@ m.function("demo_next_day(DateTimeImmutable day): DateTimeImmutable", next_day)
 | `DateTimeInterface`, `App\User` | Objects of this class, or of a class that extends or implements it |
 | `iterable` | Arrays and `Traversable` objects |
 | `self` | Only in a class: objects of this class |
+| `parent` | Only in a class: objects of the parent class |
+| `Countable&Traversable` | Objects that have all of these classes and interfaces. In a union: `(Countable&Traversable)\|null` |
 | `static` | Only for a result of a method: objects of this class |
 | `mixed` | All values, also objects and resources |
 

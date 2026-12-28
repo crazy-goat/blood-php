@@ -22,6 +22,7 @@ In a new clone, `blood lint` and `blood test` need the file `pkg/php/php_version
 - `streams` compares a protocol for files in memory with the same class in PHP code.
 - `native` checks Blood values in objects, also with fibers, `clone` and errors, and that the memory does not grow.
 - `state` checks the values of a request, and the code at the start and the end, in separate processes.
+- `intersections` compares intersection types, `parent` and `object|iterable` with the same types in PHP.
 - `signatures` and `parameters` compare Blood with the same functions in PHP: types, conversions, references and errors.
 - `money`, `search`, `hello` and `hello_world` test the [examples](examples.md).
 - `arrays`, `classes` and `levenshtein` compare Blood with plain PHP code, also with random data.

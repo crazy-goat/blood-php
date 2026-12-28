@@ -47,6 +47,9 @@ const GLOBALS_FUNCTIONS: u64 = 56
 const GLOBALS_CONSTANTS: u64 = 472
 /// The attributes of a function, a class, a property, a class constant and, from PHP 8.5, a global constant.
 const FUNC_ATTRIBUTES: u64 = 48
+const FUNC_ARGS: u64 = 40
+/// The size of an entry in FUNC_ARGS.
+const FUNC_ARG_SIZE: u64 = 40
 const CLASS_ATTRIBUTES: u64 = 480
 const PROPERTY_INFO_ATTRIBUTES: u64 = 24
 const CONSTANT_INFO_ATTRIBUTES: u64 = 24

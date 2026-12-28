@@ -5,10 +5,12 @@
 ### Changed
 
 - The start stops with a message for a class or a constant with a name that PHP reserves, for a constant with a wrong name, for a class that already exists, and for an enum that gets `Serializable` from an interface.
+- The start stops with a message for a type that has the same class two times through `self`, such as `self|Demo\User` in the class `Demo\User`, as in PHP.
 - A class is not `final` by default, as in PHP. Write `m.class("final Name", ...)` for a final class.
 
 ### Added
 
+- Intersection types, such as `A&B` and `(A&B)|null`, and the types `parent` and `object|iterable`.
 - Examples: the function `blood_hello` in `pkg/hello`, `pkg/money`, a class with operators, and `pkg/search`, a full-text index.
 - Streams: `m.stream_protocol` and `m.remote_stream_protocol` connect a protocol such as `demo://` with a class of the extension.
 - Resources with a Blood value: `m.resource`, `php.new_resource`, `with_resource` and `close_resource`. A signature can have the type `resource`.

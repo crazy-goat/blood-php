@@ -203,10 +203,43 @@ fn Class.can_serialize(c: Class) -> bool {
 /// Looks for problems of the complete class.
 fn Class.check(mut c: Class) {
     if c.attribute_problem() is .Some(problem) { c.fail(c.name, problem) }
+    for i in 0..c.methods.len() {
+        let name = c.methods[i].name.clone()
+        for k in 0..c.methods[i].params.len() { c.methods[i].params[k].classes = c.check_type(name, c.methods[i].params[k].classes) }
+        c.methods[i].result.classes = c.check_type(name, c.methods[i].result.classes)
+    }
+    for i in 0..c.properties.len() { c.properties[i].param.classes = c.check_type(c.properties[i].param.name.clone(), c.properties[i].param.classes) }
+    for i in 0..c.statics.len() { c.statics[i].param.classes = c.check_type(c.statics[i].param.name.clone(), c.statics[i].param.classes) }
     if c.access & ACC_ABSTRACT != 0 || c.kind == .Interface { return }
     for m in c.methods {
         if m.kind == .Abstract { c.fail(m.name, "a class with an abstract method must be abstract") }
     }
+}
+
+/// Checks the class names of one type. `self` and `parent` can be the same class as a name.
+/// Gives the type with the name of the class for them in an intersection, because PHP has them there only from PHP 8.5.
+priv fn Class.check_type(mut c: Class, member: str, classes: str) -> str {
+    if classes == "" { return "" }
+    let out = Vec.new<str>()
+    let types = std.text.split(classes, "|")
+    for i in 0..types.len() {
+        let names = std.text.split(types[i], "&")
+        for k in 0..names.len() {
+            if is_name(names[k], "self") { names[k] = c.name.clone() }
+            if is_name(names[k], "parent") {
+                if c.parent == "" { c.fail(member, "the class has no parent") }
+                names[k] = plain_name(c.parent)
+            }
+        }
+        // For example `self&Name` in the class Name.
+        for k in 1..names.len() {
+            for n in 0..k { if same_class(names[k], names[n]) { c.fail(member, "the type ${names[k]} is redundant") } }
+        }
+        out.push(if names.len() > 1 { std.text.join(names, "&") } else { types[i].clone() })
+        types[i] = std.text.join(names, "&")
+    }
+    if is_redundant(std.text.join(types, "|")) { c.fail(member, "a type in $classes is redundant") }
+    std.text.join(out, "|")
 }
 
 /// Adds a method, for example "add(int times = 1): int" or "private __construct(int start = 0)". It is public

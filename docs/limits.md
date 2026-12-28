@@ -1,7 +1,7 @@
 # Limits
 
 - For the limits of classes and enums, see [Classes](classes.md#limits) and [Enums](enums.md#limits).
-- Intersection types, such as `A&B`, are not possible.
+- If a method with an intersection type replaces a method of a parent class, the start of PHP does not compare the two types. For an interface, PHP compares them.
 - A function cannot return a reference. A parameter with the type `callable` cannot be by reference.
 - Windows and macOS on Intel are not supported.
 - The CI tests only Linux. Run `tests/run.sh` on macOS before a release.
