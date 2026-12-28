@@ -39,6 +39,7 @@ state = blocks("docs/state.md", "blood")
 native = blocks("docs/native-data.md", "blood")
 operators = blocks("docs/operators.md", "blood")
 attributes = blocks("docs/attributes.md", "blood")
+resources = blocks("docs/resources.md", "blood")
 head, tail = extension[:last], extension[last:]
 added = (
     '    m.function("demo_double(int n): int", double)\n'
@@ -49,7 +50,7 @@ added = (
     + textwrap.indent(settings[0] + settings[2] + settings[3], "    ")
     + textwrap.indent(state[1] + state[2], "    ")
     + textwrap.indent(operators[1] + native[1] + native[3] + 'm.class("Demo\\\\Copies") { c =>\n' + native[4] + "}\n", "    ")
-    + textwrap.indent(enums[1] + enums[3] + attributes[0], "    ")
+    + textwrap.indent(enums[1] + enums[3] + attributes[0] + resources[1] + resources[2], "    ")
     + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
     + '    m.class("Demo\\\\Ticket", ticket)\n'
@@ -85,6 +86,7 @@ parts = [
     native[0],
     operators[0],
     native[2],
+    resources[0],
     *blocks("docs/arrays.md", "blood"),
     *blocks("docs/classes.md", "blood"),
 ]
@@ -263,6 +265,9 @@ for line, cause in (
         'm.class("Bad") { c =>\n c.extends("ArrayObject")\n c.operators { _o, _a, _b => .None }\n }',
         "class Bad: the parent ArrayObject has its own data",
     ),
+    ('m.resource<i64>("")', '"resource": the name of the resource type is missing'),
+    ('m.resource<i64>("demo note")', '"demo note": the extension already has this resource type'),
+    ('m.class("Bad") { c => c.property("resource a") }', '"resource a": a property cannot have the type resource; write mixed'),
     ('m.interface("Bad") { c => c.native<i64>() }', 'class Bad: "native": only a class can have a native value'),
     ('m.add_enum("Bad") { c => c.native<i64>() }', 'class Bad: "native": only a class can have a native value'),
     (
@@ -382,6 +387,8 @@ test += "$m = new ReflectionMethod('Demo\\Users', 'list'); echo $m->getAttribute
 test += "echo json_encode(demo_login('Ada', 'long password'));"
 test += "echo (new ReflectionClassConstant('Demo\\Users', 'MAX'))->getAttributes()[0]->getArguments()[0];"
 want += "/users/listtrueuse Demo\\LIMIT"
+test += blocks("docs/resources.md", "php")[0]
+want += "2 demo note\nUnknown\n"
 os.makedirs("pkg/demo")
 try:
     with open("pkg/demo/package.blood", "w", encoding="utf-8") as f:

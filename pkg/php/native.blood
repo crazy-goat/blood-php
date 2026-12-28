@@ -252,7 +252,7 @@ priv fn new_native_object(class: u64) -> u64 needs { Runtime, std.Unsafe } {
 
 /// Runs the description for the object. Without a current call, code in it cannot call PHP: the running
 /// function is not one of this extension. Gives false after a trap.
-priv fn describe_native(call: u64, object: u64) -> bool needs { Runtime, Threads, std.Unsafe } {
+fn describe_native(call: u64, object: u64) -> bool needs { Runtime, Threads, std.Unsafe } {
     let globals = executor_globals()
     let before = get_u64(globals, GLOBALS_CALL)
     set_u64(globals, GLOBALS_CALL, 0)

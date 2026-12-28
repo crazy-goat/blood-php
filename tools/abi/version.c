@@ -51,6 +51,13 @@ SAME(ZEND_INI_ALL, 7);
 SAME(ZEND_INI_PERDIR | ZEND_INI_SYSTEM, 6);
 SAME(ZEND_INI_SYSTEM, 4);
 SAME(E_WARNING, 2);
+SAME(offsetof(zend_resource, ptr), 24);
+SAME(sizeof(((zend_resource *) 0)->type), 4);
+SAME(IS_RESOURCE, 9);
+SAME(IS_RESOURCE_EX, 265);
+/* The package keeps a type with `resource` in the last four bytes of a zend_type. */
+SAME(offsetof(zend_internal_arg_info, type) + offsetof(zend_type, type_mask), 16);
+SAME(offsetof(zend_internal_arg_info, default_value), 24);
 SAME(offsetof(zend_module_entry, module_number), 152);
 SAME(offsetof(zend_module_entry, build_id), 160);
 SAME(offsetof(zend_function_entry, fname), 0);

@@ -1,0 +1,135 @@
+namespace php
+
+// Resources with a Blood value. The value is in a box of Blood. The pointer of the zend_resource is the address
+// of a block, which holds the address of the box. PHP frees the resource after its last use, or at the end of the request.
+
+/// A resource type, for example `m.resource<File>("demo file")`. PHP shows the name in `get_resource_type` and
+/// in errors. Each resource has a Blood value of the type `T`.
+pub fn Module.resource<T: std.Storable>(mut m: Module, name: str) { m.resource_with_end(name) { (mut _value: T) -> () => () } }
+
+/// The same, but `end` runs one time before the value goes away. It cannot call PHP.
+pub fn Module.resource_with_end<T: std.Storable>(mut m: Module, name: str, end: (mut T) -> ()) {
+    if m.task.running {
+        if m.task.class != FREES_RESOURCE || !m.task.here() { return }
+        m.task.result = .Some(.Null)
+        let raw = m.task.object.native
+        match std.hot.try_box_claim<T>(raw) {
+            .Claimed { value } => {
+                end(mut value)
+                std.hot.box_put(raw, value)
+                let _ = std.hot.try_box_drop<T>(raw)
+            }
+            // After a trap or a fatal error during `with_resource`, the box is empty.
+            .Busy => {}
+            .Invalid => { assert resource_has_the_type_of_the_value() }
+        }
+        return
+    }
+    if name == "" { m.fail("resource", "the name of the resource type is missing") }
+    if m.resources.contains(name) { m.fail(name, "the extension already has this resource type") }
+    m.resources.push(name.clone())
+}
+
+/// The name of this function is in the message of a trap.
+priv fn resource_has_the_type_of_the_value() -> bool { false }
+
+/// Makes a resource with a Blood value. `name` is a type from `m.resource`, and `T` is the type of its value.
+pub fn new_resource<T: std.Storable>(name: str, move value: T) -> Ref needs { Php } {
+    let raw = std.hot.box_new(value)
+    if Php.new_resource(name, raw) is .Some(made) { return made }
+    let _ = std.hot.try_box_drop<T>(raw)
+    assert false // php: the extension has no resource type with this name
+    Ref { value: 0, type_: 0, own: false }
+}
+
+pub fn Ref.is_resource(r: Ref) -> bool { r.type_ % 256 == IS_RESOURCE.to_u32() }
+
+/// Runs `use_value` with the Blood value of the resource, without a copy. Gives `.None` after an exception: this is
+/// not an open resource of the type `name`, or a different call uses the value.
+pub fn Ref.with_resource<T: std.Storable, R>(r: Ref, name: str, use_value: (mut T) -> R) -> Option<R> needs { Php } {
+    let raw = Php.resource(r, name)
+    if raw == 0 { return .None }
+    match std.hot.try_box_claim<T>(raw) {
+        .Claimed { value } => {
+            Php.use_resource(r, true)
+            let out = use_value(mut value)
+            std.hot.box_put(raw, value)
+            Php.use_resource(r, false)
+            return .Some(out)
+        }
+        .Busy => Php.throw_error(RESOURCE_BUSY),
+        .Invalid => Php.throw_error("The value of the $name resource has a different type"),
+    }
+    .None
+}
+
+/// Closes the resource and frees its value, as `fclose` in PHP. Gives false after an exception, as `with_resource`.
+pub fn Ref.close_resource(r: Ref, name: str) -> bool needs { Php } { Php.resource(r, name) != 0 && Php.close_resource(r) }
+
+const RESOURCE_BUSY: str = "A different call uses the value of the resource"
+
+/// In place of the position of a class in a Task: PHP frees a resource. Task.left has the position of its type.
+const FREES_RESOURCE: u64 = 18446744073709551613
+
+/// `describe` gets this in place of a call, and the address of the block of the resource.
+const CALL_RESOURCE: u64 = 6
+
+/// The block: the address of the box, the position of the type, and 1 while `with_resource` uses the value.
+const RESOURCE_BLOCK: u64 = 24
+const RESOURCE_KIND: u64 = 8
+const RESOURCE_USED: u64 = 16
+
+/// At HEADER_RESOURCES: the number of the types, then for each type the address of its name and its number in PHP.
+const RESOURCE_RECORD_SIZE: u64 = 16
+
+fn resource_table(names: Vec<str>) -> u64 needs { Runtime, std.Unsafe } {
+    let out = permanent(8 + names.len() * RESOURCE_RECORD_SIZE)
+    set_u64(out, 0, names.len())
+    for i in 0..names.len() { set_u64(out, 8 + i * RESOURCE_RECORD_SIZE, permanent_text(names[i])) }
+    out
+}
+
+fn register_resources(header: u64, module: i32) needs { Runtime, std.Unsafe } {
+    let table = get_u64(header, HEADER_RESOURCES)
+    for i in 0..get_u64(table, 0) {
+        let at = table + 8 + i * RESOURCE_RECORD_SIZE
+        set_u64(at, 8, Runtime.resource_type(Runtime.end_resource(), .None, std.ffi.Ptr.from_raw<u8>(get_u64(at, 0)), module).to_u64())
+    }
+}
+
+/// The position of the resource type `name` of the running extension, or `.None`.
+fn resource_position(table: u64, name: str) -> Option<u64> needs { Runtime, std.Unsafe } {
+    for i in 0..get_u64(table, 0) {
+        if c_text(get_u64(table, 8 + i * RESOURCE_RECORD_SIZE)) == name { return .Some(i) }
+    }
+    .None
+}
+
+/// The number that PHP gave to the type.
+fn resource_number(table: u64, position: u64) -> i32 needs { std.Unsafe } { get_u64(table, 16 + position * RESOURCE_RECORD_SIZE).to_i32() }
+
+/// Address of the types of the extension that runs now.
+fn resource_types() -> u64 needs { Threads, std.Unsafe } {
+    let module = get_u64(get_u64(current_call(), CALL_FUNC), FUNC_MODULE)
+    get_u64(get_u64(module, MODULE_FUNCTIONS) - HEADER_SIZE, HEADER_RESOURCES)
+}
+
+fn run_resource(block: u64, describe: (mut Module) -> ()) needs { std.Unsafe } {
+    let this = object([])
+    this.native = get_u64(block, 0)
+    let m = new_module(Task { running: true, class: FREES_RESOURCE, function: 0, left: get_u64(block, RESOURCE_KIND), args: args([]), object: this, result: .None })
+    describe(mut m)
+}
+
+/// PHP calls this one time for each resource: after its last use, after `close_resource`, or at the end of the request.
+@c_fn("php_ext_end_resource")
+fn end_resource_entry(resource: std.ffi.Ptr<u8>) {
+    provide { Runtime, Threads, std.Unsafe } {
+        let block = get_u64(resource.raw(), RESOURCE_POINTER)
+        if !describe_native(CALL_RESOURCE, block) {
+            let format = c_format("The value of a resource did not end: Blood ${c_text(Runtime.trap_message().raw())}")
+            Runtime.report(E_WARNING, format.view_of())
+        }
+        Runtime.efree(std.ffi.Ptr.from_raw<u8>(block))
+    }
+}

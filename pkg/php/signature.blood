@@ -76,6 +76,7 @@ fn read_property(text: str, allowed: u32, always: u32) -> Result<PropertySignatu
     param.attributes = attributes
     if access & ACC_READONLY != 0 && param.default is .Some(_) { r.fail("a readonly property cannot have a default value") }
     if param.types & MAY_BE_CALLABLE != 0 { r.fail("a property cannot have the type callable") }
+    if param.types & MAY_BE_RESOURCE != 0 && param.types != MAY_BE_ANY { r.fail("a property cannot have the type resource; write mixed") }
     if param.by_ref || param.variadic { r.fail("a property cannot be by reference or variadic") }
     if r.end() is .Some(problem) { return .Err(problem) }
     .Ok(PropertySignature { param, access })
@@ -283,6 +284,7 @@ priv fn Reader.type_set(mut r: Reader, result: bool) -> Types {
         if nullable && more { r.fail("write |null in place of the question mark in a union") }
         if !more { break }
     }
+    if out.bits & MAY_BE_RESOURCE != 0 && out.classes != "" { r.fail("the type resource is not possible together with a class; write mixed") }
     if !nullable { return out }
     if out.bits & MAY_BE_NULL != 0 { r.fail("the type null cannot have a question mark") }
     out.bits = out.bits | MAY_BE_NULL
@@ -298,7 +300,8 @@ priv fn Reader.class_type(mut r: Reader, text: str, mut out: Types) {
     for i in (if full { 1u64 } else { 0u64 })..bytes.len() { plain.push(bytes[i]) }
     let name = std.text.from_utf8_lossy(plain.view_of())
     let spaced = plain.contains(92u8)
-    if full && (type_bits(name) != 0 || is_name(name, "self") || is_name(name, "parent")) { r.fail("write $name without a backslash") }
+    // `resource` is not a type in PHP code, so a class can have this name.
+    if full && (type_bits(name) != 0 && !is_name(name, "resource") || is_name(name, "self") || is_name(name, "parent")) { r.fail("write $name without a backslash") }
     if is_name(text, "parent") { r.fail("a class has no parent") }
     if is_name(text, "self") {
         if !r.in_class { r.fail("the type self is possible only in a class") }
@@ -328,6 +331,7 @@ priv fn type_bits(name: str) -> u32 {
     else if is_name(name, "callable") { MAY_BE_CALLABLE }
     else if is_name(name, "mixed") { MAY_BE_ANY }
     else if is_name(name, "object") { MAY_BE_OBJECT }
+    else if is_name(name, "resource") { MAY_BE_RESOURCE }
     else if is_name(name, "iterable") { MAY_BE_ARRAY }
     else if is_name(name, "static") { MAY_BE_STATIC }
     else if is_name(name, "void") { MAY_BE_VOID }
@@ -595,6 +599,10 @@ test "a wrong signature gives a problem" {
     assert problem_of("f(int $$ a): int") == "a name is missing after the dollar sign"
     assert problem_of("f(int $$this): int") == "a parameter cannot have the name this"
     assert problem_of("f(float a = 9223372036854775808): int") == "none"
+    assert problem_of("f(resource a, resource|false b, ?resource c = null): resource") == "none"
+    assert problem_of("f(\\resource a): int") == "none"
+    assert problem_of("f(resource|\\A a): int") == "the type resource is not possible together with a class; write mixed"
+    assert read_property("resource a", VISIBILITY, 0u32) is .Err(_)
     assert problem_of("f(): int;") == "unexpected text: ;"
     assert problem_of("__construct(): void") == "__construct cannot have a result type"
 }

@@ -28,7 +28,7 @@ The steps go from the easiest to the most difficult. Each step is one change. A 
 | 16 | Native data in an object, with cleanup | done |
 | 17 | Object handlers: operators, comparison, casts, `clone` | done |
 | 18 | Attributes | done |
-| 19 | Resources | |
+| 19 | Resources | done |
 | 20 | Streams | |
 | 21 | Release: packages, long tests, version 1.0 | |
 

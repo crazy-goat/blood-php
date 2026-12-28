@@ -1,0 +1,66 @@
+namespace types
+
+/// For tests/resources.php and tests/resource_values.php. `ends` is a box with the number of values that ended, or 0.
+struct Text { bytes: Vec<u8>, ends: u64, space: Vec<u8> }
+
+@derive(Copy)
+struct Ends { count: i64 }
+
+const TEXT: str = "types text"
+
+fn resources(mut m: php.Module) needs { php.Php } {
+    m.resource_with_end(TEXT) { (mut t: Text) -> () =>
+        if t.ends != 0 { std.hot.with_box_mut(t.ends) { (mut e: Ends) -> () => e.count += 1 } }
+        // For a trap in this code.
+        if t.bytes.len() == 4 { assert t.bytes[0] != 33u8 }
+    }
+    m.resource<i64>("types number")
+    m.function("Types\\text_open(string text): resource") { args => .Ref(php.new_resource(TEXT, text_with(args.bytes(0), 0, 0))) }
+    m.function("Types\\text_read(resource file): string") { args =>
+        let .Some(out) = args.ref(0).with_resource(TEXT) { (mut t: Text) -> Vec<u8> => t.bytes.clone() } else { return .Thrown }
+        .Str(out)
+    }
+    m.function("Types\\text_close(resource file): void") { args => if args.ref(0).close_resource(TEXT) { .Null } else { .Thrown } }
+    m.function("Types\\text_same(?resource file = null): ?resource") { args => if args.is_null(0) { .Null } else { .Ref(args.ref(0)) } }
+    m.function("Types\\number_open(): resource") { _args => .Ref(php.new_resource<i64>("types number", 5)) }
+
+    m.function("Types\\ends(): int") { _args => .Int(std.hot.box_new(Ends { count: 0 }).to_i64()) }
+    m.function("Types\\ended(int ends): int") { args => .Int(std.hot.with_box(args.int(0).to_u64()) { (e: Ends) -> i64 => e.count }) }
+    m.function("Types\\text_counted(string text, int ends): resource") { args => .Ref(php.new_resource(TEXT, text_with(args.bytes(0), args.int(1).to_u64(), 100000))) }
+    m.function("Types\\text_call(resource file, callable run): mixed") { args =>
+        let run = args.callable(1)
+        let .Some(result) = args.ref(0).with_resource(TEXT) { (mut t: Text) -> Option<php.Data> =>
+            t.bytes.push(43u8)
+            run.call([])
+        } else { return .Thrown }
+        let .Some(_) = result else { return .Thrown }
+        .Null
+    }
+    m.function("Types\\text_trap(resource file): int") { args =>
+        let zero = args.len().to_i64() - 1
+        let .Some(n) = args.ref(0).with_resource(TEXT) { (mut _t: Text) -> i64 => 1 / zero } else { return .Thrown }
+        .Int(n)
+    }
+    m.function("Types\\text_wrong(resource file): int") { args =>
+        let .Some(n) = args.ref(0).with_resource(TEXT) { (mut n: i64) -> i64 => n } else { return .Thrown }
+        .Int(n)
+    }
+    m.function("Types\\text_unknown(mixed file, bool make): void") { args =>
+        if args.bool(1) { return .Ref(php.new_resource<i64>("nothing", 1)) }
+        if args.ref(0).close_resource("nothing") { .Null } else { .Thrown }
+    }
+    m.function("Types\\text_keep(resource file): void") { args =>
+        php.set_state("file", .Ref(args.ref(0)))
+        .Null
+    }
+    m.function("Types\\text_any(resource|string|false v): string") { args =>
+        let kind = match args.items[0] {
+            .Ref(r) => if r.is_resource() { "resource" } else { "other" },
+            .Str(_) => "string",
+            _ => "false",
+        }
+        .Str(std.bytes.of_str(kind))
+    }
+}
+
+fn text_with(bytes: [u8], ends: u64, space: u64) -> Text { Text { bytes: bytes.to_vec(), ends, space: Vec.filled<u8>(space, 1u8) } }

@@ -33,13 +33,14 @@ Fatal error: The extension did not start: "demo_repeat(strin text): string": the
 | `array` | `args.array(0)` | `.Array(array)` | `[]` |
 | `callable` | `args.callable(0)` | `.Callable(callable)` | |
 | `object`, a class | `args.ref(0)` | `.Ref(object)` | |
+| `resource` | `args.ref(0)` | `.Ref(resource)` | |
 | `null` | | `.Null` | `null` |
 | `void` | | `.Null` | |
 | `never` | | an error | |
 
 Arguments have numbers from 0. Write a number as a decimal number. Constants of your module and expressions cannot be default values.
 
-`true` and `false` are also types. Only a result can be `void` or `never`. For `callable`, see [Calls to PHP](calls.md). For classes, `iterable`, `self` and `static`, see [Objects](objects.md).
+`true` and `false` are also types. Only a result can be `void` or `never`. For `callable`, see [Calls to PHP](calls.md). For classes, `iterable`, `self` and `static`, see [Objects](objects.md). For `resource`, see [Resources](resources.md).
 
 PHP converts arguments with its usual rules. For example, `"12"` becomes `12` for an `int` parameter. With `declare(strict_types=1)`, PHP throws `TypeError`.
 
