@@ -13,6 +13,7 @@ fn entry(call: u64, ret: u64) -> u64 {
 fn types_module(mut m: php.Module) needs { php.Php } {
     m.extension("blood_types", "0.1.0")
     resources(mut m)
+    streams(mut m)
     m.function("types_scalar(int i, float f, bool b, string s): string", describe)
     m.function("types_maybe(?int i, ?float f, ?bool b, ?string s): string", describe)
     m.function(
@@ -65,6 +66,7 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     enums(mut m)
     settings(mut m)
     lifecycle(mut m)
+    m.stream_protocol("types-late", "Types\\Memory")
     native(mut m)
     handlers(mut m)
     attributes(mut m)

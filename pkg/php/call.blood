@@ -104,6 +104,7 @@ pub service Php {
         let _ = no_php()
         .None
     }
+    fn show_exception() { let _ = no_php() }
     fn new_ref() -> Ref {
         let _ = no_php()
         Ref { value: 0, type_: 0, own: false }
@@ -428,6 +429,12 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
         hold(frame, out.zval())
         Runtime.clear_exception()
         .Some(out)
+    }
+
+    /// Shows the exception as a warning and removes it. After `exit`, this shows nothing.
+    fn show_exception() {
+        let exception = get_u64(executor_globals(), GLOBALS_EXCEPTION)
+        if exception != 0 { let _ = Runtime.show_exception(std.ffi.Ptr.from_raw<u8>(exception), E_WARNING) }
     }
 
     fn new_ref() -> Ref { own_ref(Runtime.new_array(8).raw(), current_call()) }

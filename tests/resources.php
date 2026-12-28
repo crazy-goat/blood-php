@@ -2,7 +2,9 @@
 // The output must be the same with the extension in C.
 use function Types\{text_open, text_read, text_close, text_same, number_open};
 function error(Closure $run): string { try { return 'no error: ' . var_export($run(), true); } catch (Throwable $e) { return get_class($e) . ': ' . $e->getMessage(); } }
-$a = text_open('first'); $b = text_open(''); $n = number_open();
+// The numbers are relative to the first resource: the start of the request can use some numbers.
+ob_start(function (string $text) use (&$first) { return preg_replace_callback('/(resource\(|Resource id #)(\d+)/', fn($m) => $m[1] . ($m[2] - $first), $text); });
+$a = text_open('first'); $first = get_resource_id($a); $b = text_open(''); $n = number_open();
 var_dump($a, $b, $n, get_resource_type($a), get_resource_type($n), get_resource_id($b) - get_resource_id($a), is_resource($a), gettype($a), get_debug_type($a), (bool) $a, (int) $a === get_resource_id($a));
 var_dump(text_read($a), text_read($b), text_same($a) === $a, text_same(), text_same(null));
 echo "$a\n"; print_r([$a]); echo json_encode(error(fn() => json_encode($a, JSON_THROW_ON_ERROR))), "\n", serialize($a), "\n";

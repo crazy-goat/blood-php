@@ -40,6 +40,7 @@ native = blocks("docs/native-data.md", "blood")
 operators = blocks("docs/operators.md", "blood")
 attributes = blocks("docs/attributes.md", "blood")
 resources = blocks("docs/resources.md", "blood")
+streams = blocks("docs/streams.md", "blood")
 head, tail = extension[:last], extension[last:]
 added = (
     '    m.function("demo_double(int n): int", double)\n'
@@ -50,7 +51,7 @@ added = (
     + textwrap.indent(settings[0] + settings[2] + settings[3], "    ")
     + textwrap.indent(state[1] + state[2], "    ")
     + textwrap.indent(operators[1] + native[1] + native[3] + 'm.class("Demo\\\\Copies") { c =>\n' + native[4] + "}\n", "    ")
-    + textwrap.indent(enums[1] + enums[3] + attributes[0] + resources[1] + resources[2], "    ")
+    + textwrap.indent(enums[1] + enums[3] + attributes[0] + resources[1] + resources[2] + streams[1] + streams[3], "    ")
     + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
     + '    m.class("Demo\\\\Ticket", ticket)\n'
@@ -87,6 +88,8 @@ parts = [
     operators[0],
     native[2],
     resources[0],
+    streams[0],
+    streams[2],
     *blocks("docs/arrays.md", "blood"),
     *blocks("docs/classes.md", "blood"),
 ]
@@ -265,6 +268,12 @@ for line, cause in (
         'm.class("Bad") { c =>\n c.extends("ArrayObject")\n c.operators { _o, _a, _b => .None }\n }',
         "class Bad: the parent ArrayObject has its own data",
     ),
+    ('m.stream_protocol("a b", "Demo\\\\Dictionary")', '"a b": a protocol has two or more characters: small letters, digits, +, - and .'),
+    ('m.stream_protocol("d", "Demo\\\\Dictionary")', '"d": a protocol has two or more characters: small letters, digits, +, - and .'),
+    ('m.stream_protocol("Demo", "Demo\\\\Dictionary")', '"Demo": a protocol has two or more characters: small letters, digits, +, - and .'),
+    ('m.stream_protocol("demo-count", "Demo\\\\Dictionary")', '"demo-count": the extension already has this protocol'),
+    ('m.stream_protocol("bad", "Demo\\\\No")', '"bad": the extension has no class Demo\\No'),
+    ('m.remote_stream_protocol("bad", "Demo\\\\Suit")', '"bad": PHP cannot make an object of Demo\\Suit'),
     ('m.resource<i64>("")', '"resource": the name of the resource type is missing'),
     ('m.resource<i64>("a\\0b")', '"resource": the name of the resource type has a zero byte'),
     ('m.resource<i64>("demo note")', '"demo note": the extension already has this resource type'),
@@ -390,6 +399,10 @@ test += "echo (new ReflectionClassConstant('Demo\\Users', 'MAX'))->getAttributes
 want += "/users/listtrueuse Demo\\LIMIT"
 test += blocks("docs/resources.md", "php")[0]
 want += "2 demo note\nUnknown\n"
+test += blocks("docs/streams.md", "php")[0]
+want += "line 1\nline 2\nline 3\nline 1,line 2,"
+test += "echo demo_first_line(fopen('demo-count://9', 'r'));"
+want += "line 1\n"
 os.makedirs("pkg/demo")
 try:
     with open("pkg/demo/package.blood", "w", encoding="utf-8") as f:

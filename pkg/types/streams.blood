@@ -1,0 +1,218 @@
+namespace types
+
+/// For tests/streams.php: files in memory. The names and the contents are in the state "files"; `null` is a directory.
+struct Opened { path: str, bytes: Vec<u8>, at: u64, write: bool, names: Vec<str> }
+
+fn streams(mut m: php.Module) needs { php.Php } {
+    m.stream_protocol("types-mem", "Types\\Memory")
+    m.remote_stream_protocol("types.remote", "\\Types\\Memory")
+    m.class("Types\\Memory", memory)
+    m.function("Types\\open_memory(string path, string mode): resource|false") { args =>
+        result(php.call("fopen", [args.items[0].clone(), args.items[1].clone()]))
+    }
+    m.function("Types\\read_all(resource stream): string|false") { args => result(php.call("stream_get_contents", [args.items[0].clone()])) }
+}
+
+fn memory(mut c: php.Class) needs { php.Php } {
+    c.property("mixed context = null")
+    c.native<Opened>()
+    c.method("__construct()") { this, _args =>
+        this.set_native(Opened { path: "", bytes: Vec.new<u8>(), at: 0, write: false, names: Vec.new<str>() })
+        .Null
+    }
+    c.method("stream_open(string path, string mode, int options, ?string &opened_path): bool", memory_open)
+    c.method("stream_read(int count): string") { this, args =>
+        let count = args.int(0).to_u64()
+        .Str(this.with_native { (mut o: Opened) -> Vec<u8> =>
+            let end = if o.at + count > o.bytes.len() { o.bytes.len() } else { o.at + count }
+            let out = Vec.new<u8>()
+            while o.at < end {
+                out.push(o.bytes[o.at])
+                o.at += 1
+            }
+            out
+        })
+    }
+    c.method("stream_write(string data): int") { this, args =>
+        let data = args.bytes(0).to_vec()
+        if text_of(data.view_of()) == "trap" { assert false }
+        .Int(this.with_native { (mut o: Opened) -> i64 =>
+            if !o.write { return 0 }
+            for b in data {
+                if o.at < o.bytes.len() { o.bytes[o.at] = b } else { o.bytes.push(b) }
+                o.at += 1
+            }
+            data.len().to_i64()
+        })
+    }
+    c.method("stream_eof(): bool") { this, _args => .Bool(this.with_native { (mut o: Opened) -> bool => o.at >= o.bytes.len() }) }
+    c.method("stream_tell(): int") { this, _args => .Int(this.with_native { (mut o: Opened) -> i64 => o.at.to_i64() }) }
+    c.method("stream_seek(int offset, int whence): bool") { this, args =>
+        let offset = args.int(0)
+        let whence = args.int(1)
+        .Bool(this.with_native { (mut o: Opened) -> bool =>
+            let to = offset + if whence == 1 { o.at.to_i64() } else if whence == 2 { o.bytes.len().to_i64() } else { 0 }
+            if to < 0 || to > o.bytes.len().to_i64() { return false }
+            o.at = to.to_u64()
+            true
+        })
+    }
+    c.method("stream_truncate(int size): bool") { this, args =>
+        let size = args.int(0).to_u64()
+        .Bool(this.with_native { (mut o: Opened) -> bool =>
+            if o.bytes.len() > size { o.bytes = first(o.bytes, size) }
+            while o.bytes.len() < size { o.bytes.push(0u8) }
+            true
+        })
+    }
+    c.method("stream_flush(): bool", memory_flush)
+    c.method("stream_close(): void") { _this, _args => .Null }
+    c.method("stream_stat(): array") { this, _args => .Array(stat_of(false, this.with_native { (mut o: Opened) -> i64 => o.bytes.len().to_i64() })) }
+    c.method("stream_set_option(int option, int a, ?int b): bool") { _this, _args => .Bool(false) }
+    c.method("stream_lock(int operation): bool") { _this, _args => .Bool(true) }
+    c.method("stream_metadata(string path, int option, mixed value): bool") { _this, args =>
+        // STREAM_META_TOUCH
+        if args.int(1) != 1 { return .Bool(false) }
+        let path = text_of(args.bytes(0))
+        if file_of(path) is .None { set_file(path, .Str(Vec.new<u8>())) }
+        .Bool(true)
+    }
+    c.method("url_stat(string path, int flags): array|false") { _this, args =>
+        match file_of(text_of(args.bytes(0))) {
+            .Some(.Str(bytes)) => .Array(stat_of(false, bytes.len().to_i64())),
+            .Some(_) => .Array(stat_of(true, 0)),
+            .None => .Bool(false),
+        }
+    }
+    c.method("unlink(string path): bool") { _this, args => .Bool(remove_file(text_of(args.bytes(0)))) }
+    c.method("rename(string from, string to): bool") { _this, args =>
+        let from = text_of(args.bytes(0))
+        let .Some(value) = file_of(from) else { return .Bool(false) }
+        let _ = remove_file(from)
+        set_file(text_of(args.bytes(1)), value)
+        .Bool(true)
+    }
+    c.method("mkdir(string path, int mode, int options): bool") { _this, args =>
+        let path = text_of(args.bytes(0))
+        if file_of(path).is_some() { return .Bool(false) }
+        set_file(path, .Null)
+        .Bool(true)
+    }
+    c.method("rmdir(string path, int options): bool") { _this, args => .Bool(remove_file(text_of(args.bytes(0)))) }
+    c.method("dir_opendir(string path, int options): bool") { this, args =>
+        let names = names_in(text_of(args.bytes(0)))
+        this.with_native { (mut o: Opened) -> () => o.names = names.clone() }
+        .Bool(true)
+    }
+    c.method("dir_readdir(): string|false") { this, _args =>
+        let next = this.with_native { (mut o: Opened) -> Option<str> =>
+            if o.at >= o.names.len() { return .None }
+            o.at += 1
+            .Some(o.names[o.at - 1].clone())
+        }
+        if next is .Some(name) { .Str(std.bytes.of_str(name)) } else { .Bool(false) }
+    }
+    c.method("dir_rewinddir(): bool") { this, _args =>
+        this.with_native { (mut o: Opened) -> () => o.at = 0 }
+        .Bool(true)
+    }
+    c.method("dir_closedir(): bool") { _this, _args => .Bool(true) }
+}
+
+fn memory_open(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    let path = text_of(args.bytes(0))
+    let mode = text_of(args.bytes(1))
+    if std.text.contains(path, "throw") { return php.throw_new("DomainException", "no $path") }
+    if std.text.contains(path, "trap") { assert false }
+    if std.text.contains(path, "context") {
+        // The options of the stream context become the content.
+        let .Some(options) = php.call("stream_context_get_options", [this.items[0].clone()]) else { return .Thrown }
+        let .Some(.Str(json)) = php.call("json_encode", [options]) else { return .Thrown }
+        this.with_native { (mut o: Opened) -> () => o.bytes = json.clone() }
+        return .Bool(true)
+    }
+    let read = std.text.contains(mode, "r")
+    let old = match file_of(path) {
+        .Some(.Str(bytes)) => bytes,
+        .Some(_) => { return .Bool(false) }
+        .None => {
+            if read { return .Bool(false) }
+            Vec.new<u8>()
+        }
+    }
+    if std.text.contains(mode, "w") { old = Vec.new<u8>() }
+    if !read { set_file(path, .Str(old.clone())) }
+    this.with_native { (mut o: Opened) -> () =>
+        o.path = path.clone()
+        o.write = !read || std.text.contains(mode, "+")
+        o.bytes = old.clone()
+        if std.text.contains(mode, "a") { o.at = old.len() }
+    }
+    .Bool(true)
+}
+
+fn memory_flush(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } {
+    let changed = this.with_native { (mut o: Opened) -> Option<(str, Vec<u8>)> => if o.write { .Some((o.path.clone(), o.bytes.clone())) } else { .None } }
+    if changed is .Some((path, bytes)) { set_file(path, .Str(bytes)) }
+    .Bool(true)
+}
+
+fn first(bytes: Vec<u8>, count: u64) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for i in 0..count { out.push(bytes[i]) }
+    out
+}
+
+fn files() -> php.Array needs { php.Php } { if php.state("files") is .Some(.Array(a)) { a } else { php.Array.new() } }
+
+/// The path without the protocol.
+fn file_name(path: str) -> str {
+    let parts = std.text.split(path, "://")
+    parts[parts.len() - 1].clone()
+}
+
+fn file_of(path: str) -> Option<php.Data> needs { php.Php } {
+    let name = file_name(path)
+    for e in files().items {
+        if e.key is .Str(k) { if text_of(k.view_of()) == name { return .Some(e.value.clone()) } }
+    }
+    .None
+}
+
+fn set_file(path: str, move value: php.Data) needs { php.Php } {
+    let all = files()
+    all.set(file_name(path), value)
+    php.set_state("files", .Array(all))
+}
+
+fn remove_file(path: str) -> bool needs { php.Php } {
+    let name = file_name(path)
+    let kept = php.Array.new()
+    let found = false
+    for e in files().items {
+        if e.key is .Str(k) { if text_of(k.view_of()) == name { found = true } else { kept.set(text_of(k.view_of()), e.value.clone()) } }
+    }
+    php.set_state("files", .Array(kept))
+    found
+}
+
+/// The names directly in the directory.
+fn names_in(path: str) -> Vec<str> needs { php.Php } {
+    let start = "${file_name(path)}/"
+    let out = Vec.new<str>()
+    for e in files().items {
+        if e.key is .Str(k) {
+            let parts = std.text.split(text_of(k.view_of()), start)
+            if parts.len() == 2 && parts[0] == "" && !std.text.contains(parts[1], "/") { out.push(parts[1].clone()) }
+        }
+    }
+    out
+}
+
+fn stat_of(directory: bool, size: i64) -> php.Array {
+    let a = php.Array.new()
+    // S_IFDIR | 0777 or S_IFREG | 0666
+    a.set("mode", .Int(if directory { 16895 } else { 33206 }))
+    a.set("size", .Int(size))
+    a
+}

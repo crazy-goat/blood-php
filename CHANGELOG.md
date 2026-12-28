@@ -9,6 +9,7 @@
 ### Added
 
 - Examples: the function `blood_hello` in `pkg/hello`, `pkg/money`, a class with operators, and `pkg/search`, a full-text index.
+- Streams: `m.stream_protocol` and `m.remote_stream_protocol` connect a protocol such as `demo://` with a class of the extension.
 - Resources with a Blood value: `m.resource`, `php.new_resource`, `with_resource` and `close_resource`. A signature can have the type `resource`.
 - A guide to use the package in your own project, with Docker and GitHub Actions. The folder `pkg/php` contains its license.
 - Attributes in signatures: `"demo_login(#[SensitiveParameter] string password): bool"`, also on classes, properties and constants. A class can be an attribute.
