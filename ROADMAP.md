@@ -29,7 +29,7 @@ The steps go from the easiest to the most difficult. Each step is one change. A 
 | 17 | Object handlers: operators, comparison, casts, `clone` | done |
 | 18 | Attributes | done |
 | 19 | Resources | done |
-| 20 | Streams | |
+| 20 | Streams | done |
 | 21 | Release: packages, long tests, version 1.0 | |
 
 The [examples](docs/examples.md) show functions, a class and a practical extension.

@@ -1,0 +1,51 @@
+namespace php
+
+// Protocols for streams. PHP itself makes a stream from an object of the class, so this needs no C structures of streams.
+
+/// Connects a protocol with a class of this extension: `m.stream_protocol("demo", "Demo\\Memory")` makes `demo://` work
+/// in `fopen`, `file_get_contents`, `include` and similar functions. The class has the methods of streamWrapper, such as `stream_open`.
+pub fn Module.stream_protocol(mut m: Module, name: str, class: str) needs { Php } { m.add_protocol(name, class, 0) }
+
+/// The same for data from a different machine. PHP then uses the settings `allow_url_fopen` and `allow_url_include`.
+pub fn Module.remote_stream_protocol(mut m: Module, name: str, class: str) needs { Php } { m.add_protocol(name, class, 1) }
+
+/// A protocol and the name of its class.
+struct Protocol { name: str, class: str }
+
+/// `flags` is 0 or STREAM_IS_URL. PHP forgets the protocol at the end of each request.
+priv fn Module.add_protocol(mut m: Module, name: str, class: str, flags: i64) needs { Php } {
+    if m.task.running {
+        if m.task.class != RUNS_HOOK || m.task.left != HOOK_REQUEST_START { return }
+        // PHP shows a warning if the protocol exists. An exception becomes a warning after the hook.
+        let _ = call("stream_wrapper_register", [.Str(std.bytes.of_str(name)), .Str(std.bytes.of_str(plain_name(class))), .Int(flags)])
+        return
+    }
+    if !is_protocol(name) { m.fail(name, "a protocol has only letters, digits, +, - and .") }
+    for p in m.protocols {
+        if is_name(p.name, std.text.ascii_lower_str(name)) { m.fail(name, "the extension already has this protocol") }
+    }
+    m.protocols.push(Protocol { name: name.clone(), class: plain_name(class).clone() })
+}
+
+priv fn is_protocol(name: str) -> bool {
+    for b in std.bytes.of_str(name) {
+        let letter = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+        if !letter && !(b >= 48u8 && b <= 57u8) && b != 43u8 && b != 45u8 && b != 46u8 { return false }
+    }
+    name != ""
+}
+
+/// All classes must be in the module, because the protocol can be before its class.
+fn Module.check_protocols(mut m: Module) {
+    for i in 0..m.protocols.len() {
+        let name = m.protocols[i].name.clone()
+        let class = m.protocols[i].class.clone()
+        let found = false
+        for j in 0..m.classes.len() {
+            if !is_name(m.classes[j].name, std.text.ascii_lower_str(class)) { continue }
+            found = true
+            if m.classes[j].kind == .Interface || m.classes[j].kind == .Enum || m.classes[j].access & ACC_ABSTRACT != 0 { m.fail(name, "PHP cannot make an object of $class") }
+        }
+        if !found { m.fail(name, "the extension has no class $class") }
+    }
+}

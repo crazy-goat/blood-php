@@ -488,6 +488,7 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     if call == 0 {
         let m = new_module(no_task())
         describe(mut m)
+        m.check_protocols()
         if m.name == "" { m.fail("extension", "the name of the extension is missing") }
         if m.problem is .Some(text) {
             set_u64(ret, 0, permanent_text(text))
@@ -1209,7 +1210,7 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
     set_u64(table - HEADER_SIZE, HEADER_ROWS, row_table(m.rows))
     set_u64(table - HEADER_SIZE, HEADER_ROW_COUNT, m.rows.len())
     set_u64(module, MODULE_INFO, Runtime.info().raw())
-    set_u64(table - HEADER_SIZE, HEADER_HOOKS, m.hooks)
+    set_u64(table - HEADER_SIZE, HEADER_HOOKS, m.hooks | if m.protocols.len() > 0 { HOOK_REQUEST_START } else { 0 })
     set_u64(table - HEADER_SIZE, HEADER_RESOURCES, resource_table(m.resources))
     set_u64(module, MODULE_SHUTDOWN, Runtime.shutdown().raw())
     set_u64(module, MODULE_REQUEST_START, Runtime.request_start().raw())

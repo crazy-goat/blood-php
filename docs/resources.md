@@ -77,4 +77,4 @@ This code cannot call PHP. It does not run for a lost value. If it traps, PHP sh
 
 - Do not keep a `php.Ref` or a `php.Callable` in the value. They are valid only until your function ends.
 - A resource cannot stay for the next request. Persistent resources, such as the result of `pfsockopen`, are not possible yet.
-- For `fread`, `fgets` and similar functions, PHP needs a stream and not only a resource. An extension cannot make its own streams yet.
+- For `fread`, `fgets` and similar functions, PHP needs a stream and not only a resource. See [Streams](streams.md).

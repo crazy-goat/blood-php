@@ -12,6 +12,7 @@ Start with [Your first extension](first-extension.md).
 | [Classes](classes.md) | Properties, constructor, methods, static methods |
 | [Blood values in objects](native-data.md) | Keep a Blood struct in an object, `clone`, `serialize` |
 | [Resources](resources.md) | Resource types with a Blood value, for functions as in an old extension |
+| [Streams](streams.md) | Your own protocol, such as `demo://`, for `fopen` and `include` |
 | [Operators, comparison and casts](operators.md) | `+`, `==`, `(int)` and similar for your objects |
 | [Objects](objects.md) | Properties, methods, new objects, class types |
 | [Inheritance and interfaces](inheritance.md) | Parent classes, `Countable`, `ArrayAccess`, iterators, your own interfaces |

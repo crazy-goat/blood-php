@@ -68,7 +68,7 @@ compare operators types &
 compare resources types &
 for t in hello hello_world levenshtein; do check $t hello & done
 for t in money search; do check $t $t & done
-for t in types_errors arrays classes constants signatures parameters calls refs objects exceptions members inherit enums state native resource_values handlers attributes array_memory; do check $t types & done
+for t in types_errors arrays classes constants signatures parameters calls refs objects exceptions members inherit enums state native resource_values streams handlers attributes array_memory; do check $t types & done
 if [ -n "$fpm" ]; then for p in load load-opcache interrupted memory; do fpm $p & done; fi
 wait
 [ ! -f "$OUT/test/failed" ]
