@@ -86,6 +86,7 @@ The values in your code are as in a [function](functions.md). An object is a `ph
 - For `$a++` and `$a--`, the result must be an object. `$a += 1` and `$a -= 1` have the same rule, because they are the same for your code.
 - An object from an operator must be a new object, which nothing else has. You cannot give the object from the left side or an enum case. Also, do not change the object on the left side, because other variables can have the same object.
 - With `.None`, PHP continues without your code. Usually, PHP throws a `TypeError`. PHP can also convert the object with your casts, for example for `.`.
+- Do not change the variable on the left side in this code. If your code changes it and then gives `.None` for `$a++`, `$a--` or `$a += 1`, PHP gets an `Error`.
 - If both sides have the same class and your code gives `.None`, PHP can run your code two times.
 
 ## Comparison
@@ -108,7 +109,7 @@ The values in your code are as in a [function](functions.md). An object is a `ph
 - With `.None`, PHP continues without your code. Then `.String` calls `__toString`, `.Bool` is true, and a number is 1 with a warning.
 - Without `__toString`, the object is not a `Stringable`. For a parameter with the type `string`, PHP uses your cast too.
 - `(array)` always gives the properties.
-- Do not change the variable with the object in this code, for example in a PHP function that you call. If your code then gives `.None`, PHP usually gets an `Error`. But if a different variable has the object, PHP can crash, also with an extension in C.
+- Do not change the variable with the object in this code, for example in a PHP function that you call. If your code then gives `.None`, PHP usually gets an `Error`. But if a different variable has the object, PHP can crash, also with an extension in C. The `Error` can also come when the object is still there, for example for `(int) $GLOBALS['a']`.
 
 ## Errors and child classes
 

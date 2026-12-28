@@ -54,14 +54,16 @@ check(in_array('Types\Odd|{operator}', $trace), true, 'name in the backtrace');
 $fiber = new Fiber(function () { return new Odd(fn() => Fiber::suspend('in')) + 1; }); check([$fiber->start(), $fiber->resume(8), $fiber->getReturn()], ['in', null, 8], 'fiber');
 $loop = new Odd(function () { $GLOBALS['loop'] = null; return 9; }); check([$loop + 1, $loop], [9, null], 'the operand goes away');
 // The operand goes away, and the code gives no result. Then PHP continues with the operand from before.
-$gone = ['==' => fn() => $GLOBALS['g'] == 1, '<' => fn() => $GLOBALS['g'] < 1, '1 <' => fn() => 1 < $GLOBALS['g'], '== object' => fn() => $GLOBALS['g'] == new Amount(1), 'sort' => function () { $l = [&$GLOBALS['g'], 1]; sort($l); }, 'int' => fn() => (int) $GLOBALS['g'], 'float' => fn() => (float) $GLOBALS['g'], 'bool' => fn() => (bool) $GLOBALS['g'], 'string' => fn() => (string) $GLOBALS['g'], '+' => fn() => $GLOBALS['g'] + 1, '1 +' => fn() => 1 + $GLOBALS['g'], '+=' => function () { $GLOBALS['g'] += 1; }, '~' => fn() => ~$GLOBALS['g'], 'both' => fn() => $GLOBALS['g'] + new Amount(1), '.' => fn() => $GLOBALS['g'] . 'a'];
+// A read of $GLOBALS['g'] gives PHP a copy, and then the object does not go away. So this is a real variable.
+$gone = ['==' => function () { global $g; return $g == 1; }, '<' => function () { global $g; return $g < 1; }, '1 <' => function () { global $g; return 1 < $g; }, '== object' => function () { global $g; return $g == new Amount(1); }, 'sort' => function () { $l = [&$GLOBALS['g'], 1]; sort($l); }, 'int' => function () { global $g; return (int) $g; }, 'float' => function () { global $g; return (float) $g; }, 'bool' => function () { global $g; return (bool) $g; }, 'string' => function () { global $g; return (string) $g; }, '+' => function () { global $g; return $g + 1; }, '1 +' => function () { global $g; return 1 + $g; }, '+=' => function () { $GLOBALS['g'] += 1; }, '~' => function () { global $g; return ~$g; }, 'both' => function () { global $g; return $g + new Amount(1); }, '.' => function () { global $g; return $g . 'a'; }, '++' => function () { global $g; $g++; }, '-- before' => function () { global $g; --$g; }, 'property ++' => function () { global $g; $o = new stdClass; $o->p = &$g; $o->p++; }, 'text' => function () { global $g; return "a $g"; }, 'settype' => function () { global $g; settype($g, 'string'); }];
 set_error_handler(fn() => true);
 foreach ($gone as $name => $run) foreach ([null, 7, 'text', [1]] as $new) foreach ([false, true] as $keep) {
     // PHP itself uses the variable after a cast without a result. An extension in C has the same limit.
-    $cast = in_array($name, ['int', 'float', 'string']); if ($cast && $keep) continue;
+    $cast = in_array($name, ['int', 'float', 'string', 'text', 'settype']); if ($cast && $keep) continue;
     $other = null; $g = new Odd(function () use ($new, $keep) { if ($keep) $GLOBALS['other'] = $GLOBALS['g']; $GLOBALS['g'] = $new; gc_collect_cycles(); return 'no result'; });
     $message = error($run);
     if ($cast) check($message, 'Error: The object of the class Types\Odd went away during its conversion', "$name with an operand that goes away");
+    if (str_contains($name, '++') || str_contains($name, '--')) check($message, 'Error: The object went away during its operator', "$name with an operand that goes away");
 }
 restore_error_handler();
 check(array_filter((new ReflectionClass(Odd::class))->getMethods(), fn($m) => $m->name[0] === '{'), [], 'no methods in reflection');
@@ -82,6 +84,19 @@ check(error(fn() => (new ReflectionClass(Total::class))->newInstanceWithoutConst
 check(error(fn() => new Amount(1) + new Odd('none')), 'TypeError: Unsupported operand types: Types\Amount + Types\Odd', 'two classes');
 check(new Amount(1) + new Odd('int'), 5, 'the right class');
 
+// The destructor of the operand throws after the code gave a result.
+class Leaving extends Odd { public function __destruct() { throw new LogicException('destructor'); } }
+class LeavingText extends Leaving { public function __toString(): string { return str_repeat('y', 1000); } }
+$leaving = function (string $class, mixed $value, Closure $run) { global $g; $g = new $class(function () use ($value) { $GLOBALS['g'] = null; return is_callable($value) ? $value() : $value; }); return error($run); };
+$leave = [
+    'text' => fn() => $leaving(Leaving::class, fn() => str_repeat('x', 1000) . rand(), function () { global $g; return $g . 'a'; }),
+    'text in place' => fn() => $leaving(Leaving::class, fn() => str_repeat('x', 1000) . rand(), function () { global $g; $g .= 'a'; }),
+    'object' => fn() => $leaving(Leaving::class, fn() => new ArrayObject, function () { global $g; return $g + 1; }),
+    'cast' => fn() => $leaving(Leaving::class, fn() => str_repeat('x', 1000) . rand(), function () { global $g; return (string) $g; }),
+    '__toString' => fn() => $leaving(LeavingText::class, 'no result', function () { global $g; return (string) $g; }),
+];
+foreach ($leave as $name => $run) check($run(), 'LogicException: destructor', "destructor: $name");
+
 // Memory.
 $long = str_repeat('x', 1000);
 $cases = [
@@ -93,7 +108,7 @@ $cases = [
     'compare' => function () { new Amount(1) == new Amount(2); new Amount(1) < 'abc'; },
     'cast' => function () { (string) new Amount(5); (int) new Amount(5); try { (string) new Odd('error'); } catch (Error) {} },
     'value' => function () { $t = new Total(1); $t += 1; },
-];
+] + $leave;
 foreach ($cases as $name => $run) {
     for ($i = 0; $i < 3000; $i++) $run();
     $rss = rss(); $memory = memory_get_usage();

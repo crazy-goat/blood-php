@@ -260,6 +260,9 @@ priv fn call_operands(bit: u64, function: u64, code: i64, left: u64, right: u64,
     call_handler(second, function, code, left, right, mask)
 }
 
+/// `$a++` comes as `$a += 1`.
+priv fn is_one(at: u64) -> bool needs { std.Unsafe } { at != 0 && get_u8(at, ZVAL_TYPE) == IS_LONG && get_i64(at, 0) == 1 }
+
 /// Gives 0, or -1 if PHP must continue without the class.
 @c_fn("php_ext_operator")
 fn operator_entry(code: u8, result: std.ffi.MutPtr<u8>, left: std.ffi.Ptr<u8>, right: Option<std.ffi.Ptr<u8>>) -> i32 {
@@ -270,11 +273,20 @@ fn operator_entry(code: u8, result: std.ffi.MutPtr<u8>, left: std.ffi.Ptr<u8>, r
         let made = call_operands(HAS_OPERATORS, RUNS_OPERATOR, code.to_i64(), held, if other == 0 { 0 } else { held + ZVAL_SIZE }, mask)
         drop_operands(held)
         if has_exception() {
+            // The exception can come from a destructor of an operand, after the code gave a result.
+            Runtime.release(mut made)
             // `$a += $b` keeps the old value.
             if result.raw() != left.raw() { set_u32(result.raw(), ZVAL_TYPE, 0u32) }
             return 0
         }
-        if made.type_ == 0u32 { return -1 }
+        if made.type_ == 0u32 {
+            // For `$a++`, PHP uses the variable as an object again, without a look at its type.
+            if result.raw() == left.raw() && is_one(other) && get_u8(left.raw(), ZVAL_TYPE) != IS_OBJECT {
+                throw_error("The object went away during its operator")
+                return 0
+            }
+            return -1
+        }
         // `$a += $b` writes to the left operand.
         let old = std.ffi.Ptr.from_raw<Zval>(left.raw()).read()
         set_u64(result.raw(), 0, made.value)
@@ -318,9 +330,12 @@ fn cast_entry(object: std.ffi.Ptr<u8>, result: std.ffi.MutPtr<u8>, code: i32) ->
             if status != 0 && get_u32(object.raw(), 0) <= before && !has_exception() {
                 throw_error("The object of the class ${class_name(get_u64(object.raw(), OBJECT_CLASS))} went away during its conversion")
             }
+            // The result of PHP can be a string, which must go after an exception from a destructor.
+            if status == 0 && !has_exception() { made = std.ffi.Ptr.from_raw<Zval>(result.raw()).read() }
         }
         drop_operands(held)
         if has_exception() {
+            Runtime.release(mut made)
             set_u64(result.raw(), 0, 0)
             // For the other types, PHP would show a warning after -1.
             if code == IS_STRING.to_i32() { return -1 }
