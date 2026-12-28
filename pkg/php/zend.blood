@@ -128,6 +128,7 @@ const ACC_CHANGED: u32 = 8u32
 const ACC_VIRTUAL: u32 = 512u32
 /// In the type of an object: PHP does not call its destructor.
 const NO_DESTRUCTOR: u32 = 256u32
+const ACC_DEPRECATED: u32 = 2048u32
 const ACC_NO_DYNAMIC_PROPERTIES: u32 = 8192u32
 const ACC_NOT_SERIALIZABLE: u32 = 536870912u32
 const ACC_STRICT_TYPES: u32 = 0x80000000u32
@@ -176,7 +177,8 @@ const HEADER_ROW_COUNT: u64 = 56
 const HEADER_HOOKS: u64 = 64
 
 /// A property: address and length of the name, type and access flags.
-const PROPERTY_SIZE: u64 = 40
+const PROPERTY_SIZE: u64 = 48
+const PROPERTY_ATTRIBUTES: u64 = 40
 const PROPERTY_LEN: u64 = 8
 const PROPERTY_MASK: u64 = 16
 const PROPERTY_ACCESS: u64 = 20
@@ -186,7 +188,10 @@ const PROPERTY_CLASSES: u64 = 24
 const PROPERTY_PLACE: u64 = 32
 
 /// A class: address and length of the name, and its function table.
-const CLASS_RECORD_SIZE: u64 = 128
+const CLASS_RECORD_SIZE: u64 = 136
+const CLASS_RECORD_ATTRIBUTES: u64 = 128
+/// A bit in CLASS_RECORD_FLAGS that PHP does not use: the class is an attribute.
+const IS_ATTRIBUTE: u64 = 4294967296
 const CLASS_RECORD_LEN: u64 = 8
 const CLASS_RECORD_FUNCTIONS: u64 = 16
 /// Address of the name of the parent, or 0.
@@ -215,11 +220,15 @@ const CLASS_RECORD_KIND: u64 = 72
 const IS_INTERFACE: u64 = 1
 const IS_EXCEPTION: u64 = 2
 const IS_ENUM: u64 = 3
-const CLASS_CONSTANT_SIZE: u64 = 48
+const CLASS_CONSTANT_SIZE: u64 = 56
+const CLASS_CONSTANT_ATTRIBUTES: u64 = 48
 const CLASS_CONSTANT_ACCESS: u64 = 40
 
 /// A constant: address and length of the name, then its value as a Default record.
-const CONSTANT_SIZE: u64 = 40
+const CONSTANT_SIZE: u64 = 56
+const CONSTANT_ATTRIBUTES: u64 = 40
+/// CONST_DEPRECATED or 0.
+const CONSTANT_EXTRA_FLAGS: u64 = 48
 /// A zend_module_dep: the name, then the kind of the dependency. MODULE_DEP_REQUIRED is 1.
 const DEP_SIZE: u64 = 32
 const DEP_KIND: u64 = 24
@@ -231,7 +240,8 @@ const CONSTANT_FLAGS: i32 = 1
 
 /// One Handler per function follows the zend_function_entry table: the zend_string of the function name,
 /// or 0 before the first call.
-const HANDLER_SIZE: u64 = 32
+const HANDLER_SIZE: u64 = 40
+const HANDLER_ATTRIBUTES: u64 = 32
 /// Address of one Default per parameter.
 const HANDLER_DEFAULTS: u64 = 8
 /// 1 for a method, which gets an Object.
@@ -349,6 +359,10 @@ pub extern service Runtime {
     fn request_end() -> std.ffi.CFn<fn(i32, i32) -> i32>;
     /// Shows the exception as an error of this kind, and removes it.
     fn show_exception(exception: std.ffi.Ptr<u8>, kind: i32) -> i32 = "zend_exception_error";
+    fn add_attribute(field: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, count: u32, flags: u32, parameter: u32, line: u32) -> std.ffi.Ptr<u8> = "zend_add_attribute";
+    fn mark_attribute(class: std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8> = "zend_mark_internal_attribute";
+    /// The zend_internal_attribute of a class that PHP or an extension marked, by its name in lowercase.
+    fn internal_attribute(name: std.ffi.Ptr<u8>) -> Option<std.ffi.Ptr<u8>> = "zend_internal_attribute_get";
     fn update(table: std.ffi.Ptr<u8>, @ptr key: [u8], len: std.ffi.CSize, mut value: Zval) -> std.ffi.Ptr<u8> = "zend_hash_str_update";
     @c_symbol("php_ext_info")
     fn info() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>;
@@ -626,7 +640,7 @@ priv fn write_refs(ex: u64, args: Args) -> bool needs { Runtime, Threads, std.Un
 
 fn has_exception() -> bool needs { Threads, std.Unsafe } { get_u64(executor_globals(), GLOBALS_EXCEPTION) != 0 }
 
-priv fn property_name(at: u64) -> str needs { Runtime, std.Unsafe } {
+fn property_name(at: u64) -> str needs { Runtime, std.Unsafe } {
     std.text.from_utf8_lossy(read_bytes(get_u64(at, 0), get_u64(at, PROPERTY_LEN)).view_of())
 }
 
@@ -635,7 +649,7 @@ fn throw_error(message: str) needs { Runtime } {
     Runtime.throw(.None, format.view_of())
 }
 
-priv fn function_count(functions: u64) -> u64 needs { std.Unsafe } {
+fn function_count(functions: u64) -> u64 needs { std.Unsafe } {
     let n: u64 = 0
     while get_u64(functions, n * FUNCTION_SIZE) != 0 { n += 1 }
     n
@@ -1121,7 +1135,8 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
         let table = class_table(m.classes[i])
         let access = m.classes[i].access
         if m.classes[i].kind == .Enum { access |= ACC_FINAL }
-        set_u64(at, CLASS_RECORD_FLAGS, (access & (ACC_FINAL | ACC_ABSTRACT) | if access & ACC_READONLY != 0 { ACC_READONLY_CLASS } else { 0u32 }).to_u64())
+        set_u64(at, CLASS_RECORD_FLAGS, (access & (ACC_FINAL | ACC_ABSTRACT) | if access & ACC_READONLY != 0 { ACC_READONLY_CLASS } else { 0u32 } | if has_attribute(m.classes[i].attributes, "allowdynamicproperties") { ACC_ALLOW_DYNAMIC } else { 0u32 }).to_u64() | if has_attribute(m.classes[i].attributes, "attribute") { IS_ATTRIBUTE } else { 0 })
+        set_u64(at, CLASS_RECORD_ATTRIBUTES, attribute_table(m.classes[i].attributes, []))
         set_u64(at, CLASS_RECORD_STATICS, m.classes[i].statics.len())
         set_u64(at, CLASS_RECORD_CONSTANTS, class_constants(m.classes[i].constants))
         set_u64(at, CLASS_RECORD_CONSTANT_COUNT, m.classes[i].constants.len())
@@ -1143,6 +1158,8 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
         set_u64(at, 0, permanent_text(m.constants[i].name))
         set_u64(at, CONSTANT_LEN, m.constants[i].name.len())
         put_data(at + CONSTANT_VALUE, m.constants[i].value)
+        set_u64(at, CONSTANT_ATTRIBUTES, attribute_table(m.constants[i].attributes, []))
+        if has_attribute(m.constants[i].attributes, "deprecated") { set_u64(at, CONSTANT_EXTRA_FLAGS, 4) }
     }
     let module = permanent(MODULE_SIZE)
     std.ffi.MutPtr.from_raw<u16>(module).write(MODULE_SIZE.to_u16())
@@ -1168,7 +1185,7 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
     set_u64(module, MODULE_REQUEST_END, Runtime.request_end().raw())
     set_u64(module, MODULE_GLOBALS_SIZE, STATE_SIZE)
     set_u64(module, MODULE_GLOBALS, permanent(STATE_SIZE))
-    if m.classes.len() + m.constants.len() + m.settings.len() + m.hooks > 0 { set_u64(module, MODULE_STARTUP, Runtime.startup().raw()) }
+    set_u64(module, MODULE_STARTUP, Runtime.startup().raw())
     set_u64(module, MODULE_VERSION, permanent_text(m.version))
     set_u64(module, 160, build_id(ZTS).as_ptr())
     std.ffi.MutPtr.from_raw<u8>(module)
@@ -1196,6 +1213,7 @@ priv fn put_property(at: u64, default: u64, p: Property) needs { Runtime, std.Un
     set_u32(at, PROPERTY_MASK, p.param.types | if p.param.classes != "" { TYPE_NAME } else { 0u32 })
     set_u64(at, PROPERTY_CLASSES, permanent_text(p.param.classes))
     set_u32(at, PROPERTY_ACCESS, p.access)
+    set_u64(at, PROPERTY_ATTRIBUTES, attribute_table(p.param.attributes, []))
     put_default(default, p.param)
 }
 
@@ -1208,6 +1226,7 @@ priv fn class_constants(constants: Vec<ClassConstant>) -> u64 needs { Runtime, s
         set_u64(at, CONSTANT_LEN, constants[i].name.len())
         put_data(at + CONSTANT_VALUE, constants[i].value)
         set_u32(at, CLASS_CONSTANT_ACCESS, constants[i].access)
+        set_u64(at, CLASS_CONSTANT_ATTRIBUTES, attribute_table(constants[i].attributes, []))
     }
     out
 }
@@ -1225,7 +1244,7 @@ priv fn function_table(functions: Vec<Function>) -> u64 needs { Runtime, std.Uns
         set_u32(at, 24, functions[i].params.len().to_u32())
         if functions[i].direct { set_u64(handler, HANDLER_DIRECT, 1) }
         match functions[i].kind {
-            .Plain => {}
+            .Plain => set_u32(at, FUNCTION_FLAGS, functions[i].access),
             .Static => set_u32(at, FUNCTION_FLAGS, functions[i].access | ACC_STATIC),
             .Method => {
                 set_u64(handler, HANDLER_METHOD, 1)
@@ -1238,6 +1257,7 @@ priv fn function_table(functions: Vec<Function>) -> u64 needs { Runtime, std.Uns
         }
         set_u64(at, 16, arg_table(functions[i].params, functions[i].result))
         set_u64(handler, HANDLER_DEFAULTS, default_table(functions[i].params))
+        set_u64(handler, HANDLER_ATTRIBUTES, attribute_table(functions[i].attributes, functions[i].params))
     }
     table
 }
@@ -1271,6 +1291,24 @@ fn register_entry(number: i32) -> i32 {
             for i in 0..get_u64(header, HEADER_COUNT) {
                 if !register_class(get_u64(header, 0) + i * CLASS_RECORD_SIZE) { return 2 }
             }
+            for i in 0..get_u64(header, HEADER_COUNT) {
+                let record = get_u64(header, 0) + i * CLASS_RECORD_SIZE
+                if class_list_problem(record) is .Some(problem) {
+                    let _ = refuse_class(record, problem)
+                    return 2
+                }
+            }
+            for i in 0..get_u64(header, HEADER_CONSTANT_COUNT) {
+                if add_constant_attributes(get_u64(header, HEADER_CONSTANTS) + i * CONSTANT_SIZE, number) is .Some(problem) {
+                    report_start(E_CORE_ERROR, problem)
+                    return 2
+                }
+            }
+            if function_list_problem(header + HEADER_SIZE, TARGET_FUNCTION) is .Some(problem) {
+                report_start(E_CORE_ERROR, problem)
+                return 2
+            }
+            add_function_attributes(header + HEADER_SIZE, get_u64(compiler_globals(), GLOBALS_FUNCTIONS))
         }
         if get_u64(header, HEADER_HOOKS) & HOOK_START != 0 && Runtime.describe(CALL_HOOK, HOOK_START) == 0 {
             report_hook(c_text(get_u64(module_with_number(number), 32)), "on_start")
@@ -1299,17 +1337,18 @@ priv fn register_constant(record: u64, number: i32) needs { Runtime, std.Unsafe 
     let len = std.ffi.CSize.from_u64(get_u64(record, CONSTANT_LEN))
     let value = record + CONSTANT_VALUE
     let t = get_u8(value, 0)
+    let flags = CONSTANT_FLAGS | get_u64(record, CONSTANT_EXTRA_FLAGS).to_i32()
     if t == IS_LONG {
-        Runtime.int_constant(name, len, get_i64(value, DEFAULT_VALUE), CONSTANT_FLAGS, number)
+        Runtime.int_constant(name, len, get_i64(value, DEFAULT_VALUE), flags, number)
     } else if t == IS_DOUBLE {
-        Runtime.float_constant(name, len, get_f64(value, DEFAULT_VALUE), CONSTANT_FLAGS, number)
+        Runtime.float_constant(name, len, get_f64(value, DEFAULT_VALUE), flags, number)
     } else if t == IS_TRUE || t == IS_FALSE {
-        Runtime.bool_constant(name, len, t == IS_TRUE, CONSTANT_FLAGS, number)
+        Runtime.bool_constant(name, len, t == IS_TRUE, flags, number)
     } else if t == IS_STRING {
         let text = std.ffi.Ptr.from_raw<u8>(get_u64(value, DEFAULT_VALUE))
-        Runtime.string_constant(name, len, text, std.ffi.CSize.from_u64(get_u64(value, DEFAULT_LEN)), CONSTANT_FLAGS, number)
+        Runtime.string_constant(name, len, text, std.ffi.CSize.from_u64(get_u64(value, DEFAULT_LEN)), flags, number)
     } else {
-        Runtime.null_constant(name, len, CONSTANT_FLAGS, number)
+        Runtime.null_constant(name, len, flags, number)
     }
 }
 
@@ -1414,11 +1453,13 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, 
         if flags & ACC_ABSTRACT == 0 {
             if abstract_method(class.raw()) is .Some(name) { return refuse_class(record, "the abstract method $name of a parent or an interface is missing") }
         }
-        // A child of stdClass accepts all properties.
-        let dynamic = if parent != 0 { get_u32(parent, CLASS_FLAGS) & ACC_ALLOW_DYNAMIC } else { 0u32 }
+        // The attribute AllowDynamicProperties. A child has it from its parent, such as stdClass.
+        let dynamic = (flags | if parent != 0 { get_u32(parent, CLASS_FLAGS) } else { 0u32 }) & ACC_ALLOW_DYNAMIC
         set_u32(class.raw(), CLASS_FLAGS, get_u32(class.raw(), CLASS_FLAGS) | flags | if dynamic == 0u32 { ACC_NO_DYNAMIC_PROPERTIES } else { 0u32 })
     }
-    register_native(record, class.raw()) && declare_properties(record, class)
+    if !register_native(record, class.raw()) || !declare_properties(record, class) { return false }
+    add_class_attributes(record, class.raw())
+    true
 }
 
 /// Gives false after a message about a problem.
@@ -1528,7 +1569,7 @@ fn class_text(name: str) -> u64 needs { Runtime, Pointers, std.Unsafe } {
 }
 
 /// The zval of a Default record, for a class. A property without a default value gets no value.
-priv fn default_zval(at: u64) -> Zval needs { Runtime, Pointers, std.Unsafe } {
+fn default_zval(at: u64) -> Zval needs { Runtime, Pointers, std.Unsafe } {
     let t = get_u8(at, 0)
     if t == IS_STRING { return Zval { value: interned_string(get_u64(at, DEFAULT_VALUE), get_u64(at, DEFAULT_LEN)), type_: IS_STRING.to_u32(), extra: 0 } }
     // The shared empty array of PHP, which has no reference count.
@@ -1537,7 +1578,7 @@ priv fn default_zval(at: u64) -> Zval needs { Runtime, Pointers, std.Unsafe } {
 }
 
 /// A zend_string that stays until the process ends. Threads share it, so it must have no reference count.
-priv fn interned_string(from: u64, len: u64) -> u64 needs { Runtime, Pointers, std.Unsafe } {
+fn interned_string(from: u64, len: u64) -> u64 needs { Runtime, Pointers, std.Unsafe } {
     Pointers.intern(get_u64(Runtime.intern_pointer().raw(), 0), std.ffi.Ptr.from_raw<u8>(from), std.ffi.CSize.from_u64(len), true).raw()
 }
 
@@ -1580,7 +1621,7 @@ priv fn put_default(at: u64, p: Param) needs { Runtime, std.Unsafe } {
     if p.default is .Some(v) { put_data(at, v) }
 }
 
-priv fn put_data(at: u64, v: Data) needs { Runtime, std.Unsafe } {
+fn put_data(at: u64, v: Data) needs { Runtime, std.Unsafe } {
     match v {
         .Null => set_u32(at, 0, IS_NULL.to_u32()),
         .Int(n) => {
@@ -1660,7 +1701,7 @@ fn permanent(size: u64) -> u64 needs { Runtime } {
     Runtime.calloc(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(size)).raw()
 }
 
-priv fn permanent_text(text: str) -> u64 needs { Runtime, std.Unsafe } { permanent_bytes(std.bytes.of_str(text).view_of()) }
+fn permanent_text(text: str) -> u64 needs { Runtime, std.Unsafe } { permanent_bytes(std.bytes.of_str(text).view_of()) }
 
 /// A copy of `bytes` with a NUL at the end.
 priv fn permanent_bytes(bytes: [u8]) -> u64 needs { Runtime, std.Unsafe } {

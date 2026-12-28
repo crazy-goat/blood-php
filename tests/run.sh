@@ -67,7 +67,7 @@ compare types types &
 compare settings types &
 compare operators types &
 for t in hello levenshtein; do check $t hello & done
-for t in types_errors arrays classes constants signatures parameters calls refs objects exceptions members inherit enums state native handlers array_memory; do check $t types & done
+for t in types_errors arrays classes constants signatures parameters calls refs objects exceptions members inherit enums state native handlers attributes array_memory; do check $t types & done
 if [ -n "$fpm" ]; then for p in load load-opcache interrupted memory; do fpm $p & done; fi
 wait
 [ ! -f "$OUT/test/failed" ]

@@ -38,6 +38,7 @@ settings = blocks("docs/settings.md", "blood")
 state = blocks("docs/state.md", "blood")
 native = blocks("docs/native-data.md", "blood")
 operators = blocks("docs/operators.md", "blood")
+attributes = blocks("docs/attributes.md", "blood")
 head, tail = extension[:last], extension[last:]
 added = (
     '    m.function("demo_double(int n): int", double)\n'
@@ -48,7 +49,7 @@ added = (
     + textwrap.indent(settings[0] + settings[2] + settings[3], "    ")
     + textwrap.indent(state[1] + state[2], "    ")
     + textwrap.indent(operators[1] + native[1] + native[3] + 'm.class("Demo\\\\Copies") { c =>\n' + native[4] + "}\n", "    ")
-    + textwrap.indent(enums[1] + enums[3], "    ")
+    + textwrap.indent(enums[1] + enums[3] + attributes[0], "    ")
     + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
     + '    m.class("Demo\\\\Ticket", ticket)\n'
@@ -289,6 +290,60 @@ for line, cause in (
     ('m.setting("memory_limit", .Int(1))', "a different extension already has one of the settings"),
 ):
     broken_starts[line] = cause
+for line, cause in (
+    ('m.function("#[Deprecated demo_bad(): int", double)', '"#[Deprecated demo_bad(): int": "," or "]" is missing after an attribute'),
+    (
+        'm.function("#[NoDiscard] demo_bad(): void", double)',
+        '"#[NoDiscard] demo_bad(): void": a function without a result cannot have the attribute NoDiscard',
+    ),
+    (
+        'm.class("Bad") { c => c.method("#[NoDiscard] __construct()", add) }',
+        'class Bad: "#[NoDiscard] __construct()": a function without a result cannot have the attribute NoDiscard',
+    ),
+    ('m.function("#[SensitiveParameter] demo_bad(): int", double)', "demo_bad: the attribute SensitiveParameter is not possible here"),
+    (
+        'm.function("demo_bad(#[SensitiveParameter] #[SensitiveParameter] int a): int", double)',
+        "demo_bad: the attribute SensitiveParameter is possible only one time",
+    ),
+    ('m.class("#[SensitiveParameter] Bad") { _c => }', "class Bad: the attribute SensitiveParameter is not possible here"),
+    ('m.class("Bad") { c => c.property("#[Demo\\\\Route(\'a\')] int a") }', "class Bad: a: the attribute Demo\\Route is not possible here"),
+    (
+        'm.class("Bad") { c => c.static_property("#[SensitiveParameter] int a") }',
+        "class Bad: a: the attribute SensitiveParameter is not possible here",
+    ),
+    (
+        'm.class("Bad") { c => c.constant("#[SensitiveParameter] A", .Null) }',
+        "class Bad: A: the attribute SensitiveParameter is not possible here",
+    ),
+    (
+        'm.class("Bad") { c => c.method("#[SensitiveParameter] f(): int", add) }',
+        "class Bad: f: the attribute SensitiveParameter is not possible here",
+    ),
+    (
+        'm.add_enum("Bad") { c => c.add_case("#[SensitiveParameter] A") }',
+        "class Bad: A: the attribute SensitiveParameter is not possible here",
+    ),
+    (
+        'm.class("Bad") { c => c.property("#[Later] int a") }\n    m.class("#[Attribute(Attribute::TARGET_METHOD)] Later") { _c => }',
+        "class Bad: a: the attribute Later is not possible here",
+    ),
+    ('m.class("#[A(a\\\\b: 1)] Bad") { _c => }', '"#[A(a\\b: 1)] Bad": the name a\\b is not correct'),
+    (
+        'm.class("Bad") { c => c.property("private #[A] int a") }',
+        'class Bad: "private #[A] int a": the attributes must be before the modifiers',
+    ),
+    ('m.class("#[Deprecated] Bad") { _c => }', 'class Bad: "Bad": a class cannot have the attribute Deprecated'),
+    (
+        "m.class(\"#[Attribute('a')] Bad\") { _c => }",
+        'class Bad: "Bad": the argument of Attribute must be its constants, such as Attribute::TARGET_CLASS',
+    ),
+    ('m.class("#[Attribute] abstract Bad") { _c => }', 'class Bad: "Bad": only a class that is not abstract can be an attribute'),
+    (
+        'm.class("#[AllowDynamicProperties] readonly Bad") { _c => }',
+        'class Bad: "Bad": only a class that is not readonly can have the attribute AllowDynamicProperties',
+    ),
+):
+    broken_starts[line] = cause
 test = r"""
 echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
@@ -323,6 +378,10 @@ test += "clone new Demo\\Copies; try { clone $d; } catch (Error $e) { echo $e->g
 want += "34Trying to clone an uncloneable object of class Demo\\Dictionary"
 test += "$s = new Demo\\Money(150) + new Demo\\Money(50); echo $s, json_encode($s > new Demo\\Money(199));"
 want += "200 centstrue"
+test += "$m = new ReflectionMethod('Demo\\Users', 'list'); echo $m->getAttributes(Demo\\Route::class)[0]->newInstance()->path;"
+test += "echo json_encode(demo_login('Ada', 'long password'));"
+test += "echo (new ReflectionClassConstant('Demo\\Users', 'MAX'))->getAttributes()[0]->getArguments()[0];"
+want += "/users/listtrueuse Demo\\LIMIT"
 os.makedirs("pkg/demo")
 try:
     with open("pkg/demo/package.blood", "w", encoding="utf-8") as f:
@@ -350,6 +409,14 @@ try:
     start = subprocess.run(php, capture_output=True, text=True)
     if 'because required module "missing" is not loaded' not in start.stdout + start.stderr:
         sys.exit(f"FAIL  missing extension: status {start.returncode}\n{start.stdout}{start.stderr}")
+    # PHP keeps its own constant, and the attribute must not go to it.
+    with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
+        f.write("\n".join([head, added, '    m.constant("#[Demo\\\\Mark] E_ALL", .Int(1))\n', *parts[2:]]))
+    subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True, stdout=subprocess.DEVNULL)
+    php[-1] = "echo E_ALL > 1 ? 'kept' : 'changed', PHP_VERSION_ID < 80500 ? 0 : count((new ReflectionConstant('E_ALL'))->getAttributes());"
+    start = subprocess.run(php, capture_output=True, text=True)
+    if "Constant E_ALL already defined" not in start.stdout + start.stderr or not start.stdout.endswith("kept0"):
+        sys.exit(f"FAIL  constant of PHP: status {start.returncode}\n{start.stdout}{start.stderr}")
     print("ok    errors at the start")
 finally:
     shutil.rmtree("pkg/demo")

@@ -1,0 +1,56 @@
+namespace types
+
+/// For tests/attributes.php, which has the same code in PHP.
+fn attributes(mut m: php.Module) needs { php.Php } {
+    m.class("#[Attribute] Types\\Mark") { c =>
+        c.property("array all = []")
+        c.method("__construct(mixed ...all)") { this, args =>
+            // The variadic arguments, and then the ones with names.
+            let all = php.Array.new()
+            for value in args.items { all.push(copy(value)) }
+            for entry in args.named.items { all.items.push(entry.clone()) }
+            this.set(0, .Array(all))
+            .Null
+        }
+    }
+    m.class("#[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_PARAMETER | Attribute::IS_REPEATABLE)] final Types\\Tag") { c =>
+        c.method("__construct(string name)") { _this, _args => .Null }
+    }
+    m.function("#[Types\\Mark(1, -2.5, 'text', name: \"a\\n\", none: null, yes: true), Unknown\\Name] types_marked(#[Types\\Mark] int a, #[\\SensitiveParameter] string $$secret = 'x', #[Types\\Tag('p'), Types\\Tag('q')] int ...rest): array") { _args =>
+        let .Some(trace) = php.call("debug_backtrace", []) else { return .Thrown }
+        result(.Some(trace))
+    }
+    m.function("#[Deprecated('use types_marked', since: '1.2')] types_old(): int") { _args => .Int(1) }
+    m.function("#[NoDiscard('it matters')] types_result(): int") { _args => .Int(2) }
+    m.constant("#[Deprecated('gone')] Types\\Sub\\OLD_ONE", .Int(1))
+    m.constant("#[Types\\Mark('constant')] TYPES_MARKED", .Str(std.bytes.of_str("value")))
+    m.class("#[Types\\Mark('class')] #[Types\\Tag('a')] #[Types\\Tag('b')] Types\\Marked") { c =>
+        c.constant("#[Types\\Mark('constant')] final protected LIMIT", .Int(3))
+        c.constant("#[Deprecated] OLD", .Int(4))
+        c.property("#[Types\\Mark('property')] private int count = 0")
+        c.static_property("#[Types\\Mark('static')] protected ?string label = null")
+        c.method("#[Types\\Mark('method')] list(#[Types\\Mark('parameter')] int a = 0, #[SensitiveParameter] string b = ''): array") { _this, _args =>
+            let .Some(trace) = php.call("debug_backtrace", []) else { return .Thrown }
+            result(.Some(trace))
+        }
+        c.static_method("#[Deprecated(message: 'use list')] old(): int") { _args => .Int(5) }
+    }
+    m.class("Types\\MarkedChild") { c =>
+        c.extends("Types\\Marked")
+    }
+    m.class("#[attribute(\\attribute::TARGET_CLASS)] Types\\LowerMark") { _c => }
+    m.class("#[AllowDynamicProperties] Types\\Open") { c =>
+        c.property("int a = 1")
+    }
+    m.class("#[AllowDynamicProperties] Types\\MarkedOpen") { c =>
+        c.extends("Types\\Marked")
+    }
+    m.interface("#[Types\\Mark('interface')] Types\\MarkedShape") { c =>
+        c.abstract_method("#[Types\\Mark('abstract')] area(#[Types\\Mark] int scale): float")
+        c.constant("#[Types\\Mark('constant')] SIDES", .Int(4))
+    }
+    m.add_enum("#[Types\\Mark('enum')] Types\\MarkedSuit: string") { c =>
+        c.add_case_value("#[Types\\Mark('case')] Hearts", .Str(std.bytes.of_str("H")))
+        c.add_case_value("#[Deprecated('no spades')] Spades", .Str(std.bytes.of_str("S")))
+    }
+}

@@ -3,6 +3,7 @@
  * make sure that they are correct for this PHP version. */
 #include "php.h"
 #include "zend_globals.h"
+#include "zend_attributes.h"
 #include <stdio.h>
 
 #define U32(name, value) printf("const %s: u32 = %luu32\n", name, (unsigned long)(value))
@@ -126,6 +127,20 @@ SAME(IS_OBJ_DESTRUCTOR_CALLED << GC_FLAGS_SHIFT, 256);
 SAME(ZEND_ACC_INTERFACE, 1);
 SAME(ZEND_ACC_TRAIT, 2);
 SAME(ZEND_ACC_CHANGED, 8);
+SAME(ZEND_ACC_DEPRECATED, 2048);
+SAME(CONST_DEPRECATED, 4);
+SAME(offsetof(zend_constant, value.u2.constant_flags), 12);
+SAME(sizeof(zend_attribute_arg), 24);
+SAME(offsetof(zend_attribute_arg, value), 8);
+SAME(offsetof(zend_internal_attribute, flags), 8);
+SAME(ZEND_ATTRIBUTE_PERSISTENT, 1);
+SAME(ZEND_ATTRIBUTE_TARGET_CLASS, 1);
+SAME(ZEND_ATTRIBUTE_TARGET_FUNCTION, 2);
+SAME(ZEND_ATTRIBUTE_TARGET_METHOD, 4);
+SAME(ZEND_ATTRIBUTE_TARGET_PROPERTY, 8);
+SAME(ZEND_ATTRIBUTE_TARGET_CLASS_CONST, 16);
+SAME(ZEND_ATTRIBUTE_TARGET_PARAMETER, 32);
+SAME(ZEND_ATTRIBUTE_TARGET_ALL, ZEND_ATTRIBUTE_IS_REPEATABLE - 1);
 SAME(ZEND_ACC_ALLOW_DYNAMIC_PROPERTIES, 32768);
 SAME(offsetof(zend_string, gc.refcount), 0);
 SAME(offsetof(zend_string, gc.u.type_info), 4);
@@ -261,6 +276,30 @@ int main(void)
     U32("ACC_USE_GUARDS", ZEND_ACC_USE_GUARDS);
     printf("/// zend_compiler_globals.class_table\n");
     U64("GLOBALS_CLASSES", offsetof(zend_compiler_globals, class_table));
+    printf("/// zend_compiler_globals.function_table and zend_executor_globals.zend_constants\n");
+    U64("GLOBALS_FUNCTIONS", offsetof(zend_compiler_globals, function_table));
+    U64("GLOBALS_CONSTANTS", offsetof(zend_executor_globals, zend_constants));
+    printf("/// The attributes of a function, a class, a property, a class constant and, from PHP 8.5, a global constant.\n");
+    U64("FUNC_ATTRIBUTES", offsetof(zend_internal_function, attributes));
+    U64("CLASS_ATTRIBUTES", offsetof(zend_class_entry, attributes));
+    U64("PROPERTY_INFO_ATTRIBUTES", offsetof(zend_property_info, attributes));
+    U64("CONSTANT_INFO_ATTRIBUTES", offsetof(zend_class_constant, attributes));
+#ifdef ZEND_ATTRIBUTE_TARGET_CONST
+    U64("GLOBAL_CONSTANT_ATTRIBUTES", offsetof(zend_constant, attributes));
+    U32("TARGET_CONSTANT", ZEND_ATTRIBUTE_TARGET_CONST);
+#else
+    U64("GLOBAL_CONSTANT_ATTRIBUTES", 0);
+    U32("TARGET_CONSTANT", 0);
+#endif
+    U32("TARGET_REPEATABLE", ZEND_ATTRIBUTE_IS_REPEATABLE);
+    printf("/// zend_attribute.args\n");
+    U64("ATTRIBUTE_ARGS", offsetof(zend_attribute, args));
+    printf("/// A function with a result that the caller must use, or 0 before PHP 8.5.\n");
+#ifdef ZEND_ACC_NODISCARD
+    U32("ACC_NODISCARD", ZEND_ACC_NODISCARD);
+#else
+    U32("ACC_NODISCARD", 0);
+#endif
     printf("/// zend_executor_globals.fake_scope\n");
     U64("GLOBALS_SCOPE", offsetof(zend_executor_globals, fake_scope));
     printf("/// zend_executor_globals.current_execute_data\n");

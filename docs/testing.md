@@ -16,6 +16,7 @@ In a new clone, `blood lint` and `blood test` need the file `pkg/php/php_version
 - `tests/docs.py` builds the examples from this documentation.
 - `calls` compares callbacks and calls from Blood with the same calls in PHP. It also ends requests in the middle of a call.
 - `handlers` checks errors in operators, comparisons and casts, child classes, and the memory. `jit` repeats `handlers` and `operators` with the JIT compiler of PHP.
+- `attributes` compares the reflection of attributes with the same code in PHP, and checks the effects of the attributes of PHP.
 - `native` checks Blood values in objects, also with fibers, `clone` and errors, and that the memory does not grow.
 - `state` checks the values of a request, and the code at the start and the end, in separate processes.
 - `signatures` and `parameters` compare Blood with the same functions in PHP: types, conversions, references and errors.

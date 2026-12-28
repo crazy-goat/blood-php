@@ -4,16 +4,25 @@ namespace php
 
 /// A parameter or a property. `types` is a set of MAY_BE bits. `classes` has the class names, with "|"
 /// between them.
-pub struct Param { name: str, types: u32, classes: str, default: Option<Data>, by_ref: bool, variadic: bool }
+pub struct Param { name: str, types: u32, classes: str, default: Option<Data>, by_ref: bool, variadic: bool, attributes: Vec<Attribute> }
 
-struct Signature { access: u32, name: str, params: Vec<Param>, result: Types }
+struct Signature { attributes: Vec<Attribute>, access: u32, name: str, params: Vec<Param>, result: Types }
 
 struct Types { bits: u32, classes: str }
 
 struct PropertySignature { param: Param, access: u32 }
 
+/// Reads the attributes before the name of a global constant.
+fn read_constant(text: str) -> Result<Named, str> {
+    let r = reader(text, false)
+    let attributes = r.attributes()
+    if r.problem is .Some(problem) { return .Err(problem.clone()) }
+    r.space()
+    .Ok(Named { name: r.part(r.at), access: 0u32, attributes })
+}
+
 /// The words before the name of a class or a constant.
-struct Named { name: str, access: u32 }
+struct Named { name: str, access: u32, attributes: Vec<Attribute> }
 
 /// The place in a signature. After the first problem, `at` is the end of the text.
 struct Reader { text: Vec<u8>, at: u64, problem: Option<str>, in_class: bool }
@@ -22,10 +31,11 @@ struct Reader { text: Vec<u8>, at: u64, problem: Option<str>, in_class: bool }
 /// have a namespace. A method can have the modifiers in `allowed`.
 fn read_signature(text: str, namespaces: bool, allowed: u32) -> Result<Signature, str> {
     let r = reader(text, !namespaces)
+    let attributes = r.attributes()
     let access = r.modifiers(allowed)
     let name = r.word()
     if name == "" { r.fail("the name is missing") } else { r.check_name(name, namespaces) }
-    let out = Signature { access, name, params: Vec.new<Param>(), result: Types { bits: 0, classes: "" } }
+    let out = Signature { attributes, access, name, params: Vec.new<Param>(), result: Types { bits: 0, classes: "" } }
     r.expect(40u8, "\"(\" is missing after the name")
     while r.problem is .None && !r.take(41u8) {
         let p = r.param()
@@ -59,8 +69,11 @@ fn read_signature(text: str, namespaces: bool, allowed: u32) -> Result<Signature
 /// Reads for example "private int count = 0". `always` has modifiers that each property of the class has.
 fn read_property(text: str, allowed: u32, always: u32) -> Result<PropertySignature, str> {
     let r = reader(text, true)
+    let attributes = r.attributes()
     let access = r.modifiers(allowed) | always
     let param = r.param()
+    if param.attributes.len() > 0 { r.fail("the attributes must be before the modifiers") }
+    param.attributes = attributes
     if access & ACC_READONLY != 0 && param.default is .Some(_) { r.fail("a readonly property cannot have a default value") }
     if param.types & MAY_BE_CALLABLE != 0 { r.fail("a property cannot have the type callable") }
     if param.by_ref || param.variadic { r.fail("a property cannot be by reference or variadic") }
@@ -71,16 +84,18 @@ fn read_property(text: str, allowed: u32, always: u32) -> Result<PropertySignatu
 /// Reads for example "abstract Demo\\Shape" or "protected LIMIT".
 fn read_name(text: str, namespaces: bool, allowed: u32) -> Result<Named, str> {
     let r = reader(text, true)
+    let attributes = r.attributes()
     let access = r.modifiers(allowed)
     let name = r.word()
     if name == "" { r.fail("the name is missing") } else { r.check_name(name, namespaces) }
     if r.end() is .Some(problem) { return .Err(problem) }
-    .Ok(Named { name, access })
+    .Ok(Named { name, access, attributes })
 }
 
 /// Reads for example "Demo\\Suit" or "Demo\\Suit: string". `access` is the type of the values: IS_LONG, IS_STRING, or 0.
 fn read_enum(text: str) -> Result<Named, str> {
     let r = reader(text, true)
+    let attributes = r.attributes()
     let name = r.word()
     if name == "" { r.fail("the name is missing") } else { r.check_name(name, true) }
     let backing = 0u32
@@ -89,7 +104,7 @@ fn read_enum(text: str) -> Result<Named, str> {
         if is_name(word, "int") { backing = IS_LONG.to_u32() } else if is_name(word, "string") { backing = IS_STRING.to_u32() } else { r.fail("the values of an enum are int or string") }
     }
     if r.end() is .Some(problem) { return .Err(problem) }
-    .Ok(Named { name, access: backing })
+    .Ok(Named { name, access: backing, attributes })
 }
 
 /// Reads the words before a name or a type, such as "final protected". A method or a constant can also have
@@ -132,7 +147,7 @@ priv fn modifier(word: str) -> u32 {
 priv fn reader(text: str, in_class: bool) -> Reader { Reader { text: std.bytes.of_str(text), at: 0, problem: .None, in_class } }
 
 /// Keeps the first problem and goes to the end of the text.
-priv fn Reader.fail(mut r: Reader, message: str) {
+fn Reader.fail(mut r: Reader, message: str) {
     if r.problem is .None { r.problem = .Some(message.clone()) }
     r.at = r.text.len()
 }
@@ -155,7 +170,7 @@ priv fn Reader.part(r: Reader, from: u64) -> str {
 }
 
 /// The current byte, or 0 at the end.
-priv fn Reader.peek(r: Reader) -> u8 { if r.at < r.text.len() { r.text[r.at] } else { 0u8 } }
+fn Reader.peek(r: Reader) -> u8 { if r.at < r.text.len() { r.text[r.at] } else { 0u8 } }
 
 /// The current byte, and goes to the next one. 0 at the end.
 priv fn Reader.next(mut r: Reader) -> u8 {
@@ -164,24 +179,24 @@ priv fn Reader.next(mut r: Reader) -> u8 {
     b
 }
 
-priv fn Reader.space(mut r: Reader) {
+fn Reader.space(mut r: Reader) {
     while r.peek() == 32u8 || r.peek() == 9u8 || r.peek() == 10u8 || r.peek() == 13u8 { r.at += 1 }
 }
 
 /// Goes after `b` if it is the next byte that is not a space.
-priv fn Reader.take(mut r: Reader, b: u8) -> bool {
+fn Reader.take(mut r: Reader, b: u8) -> bool {
     r.space()
     if r.peek() != b { return false }
     r.at += 1
     true
 }
 
-priv fn Reader.expect(mut r: Reader, b: u8, message: str) {
+fn Reader.expect(mut r: Reader, b: u8, message: str) {
     if !r.take(b) { r.fail(message) }
 }
 
 /// A name, or an empty text. It can have backslashes; `check_name` looks at their places.
-priv fn Reader.word(mut r: Reader) -> str {
+fn Reader.word(mut r: Reader) -> str {
     r.space()
     let out = Vec.new<u8>()
     while is_name_byte(r.peek(), out.len() == 0) { out.push(r.next()) }
@@ -189,7 +204,7 @@ priv fn Reader.word(mut r: Reader) -> str {
 }
 
 /// A backslash is only correct in a namespace, between two names.
-priv fn Reader.check_name(mut r: Reader, name: str, namespaces: bool) {
+fn Reader.check_name(mut r: Reader, name: str, namespaces: bool) {
     let bytes = std.bytes.of_str(name)
     let first = true
     for b in bytes {
@@ -216,8 +231,9 @@ fn is_name(text: str, lower: str) -> bool {
     std.bytes.eq_ignore_ascii_case(bytes.view_of(), 0, bytes.len(), lower)
 }
 
-/// A type, "&" for a reference, "..." for a variadic parameter, a name and an optional default value.
+/// Attributes, a type, "&" for a reference, "..." for a variadic parameter, a name and an optional default value.
 priv fn Reader.param(mut r: Reader) -> Param {
+    let attributes = r.attributes()
     let set = r.type_set(false)
     let types = set.bits
     let by_ref = r.take(38u8)
@@ -227,7 +243,7 @@ priv fn Reader.param(mut r: Reader) -> Param {
     let name = r.word()
     if name == "" { r.fail("a name is missing after a type") } else { r.check_name(name, false) }
     if by_ref && types & MAY_BE_CALLABLE != 0 { r.fail("the type callable cannot be by reference") }
-    let out = Param { name, types, classes: set.classes, default: .None, by_ref, variadic }
+    let out = Param { name, types, classes: set.classes, default: .None, by_ref, variadic, attributes }
     if r.take(61u8) {
         if variadic { r.fail("the variadic parameter ${out.name} cannot have a default value") }
         let value = r.value()
@@ -320,7 +336,7 @@ priv fn type_bits(name: str) -> u32 {
 }
 
 /// A default value.
-priv fn Reader.value(mut r: Reader) -> Data {
+fn Reader.value(mut r: Reader) -> Data {
     r.space()
     let b = r.peek()
     if b == 39u8 || b == 34u8 { return .Str(r.string()) }
