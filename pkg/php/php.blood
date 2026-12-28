@@ -256,6 +256,21 @@ pub fn Module.interface(mut m: Module, name: str, describe: (mut Class) -> ()) {
     m.add_class(name, .Interface, 0u32, describe)
 }
 
+/// Adds an enum: "Demo\\Suit", or with values "Demo\\Suit: string". `describe` adds its cases, constants and methods.
+pub fn Module.add_enum(mut m: Module, signature: str, describe: (mut Class) -> ()) {
+    if m.task.running {
+        m.class(signature, describe)
+        return
+    }
+    match read_enum(signature) {
+        .Ok(read) => m.add_class(read.name, .Enum, 0u32) { c =>
+            c.backing = read.access
+            describe(mut c)
+        },
+        .Err(problem) => m.fail(signature, problem),
+    }
+}
+
 priv fn Module.add_class(mut m: Module, name: str, kind: ClassKind, allowed: u32, describe: (mut Class) -> ()) {
     match read_name(name, true, allowed) {
         .Ok(read) => {

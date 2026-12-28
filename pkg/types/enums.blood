@@ -1,0 +1,82 @@
+namespace types
+
+/// The enums for tests/enums.php. The test has the same ones in PHP.
+fn enums(mut m: php.Module) needs { php.Php } {
+    m.interface("Types\\HasColor") { c =>
+        c.constant("SHADES", .Int(2))
+        c.abstract_method("color(): string")
+    }
+    m.add_enum("Types\\Direction") { c =>
+        c.add_case("Up")
+        c.add_case("Down")
+        c.method("opposite(): self", opposite)
+    }
+    m.add_enum("Types\\Suit: string", suit)
+    m.add_enum("Types\\Level: int") { c =>
+        c.add_case_value("Low", .Int(-1))
+        c.add_case_value("None", .Int(0))
+        c.add_case_value("High", .Int(9223372036854775807))
+    }
+    m.add_enum("Types\\Nothing") { c => c.constant("X", .Int(1)) }
+    m.function("Types\\enum_facts(\\UnitEnum e): array", enum_facts)
+    m.function("Types\\enum_get(string class, string name): \\UnitEnum", enum_get)
+    m.function("Types\\enum_same(\\Types\\Suit a, ?\\Types\\Suit b = null): bool", enum_same)
+}
+
+fn suit(mut c: php.Class) needs { php.Php } {
+    c.implements("Types\\HasColor")
+    c.add_case_value("Hearts", text("H"))
+    c.add_case_value("Spades", text("S"))
+    c.add_case_value("Empty", text(""))
+    c.constant("Wild", text("H"))
+    c.constant("private SECRET", .Int(7))
+    c.method("color(): string", suit_color)
+    c.static_method("make(string letter): ?static", suit_make)
+    c.method("private hidden(): int", suit_hidden)
+}
+
+fn case_or_thrown(found: Option<php.Ref>) -> php.Value {
+    let .Some(case_) = found else { return .Thrown }
+    .Ref(case_)
+}
+
+fn opposite(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(name) = this.object().property("name") else { return .Thrown }
+    case_or_thrown(php.enum_case("Types\\Direction", if name.bytes() == std.bytes.of_str("Up") { "Down" } else { "Up" }))
+}
+
+fn suit_color(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(value) = this.object().property("value") else { return .Thrown }
+    .Str(std.bytes.of_str(if value.bytes() == std.bytes.of_str("H") { "red" } else { "black" }))
+}
+
+fn suit_make(mut args: php.Args) -> php.Value needs { php.Php } {
+    result(php.call("Types\\Suit::tryFrom", [.Str(args.bytes(0).to_vec())]))
+}
+
+fn suit_hidden(mut _this: php.Object, mut _args: php.Args) -> php.Value { .Int(1) }
+
+/// The class, the name and the value of a case. PHP code can also give its own enums.
+fn enum_facts(mut args: php.Args) -> php.Value needs { php.Php } {
+    let e = args.ref(0)
+    let out = php.Array.new()
+    out.push(.Str(std.bytes.of_str(e.class_name())))
+    let .Some(name) = e.property("name") else { return .Thrown }
+    out.push(name)
+    if e.is_a("BackedEnum") {
+        let .Some(value) = e.property("value") else { return .Thrown }
+        out.push(value)
+    }
+    .Array(out)
+}
+
+fn enum_get(mut args: php.Args) -> php.Value needs { php.Php } {
+    case_or_thrown(php.enum_case(std.text.from_utf8_lossy(args.bytes(0)), std.text.from_utf8_lossy(args.bytes(1))))
+}
+
+fn enum_same(mut args: php.Args) -> php.Value needs { php.Php } {
+    if args.is_null(1) { return .Bool(false) }
+    let .Some(first) = args.ref(0).property("name") else { return .Thrown }
+    let .Some(second) = args.ref(1).property("name") else { return .Thrown }
+    .Bool(first.bytes() == second.bytes())
+}
