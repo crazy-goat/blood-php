@@ -50,6 +50,9 @@ priv fn last_part(name: str) -> str {
 /// The words before the name of a class or a constant.
 struct Named { name: str, access: u32, attributes: Vec<Attribute> }
 
+/// The type is empty for a constant without one.
+struct ConstantSignature { name: str, access: u32, attributes: Vec<Attribute>, type_: Types }
+
 /// The place in a signature. After the first problem, `at` is the end of the text.
 struct Reader { text: Vec<u8>, at: u64, problem: Option<str>, in_class: bool }
 
@@ -120,6 +123,28 @@ fn read_name(text: str, namespaces: bool, allowed: u32) -> Result<Named, str> {
     .Ok(Named { name, access, attributes })
 }
 
+/// Reads for example "protected LIMIT" or "final ?array NAMES".
+fn read_class_constant(text: str) -> Result<ConstantSignature, str> {
+    let r = reader(text, true)
+    let attributes = r.attributes()
+    let access = r.modifiers(VISIBILITY | ACC_FINAL)
+    let type_ = Types { bits: 0, classes: "" }
+    let start = r.at
+    let name = r.word()
+    r.space()
+    // A constant can have the name of a type, so one word is always the name.
+    if name != "" && r.at < r.text.len() || name == "" && (r.peek() == 63u8 || r.peek() == 40u8) {
+        r.at = start
+        type_ = r.type_set(false)
+        if type_.bits & MAY_BE_CALLABLE != 0 { r.fail("a constant cannot have the type callable") }
+        if type_.bits & MAY_BE_RESOURCE != 0 && type_.bits != MAY_BE_ANY { r.fail("a constant cannot have the type resource") }
+        name = r.word()
+    }
+    if name == "" { r.fail("the name is missing") } else { r.check_name(name, false) }
+    if r.end() is .Some(problem) { return .Err(problem) }
+    .Ok(ConstantSignature { name, access, attributes, type_ })
+}
+
 /// Reads for example "Demo\\Suit" or "Demo\\Suit: string". `access` is the type of the values: IS_LONG, IS_STRING, or 0.
 fn read_enum(text: str) -> Result<Named, str> {
     let r = reader(text, true)
@@ -144,12 +169,18 @@ priv fn Reader.modifiers(mut r: Reader, allowed: u32) -> u32 {
         let start = r.at
         let word = r.word()
         let bit = modifier(word)
+        if bit & VISIBILITY != 0 && allowed & ACC_SET != 0 && r.peek() == 40u8 {
+            r.at += 1
+            if !is_name(r.word(), "set") || r.next() != 41u8 { r.fail("write ${std.text.ascii_lower_str(word)}(set) for the visibility of a write") }
+            // The flags for a write have the same order.
+            bit = bit << 10
+        }
         r.space()
         if bit == 0 || r.at >= r.text.len() || r.peek() == 40u8 {
             r.at = start
             break
         }
-        if out & bit != 0 || (bit & VISIBILITY != 0 && out & VISIBILITY != 0) {
+        if out & bit != 0 || (bit & VISIBILITY != 0 && out & VISIBILITY != 0) || (bit & ACC_SET != 0 && out & ACC_SET != 0) {
             r.fail("there are too many modifiers")
         } else if allowed & bit == 0 {
             r.fail("the modifier $word is not possible here")

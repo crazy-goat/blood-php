@@ -56,6 +56,7 @@ const TYPE_MASK: u64 = 8
 const TYPE_LIST_BIT: u32 = 4194304u32
 /// zend_class_constant.value.u2, which has the access flags.
 const CONSTANT_INFO_FLAGS: u64 = 12
+const CONSTANT_INFO_CLASS: u64 = 32
 const CLASS_FLAGS: u64 = 28
 const FUNC_NAME: u64 = 8
 const FUNC_SCOPE: u64 = 16
@@ -118,6 +119,8 @@ const ACC_PRIVATE: u32 = 4u32
 const VISIBILITY: u32 = 7u32
 const ACC_STATIC: u32 = 16u32
 const ACC_FINAL: u32 = 32u32
+/// public(set), protected(set) and private(set) of a property: VISIBILITY << 10.
+const ACC_SET: u32 = 7168u32
 const ACC_ABSTRACT: u32 = 64u32
 /// For a property. A class has a different flag.
 const ACC_READONLY: u32 = 128u32
@@ -159,7 +162,7 @@ const TYPE_NAME: u32 = 16777216u32
 const TYPE_ARENA: u32 = 1048576u32
 /// IS_STR_INTERNED in the type_info of a zend_string.
 const GC_INTERNED: u32 = 64u32
-const API_82: u32 = 20220829u32
+const TYPE_ITERABLE: u32 = 2097152u32
 const TYPE_UNION: u32 = 4456448u32
 const TYPE_INTERSECTION: u32 = 4718592u32
 /// In ARG_HIDDEN: the last bytes have the types, also if there are none.
@@ -235,7 +238,9 @@ const CLASS_RECORD_KIND: u64 = 72
 const IS_INTERFACE: u64 = 1
 const IS_EXCEPTION: u64 = 2
 const IS_ENUM: u64 = 3
-const CLASS_CONSTANT_SIZE: u64 = 56
+const CLASS_CONSTANT_SIZE: u64 = 64
+const CLASS_CONSTANT_CLASSES: u64 = 56
+const CLASS_CONSTANT_MASK: u64 = 44
 const CLASS_CONSTANT_ATTRIBUTES: u64 = 48
 const CLASS_CONSTANT_ACCESS: u64 = 40
 
@@ -268,6 +273,13 @@ const HANDLER_DIRECT: u64 = 24
 const DEFAULT_SIZE: u64 = 24
 const DEFAULT_VALUE: u64 = 8
 const DEFAULT_LEN: u64 = 16
+/// One element of an array in a constant: the value, and then the key, both as a Default record.
+/// DEFAULT_VALUE of the array is the address of the first element, and DEFAULT_LEN is the count.
+const ELEMENT_SIZE: u64 = 48
+const ELEMENT_KEY: u64 = 24
+/// sizeof(zend_array), and GC_IMMUTABLE: PHP makes a copy before a change.
+const HASH_SIZE: u64 = 56
+const GC_IMMUTABLE: u32 = 64u32
 
 @repr(C) @derive(Copy)
 struct Zval { value: u64, type_: u32, extra: u32 }
@@ -305,7 +317,6 @@ pub extern service Runtime {
     fn implement(class: std.ffi.Ptr<u8>, interface: std.ffi.Ptr<u8>) = "zend_do_implement_interface";
     fn remove(table: std.ffi.Ptr<u8>, @ptr key: [u8], len: std.ffi.CSize) -> i32 = "zend_hash_str_del";
     fn declare_property(class: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mut default: Zval, access: i32, doc: Option<std.ffi.Ptr<u8>>, move type_: ZendType) -> std.ffi.Ptr<u8> = "zend_declare_typed_property";
-    fn declare_constant(class: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mut value: Zval, access: i32, doc: Option<std.ffi.Ptr<u8>>) -> std.ffi.Ptr<u8> = "zend_declare_class_constant_ex";
     /// Gives 0 after an exception. PHP checks the class in GLOBALS_SCOPE.
     fn static_property(class: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, access: i32) -> Option<std.ffi.Ptr<u8>> = "zend_std_get_static_property";
     fn set_static_property(class: std.ffi.Ptr<u8>, @ptr name: [u8], len: std.ffi.CSize, mut value: Zval) -> i32 = "zend_update_static_property";
@@ -338,6 +349,8 @@ pub extern service Runtime {
     /// Address of a variable that holds the address of the function for `intern`.
     @c_symbol("zend_string_init_interned")
     fn intern_pointer() -> std.ffi.Ptr<u8>;
+    fn start_array(array: std.ffi.MutPtr<u8>, size: u32, destroy: Option<std.ffi.Ptr<u8>>, persistent: bool) = "_zend_hash_init";
+    fn set_key(array: std.ffi.MutPtr<u8>, key: std.ffi.Ptr<u8>, mut value: Zval) -> std.ffi.Ptr<u8> = "zend_hash_update";
     @c_symbol("zend_empty_array")
     fn empty_array() -> std.ffi.Ptr<u8>;
     // These four are variadic in C. Use c_format() for `format`.
@@ -1278,6 +1291,9 @@ priv fn class_constants(constants: Vec<ClassConstant>) -> u64 needs { Runtime, s
         set_u64(at, CONSTANT_LEN, constants[i].name.len())
         put_data(at + CONSTANT_VALUE, constants[i].value)
         set_u32(at, CLASS_CONSTANT_ACCESS, constants[i].access)
+        let classes = constants[i].type_.classes
+        set_u32(at, CLASS_CONSTANT_MASK, constants[i].type_.bits | if classes != "" { TYPE_NAME } else { 0u32 })
+        set_u64(at, CLASS_CONSTANT_CLASSES, permanent_text(classes))
         set_u64(at, CLASS_CONSTANT_ATTRIBUTES, attribute_table(constants[i].attributes, []))
     }
     out
@@ -1337,10 +1353,10 @@ fn register_entry(number: i32) -> i32 {
             }
         }
         register_resources(header, number)
-        for i in 0..get_u64(header, HEADER_CONSTANT_COUNT) {
-            register_constant(get_u64(header, HEADER_CONSTANTS) + i * CONSTANT_SIZE, number)
-        }
-        provide { Pointers, Threads } {
+        provide { Version, Pointers, Threads } {
+            for i in 0..get_u64(header, HEADER_CONSTANT_COUNT) {
+                register_constant(get_u64(header, HEADER_CONSTANTS) + i * CONSTANT_SIZE, number)
+            }
             for i in 0..get_u64(header, HEADER_COUNT) {
                 if !register_class(get_u64(header, 0) + i * CLASS_RECORD_SIZE) { return 2 }
             }
@@ -1386,7 +1402,7 @@ priv fn module_with_number(number: i32) -> u64 needs { Runtime, std.Unsafe } {
 }
 
 /// Registers the constant at `record` for the module with `number`.
-priv fn register_constant(record: u64, number: i32) needs { Runtime, std.Unsafe } {
+priv fn register_constant(record: u64, number: i32) needs { Runtime, Threads, Pointers, std.Unsafe } {
     let name = std.ffi.Ptr.from_raw<u8>(get_u64(record, 0))
     let len = std.ffi.CSize.from_u64(get_u64(record, CONSTANT_LEN))
     let value = record + CONSTANT_VALUE
@@ -1403,6 +1419,12 @@ priv fn register_constant(record: u64, number: i32) needs { Runtime, std.Unsafe 
         Runtime.string_constant(name, len, text, std.ffi.CSize.from_u64(get_u64(value, DEFAULT_LEN)), flags, number)
     } else {
         Runtime.null_constant(name, len, flags, number)
+        if t != IS_ARRAY { return }
+        // PHP has no function for an array. After a warning, PHP keeps the constant of a different extension.
+        let constant = global_constant(c_text(get_u64(record, 0)))
+        if get_u32(constant, CONSTANT_INFO_FLAGS) >> 8 != number.to_u32() { return }
+        set_u64(constant, 0, constant_array(value))
+        set_u32(constant, ZVAL_TYPE, IS_ARRAY.to_u32())
     }
 }
 
@@ -1486,13 +1508,52 @@ priv fn new_class_entry(record: u64, parent: u64) -> std.ffi.Ptr<u8> needs { Run
     Runtime.register_class(std.ffi.Ptr.from_raw<u8>(template), if parent == 0 { .None } else { .Some(std.ffi.Ptr.from_raw<u8>(parent)) })
 }
 
+/// The names of the abstract static methods in the function table, in lowercase. Removes ACC_STATIC from them.
+priv fn abstract_statics(table: u64) -> Vec<str> needs { Runtime, std.Unsafe } {
+    let out = Vec.new<str>()
+    for i in 0..function_count(table) {
+        let entry = table + i * FUNCTION_SIZE
+        let flags = get_u32(entry, FUNCTION_FLAGS)
+        if flags & ACC_ABSTRACT == 0 || flags & ACC_STATIC == 0 { continue }
+        set_u32(entry, FUNCTION_FLAGS, flags ^ ACC_STATIC)
+        out.push(std.text.ascii_lower_str(c_text(get_u64(entry, 0))))
+    }
+    out
+}
+
+/// The zend_function of a method, or 0. The name is in lowercase.
+priv fn method_of(class: u64, name: str) -> u64 needs { Runtime, std.Unsafe } {
+    if class == 0 { return 0 }
+    let key = with_nul(name)
+    if Runtime.find_string(std.ffi.Ptr.from_raw<u8>(class + CLASS_METHODS), key.view_of(), std.ffi.CSize.from_u64(name.len())) is .Some(found) { get_u64(found.raw(), 0) } else { 0 }
+}
+
+/// Changes ACC_STATIC of a zend_function. Does nothing for 0.
+priv fn set_static(function: u64, on: bool) needs { std.Unsafe } {
+    if function == 0 { return }
+    let flags = get_u32(function, FUNC_FLAGS)
+    if (flags & ACC_STATIC != 0) != on { set_u32(function, FUNC_FLAGS, flags ^ ACC_STATIC) }
+}
+
 /// Gives false after a message about a problem.
-priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, std.Unsafe } {
+priv fn register_class(record: u64) -> bool needs { Runtime, Version, Pointers, Threads, std.Unsafe } {
     // PHP does not check this for an extension. The new class replaces the old one without a message.
     if started_class(c_text(get_u64(record, 0))) != 0 { return refuse_class(record, "PHP already has a class with this name") }
     let .Some(parent) = parent_class(record) else { return false }
     let interface = get_u64(record, CLASS_RECORD_KIND) == IS_INTERFACE
+    // PHP shows a warning for an abstract static method of a class, so PHP gets the flag after the registration.
+    let hidden = if interface { Vec.new<str>() } else { abstract_statics(get_u64(record, CLASS_RECORD_FUNCTIONS)) }
+    // PHP compares the methods with the ones of the parent, so these change too.
+    for name in hidden {
+        let function = method_of(parent, name)
+        if function != 0 && get_u32(function, FUNC_FLAGS) & ACC_STATIC == 0 { return refuse_class(record, "the method $name of the parent is not static") }
+        set_static(function, false)
+    }
     let class = new_class_entry(record, parent)
+    for name in hidden {
+        set_static(method_of(parent, name), true)
+        set_static(method_of(class.raw(), name), true)
+    }
     // Before the interfaces, because PHP compares their methods with these.
     complete_types(get_u64(record, CLASS_RECORD_FUNCTIONS), class.raw() + CLASS_METHODS)
     // PHP needs the constants of the class first if a parent and an interface have the same one.
@@ -1523,7 +1584,7 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Pointers, Threads, 
 }
 
 /// Gives false after a message about a problem.
-priv fn declare_constants(record: u64, class: std.ffi.Ptr<u8>) -> bool needs { Runtime, Pointers, std.Unsafe } {
+priv fn declare_constants(record: u64, class: std.ffi.Ptr<u8>) -> bool needs { Runtime, Version, Pointers, std.Unsafe } {
     let all = std.ffi.Ptr.from_raw<u8>(class.raw() + CLASS_CONSTANTS)
     for i in 0..get_u64(record, CLASS_RECORD_CONSTANT_COUNT) {
         let at = get_u64(record, CLASS_RECORD_CONSTANTS) + i * CLASS_CONSTANT_SIZE
@@ -1536,13 +1597,38 @@ priv fn declare_constants(record: u64, class: std.ffi.Ptr<u8>) -> bool needs { R
             let old = get_u32(get_u64(found.raw(), 0), CONSTANT_INFO_FLAGS)
             if old & ACC_FINAL != 0 { return refuse_class(record, "the constant $text of the parent is final") }
             if access & VISIBILITY > old & VISIBILITY { return refuse_class(record, "the constant $text has a stricter visibility than in the parent") }
+            if !constant_type_fits(get_u64(found.raw(), 0), at, class.raw()) { return refuse_class(record, "the constant $text has a type that the parent does not allow") }
             let _ = Runtime.remove(all, key.view_of(), len)
         }
         let name = interned_string(get_u64(at, 0), get_u64(at, CONSTANT_LEN))
         let value = default_zval(at + CONSTANT_VALUE)
-        let _ = Runtime.declare_constant(class, std.ffi.Ptr.from_raw<u8>(name), mut value, access.to_i32(), .None)
+        let _ = Version.declare_constant(class, std.ffi.Ptr.from_raw<u8>(name), mut value, access.to_i32(), .None, property_type(get_u32(at, CLASS_CONSTANT_MASK), get_u64(at, CLASS_CONSTANT_CLASSES)))
     }
     true
+}
+
+/// Whether the constant at the record `at` has only types that the zend_class_constant `old` of the parent has.
+priv fn constant_type_fits(old: u64, at: u64, class: u64) -> bool needs { Runtime, Pointers, std.Unsafe } {
+    // Before PHP 8.3, a constant has no type.
+    if CONSTANT_INFO_TYPE == 0 { return true }
+    let mask = get_u32(old, CONSTANT_INFO_TYPE + TYPE_MASK)
+    let names = type_names(get_u64(old, CONSTANT_INFO_TYPE), mask, get_u64(old, CONSTANT_INFO_CLASS))
+    if mask & ARG_TYPES == 0 && names.len() == 0 { return true }
+    let new = property_type(get_u32(at, CLASS_CONSTANT_MASK), get_u64(at, CLASS_CONSTANT_CLASSES))
+    let new_names = type_names(new.class, new.mask, class)
+    // A constant without a type can have all values.
+    if new.mask & ARG_TYPES == 0 && new_names.len() == 0 { return false }
+    if new.mask & ARG_TYPES & (mask ^ ARG_TYPES) != 0 { return false }
+    if mask & MAY_BE_OBJECT != 0 { return true }
+    for name in new_names { if !names.contains(name) { return false } }
+    true
+}
+
+/// The visibility for a write, as VISIBILITY. PHP adds `protected(set)` to a public readonly property.
+priv fn write_visibility(flags: u32) -> u32 {
+    if flags & ACC_SET != 0 { return (flags & ACC_SET) >> 10 }
+    if PHP_VERSION >= 80400u32 && flags & ACC_READONLY != 0 && flags & ACC_PUBLIC != 0 { return ACC_PROTECTED }
+    flags & VISIBILITY
 }
 
 /// Why the property at the record `at` cannot replace the one of the parent with the zend_property_info `old`.
@@ -1553,10 +1639,11 @@ priv fn property_problem(old: u64, at: u64, class: u64) -> Option<str> needs { R
     if (flags ^ access) & ACC_STATIC != 0 { return .Some("is static only in the class or only in the parent") }
     if (flags ^ access) & ACC_READONLY != 0 { return .Some("is readonly only in the class or only in the parent") }
     if access & VISIBILITY > flags & VISIBILITY { return .Some("has a stricter visibility than in the parent") }
+    if write_visibility(access) > write_visibility(flags) { return .Some("has a stricter visibility for a write than in the parent") }
     let new = property_type(get_u32(at, PROPERTY_MASK), get_u64(at, PROPERTY_CLASSES))
     let old_names = type_names(get_u64(old, PROPERTY_INFO_TYPE), get_u32(old, PROPERTY_INFO_TYPE + TYPE_MASK), get_u64(old, PROPERTY_INFO_CLASS))
     let new_names = type_names(new.class, new.mask, class)
-    let same = get_u32(old, PROPERTY_INFO_TYPE + TYPE_MASK) == new.mask && old_names.len() == new_names.len()
+    let same = (get_u32(old, PROPERTY_INFO_TYPE + TYPE_MASK) | TYPE_ITERABLE) == (new.mask | TYPE_ITERABLE) && old_names.len() == new_names.len()
     for name in new_names {
         if !old_names.contains(name) { same = false }
     }
@@ -1630,7 +1717,9 @@ priv fn property_type(mask: u32, classes: u64) -> ZendType needs { Runtime, Poin
     // PHP has a type such as `(A&B)|null` as a union with one entry.
     if types.len() == 1 && (rest & ARG_TYPES == 0 || !std.text.contains(types[0], "&")) {
         let only = class_type(types[0])
-        return ZendType { class: only.class, mask: rest | only.mask, extra: 0 }
+        // PHP shows `iterable` in place of `Traversable|array`.
+        let iterable = if types[0] == "Traversable" && rest & MAY_BE_ARRAY != 0 { TYPE_ITERABLE } else { 0u32 }
+        return ZendType { class: only.class, mask: rest | only.mask | iterable, extra: 0 }
     }
     ZendType { class: type_list(types), mask: rest | TYPE_UNION, extra: 0 }
 }
@@ -1649,7 +1738,7 @@ priv fn type_list(types: Vec<str>) -> u64 needs { Runtime, Pointers, std.Unsafe 
         let one = class_type(types[i])
         set_u64(list, TYPE_LIST + i * TYPE_SIZE, one.class)
         set_u32(list, TYPE_LIST + i * TYPE_SIZE + TYPE_MASK, one.mask)
-        if ZEND_API == API_82 && one.mask & TYPE_LIST_BIT != 0 {
+        if PHP_VERSION < 80300u32 && one.mask & TYPE_LIST_BIT != 0 {
             // For each thread, PHP 8.2 copies a list inside a list as if it was a string. So the list looks like an interned
             // string, which PHP does not copy, and has the flag of a list that PHP does not free.
             set_u32(one.class, 4, GC_INTERNED)
@@ -1688,9 +1777,30 @@ fn class_text(name: str) -> u64 needs { Runtime, Pointers, std.Unsafe } {
 fn default_zval(at: u64) -> Zval needs { Runtime, Pointers, std.Unsafe } {
     let t = get_u8(at, 0)
     if t == IS_STRING { return Zval { value: interned_string(get_u64(at, DEFAULT_VALUE), get_u64(at, DEFAULT_LEN)), type_: IS_STRING.to_u32(), extra: 0 } }
-    // The shared empty array of PHP, which has no reference count.
-    if t == IS_ARRAY { return Zval { value: Runtime.empty_array().raw(), type_: IS_ARRAY.to_u32(), extra: 0 } }
+    if t == IS_ARRAY { return Zval { value: constant_array(at), type_: IS_ARRAY.to_u32(), extra: 0 } }
     Zval { value: get_u64(at, DEFAULT_VALUE), type_: t.to_u32(), extra: 0 }
+}
+
+/// The array of a Default record. It stays until the process ends. Threads share it, so it has no reference count.
+priv fn constant_array(at: u64) -> u64 needs { Runtime, Pointers, std.Unsafe } {
+    let count = get_u64(at, DEFAULT_LEN)
+    if count == 0 { return Runtime.empty_array().raw() }
+    let array = std.ffi.MutPtr.from_raw<u8>(permanent(HASH_SIZE))
+    Runtime.start_array(array, count.to_u32(), .None, true)
+    for i in 0..count {
+        let element = get_u64(at, DEFAULT_VALUE) + i * ELEMENT_SIZE
+        let value = default_zval(element)
+        let key = default_zval(element + ELEMENT_KEY)
+        if key.type_ == IS_LONG.to_u32() {
+            let _ = Runtime.set_int(array, get_i64(element + ELEMENT_KEY, DEFAULT_VALUE), mut value)
+        } else {
+            let _ = Runtime.set_key(array, std.ffi.Ptr.from_raw<u8>(key.value), mut value)
+        }
+    }
+    // As the shared empty array of PHP: a count of 2 makes PHP copy the array before a change.
+    set_u32(array.raw(), 0, 2u32)
+    set_u32(array.raw(), 4, get_u32(array.raw(), 4) | GC_IMMUTABLE)
+    array.raw()
 }
 
 /// A zend_string that stays until the process ends. Threads share it, so it must have no reference count.
@@ -1769,8 +1879,25 @@ fn put_data(at: u64, v: Data) needs { Runtime, std.Unsafe } {
         }
         .Callable(_) => {}
         .Ref(_) => {}
-        // Only an empty array can be a default value.
-        .Array(_) => set_u32(at, 0, IS_ARRAY.to_u32()),
+        // A default value can only be an empty array. A constant can have elements.
+        .Array(a) => {
+            set_u32(at, 0, IS_ARRAY.to_u32())
+            set_u64(at, DEFAULT_LEN, a.items.len())
+            if a.items.len() == 0 { return }
+            let elements = permanent(a.items.len() * ELEMENT_SIZE)
+            set_u64(at, DEFAULT_VALUE, elements)
+            for i in 0..a.items.len() {
+                let element = elements + i * ELEMENT_SIZE
+                put_data(element, a.items[i].value)
+                match a.items[i].key {
+                    .Int(k) => put_data(element + ELEMENT_KEY, .Int(k)),
+                    .Str(k) => {
+                        // A decimal key is an int key, also if the extension changed `items`.
+                        put_data(element + ELEMENT_KEY, if decimal_key(k.view_of()) is .Some(n) { .Int(n) } else { .Str(k.clone()) })
+                    }
+                }
+            }
+        }
     }
 }
 

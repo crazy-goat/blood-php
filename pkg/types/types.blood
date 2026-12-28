@@ -68,6 +68,7 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     lifecycle(mut m)
     m.stream_protocol("types-late", "Types\\Memory")
     intersections(mut m)
+    modern(mut m)
     native(mut m)
     handlers(mut m)
     attributes(mut m)

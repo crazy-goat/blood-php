@@ -33,6 +33,8 @@ You describe a property as in PHP, without `$`: `"private ?string label = null"`
 - Change a property with `this.set(0, value)`.
 - A property without a default value has no value at first. Use `this.is_set(0)` before you read it.
 
+From PHP 8.4, a property can be `final`, and can have a stricter visibility for a write: `"private(set) int count = 0"` or `"protected private(set) int count = 0"`. For a static property, PHP has this from version 8.5. An older PHP does not start, and shows which version it needs. See [One source for all versions](php-versions.md#one-source-for-all-versions).
+
 A `readonly` property gets its value one time, usually in the constructor: `"readonly string name"`. If a method sets it again, PHP throws `Error`.
 
 The state of an object is in its PHP properties. Because of this, `clone`, `serialize` and `var_dump` work. An object can also keep a [Blood value](native-data.md).
@@ -50,7 +52,7 @@ PHP can refuse a new value, for example if the property is a reference to a prop
 - `c.method` adds a method. Its [signature](functions.md) is as in PHP, and can start with `private`, `protected` or `final`.
 - `__construct` and `__destruct` have no result type. Their functions give `.Null` or an error.
 - `c.static_method` adds a static method. Its function gets only `args`. Do not write `static` in the signature.
-- `c.abstract_method("area(): float")` adds a method that a child class must have. The class must be `abstract`.
+- `c.abstract_method("area(): float")` adds a method that a child class must have. The class must be `abstract`. The method can be `static`: `"static make(): static"`.
 - Methods with special names, such as `__toString`, work as in PHP.
 
 To call a method that a child class can change, use `this.object().call("area", [])`. This also works for private and protected methods.
@@ -81,7 +83,8 @@ fn next_ticket(mut _args: php.Args) -> php.Value needs { php.Php } {
 }
 ```
 
-- A constant is `null`, a bool, a number or a string. It can be `private`, `protected` and `final`.
+- A constant is `null`, a bool, a number, a string or an [array](constants.md#arrays). It can be `private`, `protected` and `final`.
+- A constant can have a type: `c.constant("final protected ?int LIMIT", .Int(2))`. The value must have this type. PHP 8.2 has no types for constants. There, the package checks the value, but PHP does not see the type.
 - `php.static_property(class, name)` reads a static property, and `php.set_static_property` changes it at once. They also work for classes in PHP code. A method can use the private static properties of its class. `php.static_property_direct` does not copy a string or an array.
 - PHP sets the static properties to their default values again for each request.
 - A method can make an object with the private constructor of its class.
@@ -114,5 +117,3 @@ fn http_error_status(mut this: php.Object, mut _args: php.Args) -> php.Value { .
 - A class does not allow dynamic properties, except a child of `stdClass`.
 - If a child class in PHP code adds a `get` hook to a property (PHP 8.4), `this` cannot read it, and PHP gets an `Error`. The reason is that `this` has a copy, and PHP runs a hook only when code reads the property. Use `this.object().property("name")` in a class that PHP code can extend in this way.
 - All properties have a type. So a child of `Exception` cannot declare `message` or `code` again, because they have no type there.
-- A constant has no declared type, and its value cannot be an array.
-- A static method cannot be abstract, except in an [interface](inheritance.md).

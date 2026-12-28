@@ -20,7 +20,19 @@ echo DEMO_LIMIT, " ", \Demo\VERSION, "\n";
 | `bool` | `.Bool(true)` |
 | `string` | `.Str(std.bytes.of_str("text"))` |
 | `null` | `.Null` |
+| `array` | `.Array(list)` |
 
-The value cannot be an array. The name follows the rules of PHP code. So `true`, `Demo\true` and `list` are not possible, but `Demo\list` is.
+The name follows the rules of PHP code. So `true`, `Demo\true` and `list` are not possible, but `Demo\list` is.
 
-PHP makes the constants one time, when the process starts. If a different extension already has a constant with the same name, PHP shows a warning and keeps the first one.
+## Arrays
+
+An array can contain all these values, also other arrays:
+
+```blood
+let sizes = php.Array.new()
+sizes.set("small", .Int(1))
+sizes.set("large", .Int(10))
+m.constant("DEMO_SIZES", .Array(sizes))
+```
+
+All requests use the same array. PHP makes a copy when code changes it. [Arrays](arrays.md) shows how to make an array.
