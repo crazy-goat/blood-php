@@ -14,6 +14,8 @@ out=${OUT:-out}
 lto=${LTO:-full}
 waiting=
 mkdir -p "$out"
+# After a failed build, no old extension stays for a test to use.
+rm -f "$out/$package.so"
 
 fail() { echo "build.sh: $1" >&2; exit 1; }
 
@@ -21,7 +23,7 @@ link() {
     if [ "$(uname)" = Darwin ]; then
         clang -bundle -undefined dynamic_lookup -Wl,-u,_get_module -Wl,-exported_symbol,_get_module "$out/lib$package.a" -o "$out/$package.so"
     else
-        cc -shared -Wl,-u,get_module -Wl,--version-script="$lib/exports.map" "$out/lib$package.a" -lm -o "$out/$package.so"
+        cc -shared -Wl,-u,get_module -Xlinker --version-script -Xlinker "$lib/exports.map" "$out/lib$package.a" -lm -o "$out/$package.so"
     fi
 }
 
@@ -42,11 +44,9 @@ else
     config=${PHP_CONFIG:-php-config}
     command -v "$config" > /dev/null || fail "$config not found; install the PHP development files or set PHP_CONFIG"
     php=$("$config" --version | cut -d. -f1,2)
-    # The folder name shows how PHP was built, for example no-debug-zts-20250925.
-    case "$(basename "$("$config" --extension-dir)")" in
-        debug-*) fail "debug builds of PHP are not supported" ;;
-    esac
-    if grep -q '^#define ZTS 1' "$("$config" --include-dir)/main/php_config.h"; then threads=zts; else threads=nts; fi
+    header=$("$config" --include-dir)/main/php_config.h
+    if grep -q '^#define ZEND_DEBUG 1' "$header"; then fail "debug builds of PHP are not supported"; fi
+    if grep -q '^#define ZTS 1' "$header"; then threads=zts; else threads=nts; fi
 fi
 [ -f "$lib/versions/$php.blood.in" ] || fail "PHP $php is not supported; see $lib/versions"
 case "$3" in
@@ -83,12 +83,14 @@ trap 'exit 130' HUP INT TERM
 cat "$lib/versions/$php.blood.in" "$lib/threads/$threads.blood.in" > "$lib/php_version.blood"
 if [ -z "$target" ]; then
     blood build "$package" --emit staticlib --lto "$lto" -o "$out/lib$package.a"
-    if ! link || ! exports; then
-        echo "build.sh: the linker cannot use the link-time optimization of this Clang; building without it" >&2
+    if [ "$lto" = off ]; then
+        link
+    elif ! link || ! exports; then
+        echo "build.sh: the link failed; trying again without link-time optimization" >&2
         blood build "$package" --emit staticlib -o "$out/lib$package.a"
         link
-        exports || fail "$out/$package.so has no function get_module"
     fi
+    exports || fail "$out/$package.so has no function get_module"
 else
     blood build "$package" --emit staticlib --lto "$lto" --target "$target" -o "$out/lib$package.a"
 fi

@@ -5,10 +5,10 @@ namespace php
 @derive(Copy)
 pub struct Ref {
     /// The value and the type of the zval.
-    value: u64
-    type_: u32
+    priv value: u64
+    priv type_: u32
     /// Whether this call made the array. Only then `set` can change it without a copy.
-    own: bool
+    priv own: bool
 }
 
 pub fn Ref.is_string(r: Ref) -> bool { r.type_ % 256 == IS_STRING.to_u32() }

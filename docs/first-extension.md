@@ -69,6 +69,14 @@ You need these programs:
 
    PHP prints `ababab`.
 
+6. Check all your code:
+
+   ```bash
+   blood lint
+   ```
+
+   `build.sh` checks only the code that the extension uses. So `blood lint` can find errors after a good build.
+
 ## What the code does
 
 - `get_module` and `entry` are the same in each extension. Copy them.
@@ -82,7 +90,7 @@ You need these programs:
 `describe` runs for each call, but then the package runs only the function that PHP calls. Because of this:
 
 - Add the same functions in the same order each time.
-- Do not do slow work in `describe`. Each function and class costs about 2 ns for each call on an Apple silicon Mac.
+- Do not do slow work in `describe`. Each function costs about 1 ns for each call on an Apple silicon Mac. A signature that you build with string interpolation costs much more.
 - Put constants in a [`m.once` block](constants.md). It runs only when PHP loads the extension.
 
 ## Use your own workspace

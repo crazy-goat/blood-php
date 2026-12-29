@@ -70,7 +70,9 @@ You can pass `.Ref(r)` to a PHP function without a copy. `f.call` copies a resul
 
 ## How long a value is valid
 
-A `php.Ref` is valid until your function ends, also if a callback changes the variable. The package keeps the value for this time. Do not keep a `php.Ref` after the end of your function.
+A `php.Ref` is valid until your function ends, also if a callback changes the variable. The package keeps the value for this time. Do not keep a `php.Ref` after the end of your function, for example in [`m.shared`](state.md). The same is true for a `php.Callable`. The package does not check this: a use of a kept value reads memory that PHP freed, and PHP can crash. Keep a copy, such as `r.bytes()` or `r.to_data()`.
+
+Only the package makes a `php.Ref` or a `php.Callable`. Their fields are private, so code cannot make one from numbers.
 
 If you read many strings and arrays from an array that your function made, the package keeps each of them until the end.
 
@@ -85,6 +87,6 @@ On an Apple silicon Mac:
 | Build a new array from 100,000 strings | 5,400 µs | 1,300 µs | 340 µs (`array_reverse`) |
 | Call a callback for 100,000 elements | 7,500 µs | 6,000 µs | 1,600 µs (`array_map`) |
 
-These tests use an extension with many functions. Its smallest call takes 3.5 µs.
+These tests use an extension with many functions. Its smallest call takes 3.2 µs.
 
 If your function reads all elements and computes with them, a direct function does not always help. Measure it.

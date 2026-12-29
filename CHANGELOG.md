@@ -14,10 +14,17 @@
 
 ### Changed
 
+- The fields of `php.Ref` and `php.Callable` are private. Code outside of the package cannot make or change these values. Use the values that PHP gives you, `php.function` and `r.method`.
 - PHP code that a Blood function calls cannot start, resume or suspend a fiber. PHP throws a `FiberError`.
+- Calls are faster in an extension with many functions, methods and classes. With 100 functions, a call takes about half of the time.
 
 ### Fixed
 
+- The documentation says that a result above the hard memory limit of PHP ends the process with status 137.
+- A failed build of `build.sh` leaves no old `.so` file. The guides run `blood lint` and `blood test`.
+- If the link fails, `build.sh` does not name a cause that it does not know. With `LTO=off`, it links one time.
+- `build.sh` finds a debug build of PHP in each folder layout.
+- `build.sh` links on Linux if the path of `pkg/php` has a comma.
 - Two methods, functions or global constants with the same name stop the start of PHP with a message. Before, the class had no methods, or PHP only showed a warning.
 - If a required extension is missing, a call of a function of your extension throws `Error`. Before, the function ran without the classes, constants and settings.
 - `Attribute::TARGET_CONSTANT` stops the start of PHP before PHP 8.5 with a message. Before, it gave the value 0.
