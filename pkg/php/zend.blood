@@ -185,7 +185,9 @@ const E_CORE_WARNING: i32 = 32
 /// Before the zend_function_entry table: for a class, its Property records, their number and their
 /// Default records, and the position of the class. For the module, its Class records and their number, then its Constant records
 /// and their number.
-const HEADER_SIZE: u64 = 104
+const HEADER_SIZE: u64 = 112
+/// Only in the header of the module, NTS: the constants from `later_constants`, or 0.
+const HEADER_LATER: u64 = 104
 /// Only in the header of the module: "alias|name" for each class alias, with "|" between them.
 const HEADER_ALIASES: u64 = 96
 const HEADER_SHARED: u64 = 80
@@ -483,7 +485,7 @@ pub extern service Runtime {
     fn startup() -> std.ffi.CFn<fn(i32, i32) -> i32>;
     @c_symbol("php_ext_class_linked")
     fn class_linked() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>) -> ()>;
-    /// Calls `callback` for each class in PHP code.
+    /// Calls `callback` for each class in PHP code that has a name.
     fn on_class(callback: std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>) -> ()>) = "zend_observer_class_linked_register";
     /// A place for an address that is different in each request and each thread.
     fn new_map_slot() -> u64 = "zend_map_ptr_new";
@@ -1543,7 +1545,10 @@ fn register_entry(number: i32) -> i32 {
                     return 2
                 }
             }
-            if later { Runtime.on_class(Runtime.class_linked()) }
+            if later {
+                Runtime.on_class(Runtime.class_linked())
+                if !ZTS { set_u64(header, HEADER_LATER, later_constants(get_u64(header, 0), get_u64(header, HEADER_COUNT))) }
+            }
             if !register_class_aliases(c_text(get_u64(header, HEADER_ALIASES))) { return 2 }
             for i in 0..get_u64(header, HEADER_CONSTANT_COUNT) {
                 if add_constant_attributes(get_u64(header, HEADER_CONSTANTS) + i * CONSTANT_SIZE, number) is .Some(problem) {
@@ -1814,7 +1819,38 @@ priv fn has_expression(records: u64, count: u64) -> bool needs { std.Unsafe } {
     false
 }
 
-/// PHP calls this for each class in PHP code when the class is complete. Without opcache, the class has the same
+/// Each zend_class_constant of the classes at `records` with an expression, and the address of the expression. A 0 ends the list.
+priv fn later_constants(records: u64, count: u64) -> u64 needs { Runtime, Threads, std.Unsafe } {
+    let found = Vec.new<u64>()
+    for i in 0..count {
+        let table = started_class(c_text(get_u64(records + i * CLASS_RECORD_SIZE, 0))) + CLASS_CONSTANTS
+        for k in 0..get_u32(table, ARRAY_USED).to_u64() {
+            let bucket = get_u64(table, ARRAY_DATA) + k * BUCKET_SIZE
+            if get_u8(bucket, ZVAL_TYPE) != 0u8 && get_u8(get_u64(bucket, 0), ZVAL_TYPE) == IS_CONSTANT_AST { found.push(get_u64(bucket, 0)) }
+        }
+    }
+    let out = permanent((found.len() * 2 + 1) * 8)
+    for i in 0..found.len() {
+        set_u64(out, i * 16, found[i])
+        set_u64(out, i * 16 + 8, get_u64(found[i], 0))
+    }
+    out
+}
+
+/// PHP does not call `class_linked` for an anonymous class, so PHP can write an object of the request into a
+/// permanent constant. This puts the expressions back at the end of the request. With ZTS, a different thread can
+/// use the constant at the same time, so there this is not possible.
+fn restore_constants(header: u64) needs { std.Unsafe } {
+    let at = get_u64(header, HEADER_LATER)
+    if at == 0 { return }
+    while get_u64(at, 0) != 0 {
+        set_u64(get_u64(at, 0), 0, get_u64(at, 8))
+        set_u32(get_u64(at, 0), ZVAL_TYPE, IS_CONSTANT_AST.to_u32())
+        at += 16
+    }
+}
+
+/// PHP calls this for each class in PHP code when the class is complete, but not for an anonymous class. Without opcache, the class has the same
 /// zend_class_constant as its internal parent, and PHP writes an object of the request into it. So the class gets
 /// its own copy for the time of the request. opcache does not call this while it compiles a file for its cache,
 /// and PHP keeps the values of a class from the cache (ACC_IMMUTABLE) in a separate table. A class from

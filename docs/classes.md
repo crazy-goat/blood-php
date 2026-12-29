@@ -103,6 +103,8 @@ Demo\Job::DEFAULT_SUIT === Demo\Suit::Hearts; // true
 - Write the full name. `self::NAME` is a constant of the same class. Operators and arrays are not possible.
 - PHP finds the value at the first use in each request. If the other constant does not exist, or the value has a different type, PHP throws an `Error` at that moment, also for `new` with this class. PHP 8.2 does not check the type.
 - An extension that uses `constant_of` cannot start with `dl()`. Load it in `php.ini`.
+- PHP before 8.2.20 and before 8.3.8 can stop if it uses opcache and a class in PHP code inherits such a constant. See [Limits](limits.md).
+- With ZTS, a constant of an anonymous class must not read such a constant of its parent or interface, as in `new class extends Demo\Job { const X = self::DEFAULT_SUIT; }`. Without a file in the cache of opcache, PHP can stop in a later request. Give the class a name. NTS does not have this limit.
 - The script of `opcache.preload` can declare child classes, but it must not read such a constant through a child class. Then PHP can stop in a later request.
 
 ## Exception classes with methods

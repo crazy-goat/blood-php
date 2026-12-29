@@ -105,6 +105,7 @@ fn request_end_entry(_type: i32, number: i32) -> i32 {
     provide { Runtime, Threads, std.Unsafe } {
         let module = module_with_number(number)
         run_request_hook(module, HOOK_REQUEST_END, "on_request_end")
+        restore_constants(get_u64(module, MODULE_FUNCTIONS) - HEADER_SIZE)
         let at = module_state(module)
         let values = get_u64(at, 0)
         if values != 0 {
