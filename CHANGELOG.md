@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `c.constant_of` gives a class constant the value of a case of an enum or of a different constant.
+
 ## [0.2.0] - 2026-12-29
 
 ### When you upgrade

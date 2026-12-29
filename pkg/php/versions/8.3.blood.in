@@ -19,6 +19,12 @@ const CLASS_METHODS: u64 = 64
 const CLASS_PROPERTIES: u64 = 120
 /// zend_class_entry.constants_table
 const CLASS_CONSTANTS: u64 = 176
+/// zend_compiler_globals.compiler_options
+const GLOBALS_COMPILER_OPTIONS: u64 = 172
+/// zend_class_entry.mutable_data
+const CLASS_MUTABLE: u64 = 232
+/// sizeof(zend_class_constant)
+const CONSTANT_INFO_SIZE: u64 = 56
 /// zend_class_entry.num_hooked_props and zend_property_info.hooks, or 0 before PHP 8.4
 const CLASS_HOOKS: u64 = 0
 const PROPERTY_INFO_HOOKS: u64 = 0

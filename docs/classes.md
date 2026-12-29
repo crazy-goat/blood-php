@@ -91,6 +91,20 @@ fn next_ticket(mut _args: php.Args) -> php.Value needs { php.Php } {
 - PHP sets the static properties to their default values again for each request.
 - A method can make an object with the private constructor of its class.
 
+### A constant with the value of a different constant
+
+`c.constant_of(signature, name)` gives a constant the value of a case of an enum, of a constant of a class or of a global constant:
+
+```php
+// c.constant_of("Demo\\Suit DEFAULT_SUIT", "Demo\\Suit::Hearts")
+Demo\Job::DEFAULT_SUIT === Demo\Suit::Hearts; // true
+```
+
+- Write the full name. `self::NAME` is a constant of the same class. Operators and arrays are not possible.
+- PHP finds the value at the first use in each request. If the other constant does not exist, or the value has a different type, PHP throws an `Error` at that moment, also for `new` with this class. PHP 8.2 does not check the type.
+- An extension that uses `constant_of` cannot start with `dl()`. Load it in `php.ini`.
+- The script of `opcache.preload` can declare child classes, but it must not read such a constant through a child class. Then PHP can stop in a later request.
+
 ## Exception classes with methods
 
 `c.extends` sets the parent. With an exception class as the parent, the class is an exception class. For other parents, see [Inheritance and interfaces](inheritance.md).
