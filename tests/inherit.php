@@ -135,8 +135,9 @@ namespace {
     }
 
     // An exception that nothing catches also uses the private properties of Exception.
-    $php = escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d html_errors=0 -d ' . escapeshellarg('extension=' . getenv('TYPES_EXTENSION')) . ' -r ';
-    $out = shell_exec($php . escapeshellarg('throw new Types\Traced("lost", 1, new Error("first"));') . ' 2>&1');
+    $php = escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d html_errors=0 -d ' . escapeshellarg('extension=' . getenv('TYPES_EXTENSION'));
+    require_once __DIR__ . '/child.php';
+    $out = shell_exec($php . script('throw new Types\Traced("lost", 1, new Error("first"));') . ' 2>&1');
     if (!str_contains($out, 'Uncaught Error: first') || !str_contains($out, 'Next Types\Traced: lost')) { echo "FAIL uncaught\n$out"; exit(1); }
 
     $work = function () {

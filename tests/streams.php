@@ -1,10 +1,11 @@
 <?php
+require_once __DIR__ . '/child.php';
 // A protocol with a class of the extension: files in memory. The same class in PHP must give the same results.
 require __DIR__ . '/rss.php';
 function check(mixed $got, mixed $want, string $what): void { if ($got !== $want) { echo "FAIL $what\ngot:  "; var_dump($got); echo 'want: '; var_dump($want); exit(1); } }
 function error(Closure $run): string { try { $run(); } catch (Throwable $e) { return get_class($e) . ': ' . $e->getMessage(); } return 'no error'; }
 /** The output of a new PHP process that runs `$code`. */
-function run(string $code, string $options = ''): string { return (string) shell_exec(escapeshellarg(PHP_BINARY) . " -n -d display_errors=1 -d html_errors=0 $options -d extension=" . escapeshellarg(getenv('TYPES_EXTENSION')) . ' -r ' . escapeshellarg($code) . ' 2>&1'); }
+function run(string $code, string $options = ''): string { return (string) shell_exec(escapeshellarg(PHP_BINARY) . " -n -d display_errors=1 -d html_errors=0 $options -d extension=" . escapeshellarg(getenv('TYPES_EXTENSION')) . script($code) . ' 2>&1'); }
 
 class Memory {
     public mixed $context = null;

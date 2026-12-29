@@ -82,6 +82,7 @@ if (memory_get_usage() - $before > 1000) fail('memory', memory_get_usage() - $be
 
 // `exit` is not an exception.
 $extension = escapeshellarg('extension=' . getenv('TYPES_EXTENSION'));
-$output = shell_exec(escapeshellarg(PHP_BINARY) . " -n -d $extension -r " . escapeshellarg('register_shutdown_function(function () { echo "end"; }); try { echo Types\try_call(function () { echo "exit,"; exit(3); }, "Throwable"); } finally { echo "not here"; } echo "not here";') . ' 2>&1; echo $?');
+require_once __DIR__ . '/child.php';
+$output = shell_exec(escapeshellarg(PHP_BINARY) . " -n -d $extension" . script('register_shutdown_function(function () { echo "end"; }); try { echo Types\try_call(function () { echo "exit,"; exit(3); }, "Throwable"); } finally { echo "not here"; } echo "not here";') . ' 2>&1; echo $?');
 same('exit', $output, "exit,end3\n");
 echo "exceptions OK\n";

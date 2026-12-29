@@ -137,7 +137,8 @@ if (memory_get_usage() - $before > 1000) fail('memory', memory_get_usage() - $be
 foreach (['exit(0);' => '', 'ini_set("memory_limit", "3M"); str_repeat("x", 9000000);' => 'Allowed memory size'] as $code => $want) {
     $script = "register_shutdown_function(function () { try { Types\\trap_after(fn() => 1); } catch (Error \$e) { echo 'trap,'; } echo json_encode(Types\\map('strrev', ['ab'])); });
         Types\\map(fn() => Types\\map(function () { $code }, [1]), [1]); echo 'not here';";
-    $output = shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d extension=' . escapeshellarg(ini_get_extension()) . ' -r ' . escapeshellarg($script) . ' 2>&1');
+    require_once __DIR__ . '/child.php';
+    $output = shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d extension=' . escapeshellarg(ini_get_extension()) . script($script) . ' 2>&1');
     if (!str_ends_with($output, 'trap,["ba"]') || !str_contains($output, $want)) fail("after $code", $output, $want);
 }
 function ini_get_extension(): string { return getenv('TYPES_EXTENSION'); }
