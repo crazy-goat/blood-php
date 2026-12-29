@@ -193,6 +193,8 @@ static bool amount_side(zval *v, zend_long *out) {
 static zend_result amount_operation(uint8_t op, zval *result, zval *a, zval *b) {
     zend_long x, y = 0, r;
     zval out, old;
+    /* `!` in a constant expression has no b. */
+    if (op == ZEND_BOOL_NOT) return FAILURE;
     if (!amount_side(a, &x) || (op != ZEND_BW_NOT && !amount_side(b, &y))) return FAILURE;
     switch (op) {
         case ZEND_ADD: r = x + y; break;

@@ -36,8 +36,8 @@ check() {
 # The output must be the same as with the extension in C.
 compare() {
     to="$OUT/test/$label$1"
-    run test/oracle "$1" > "$to.oracle" 2>&1
-    if run "$2" "$1" > "$to.txt" 2>&1 && cmp "$to.txt" "$to.oracle"
+    # Both are in the condition: with `set -e`, a crash of the first one ends this function with no message.
+    if run test/oracle "$1" > "$to.oracle" 2>&1 && run "$2" "$1" > "$to.txt" 2>&1 && cmp "$to.txt" "$to.oracle"
     then echo "ok    $label$1"; else fail "$label$1" "$label$1.txt and $label$1.oracle"; fi
 }
 fpm() {
