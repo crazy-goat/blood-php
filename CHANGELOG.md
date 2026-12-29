@@ -2,19 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- `m.once { o => ... }` adds constants, plain settings and `phpinfo()` lines only when PHP loads the extension. Calls do not build these values again.
+
 ### Changed
 
 - PHP code that a Blood function calls cannot start, resume or suspend a fiber. PHP throws a `FiberError`.
 
 ### Fixed
 
-- A result or a property with the type `float` accepts an int, as in PHP.
-- A result with the type `callable` accepts each value that PHP accepts as callable.
 - `!` on an object with operators in a constant expression, such as a default value of a parameter, does not crash PHP.
 - A trap in Blood code does not crash PHP if a different fiber waits in a call to the extension.
 - `tests/run.sh` stops if a test of `blood test` fails.
 - The PHP-FPM tests with opcache load opcache on PHP 8.2 to 8.4, and stop if opcache is not on.
 - Two builds at the same time give the correct extensions: the second build waits for the first one.
+- A result or a property with the type `float` accepts an int, as in PHP.
+- A result with the type `callable` accepts each value that PHP accepts as callable.
 
 ## [0.1.1] - 2026-12-29
 
