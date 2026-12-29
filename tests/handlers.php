@@ -9,6 +9,7 @@ function error(Closure $run): string { try { $run(); } catch (Throwable $e) { re
 $all = ['+' => fn($o) => $o + 1, '1 +' => fn($o) => 1 + $o, '+=' => function ($o) { $o += 1; }, '~' => fn($o) => ~$o, '++' => function ($o) { $o++; }, '==' => fn($o) => $o == 1, '<' => fn($o) => 1 < $o, 'int' => fn($o) => (int) $o, 'float' => fn($o) => (float) $o, 'bool' => fn($o) => (bool) $o, 'if' => function ($o) { if ($o) echo 'x'; }, 'string' => fn($o) => (string) $o, 'text' => fn($o) => "a $o", 'number' => fn($o) => $o == 'a'];
 foreach ($all as $name => $run) {
     check(error(fn() => $run(new Odd('error'))), 'Error: refused', "error in $name");
+    check((bool) preg_match('/^Error: Types\\\\Odd::\{(operator|compare|cast)\}\(\): Blood trap: assertion_failed in php:/', error(fn() => $run(new Odd('class')))), true, "no called class in $name");
     $got = error(fn() => $run(new Odd('trap'))); check((bool) preg_match('/^Error: Types\\\\Odd::\{(operator|compare|cast)\}\(\): Blood trap: assertion_failed in types:types.odd_result at /', $got), true, "trap in $name: $got");
     check(error(fn() => $run(new Odd(fn() => throw new LogicException('from PHP')))), 'LogicException: from PHP', "PHP exception in $name");
 }

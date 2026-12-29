@@ -151,7 +151,8 @@ pub fn deprecated(message: str) -> bool needs { Php } { Php.report(E_DEPRECATED,
 pub fn write(bytes: [u8]) -> bool needs { Php } { Php.write(bytes) }
 
 /// The class for `static::` in PHP. In a static method, this is the class that PHP code used, which can be a
-/// child class. In a normal method, it is the class of the object. A function has no class, so it traps.
+/// child class. In a normal method, it is the class of the object. A function and
+/// the code of operators, `compare` and casts have no such class, so it traps.
 pub fn called_class() -> str needs { Php } { Php.called_class() }
 
 /// Calls the function. Gives `.None` if PHP threw an exception. Then return `.Thrown`.
@@ -495,7 +496,9 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
     fn called_class() -> str {
         let frame = current_call()
         assert get_u64(get_u64(frame, CALL_FUNC), FUNC_SCOPE) != 0 // php: a function has no called class
-        class_name(called_scope(frame))
+        let class = called_scope(frame)
+        assert class != 0 // php: operators, compare and casts have no called class
+        class_name(class)
     }
 
     fn new_ref() -> Ref { own_ref(Runtime.new_array(8).raw(), current_call()) }

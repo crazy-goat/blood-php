@@ -173,4 +173,4 @@ class Label extends Demo\Maker {}
 echo get_class(Label::make()); // Label
 ```
 
-A function has no class, so `php.called_class()` traps there.
+A function has no class, so `php.called_class()` traps there. It also traps in the code of `operators`, `compare` and `casts`.
