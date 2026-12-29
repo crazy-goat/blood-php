@@ -105,9 +105,11 @@ Then the order in `php.ini` is not important. If the extension is missing, PHP s
 
 ```blood
 m.optional("redis")
-m.conflicts("xdebug")
+m.conflicts("old_demo")
 ```
 
 - `m.optional` means: PHP starts that extension before yours if it is there. Your extension also starts without it. `php.has_extension("redis")` tells you if PHP has it. In `describe`, PHP can still load it later, so call it in a function or a hook.
 - `m.conflicts` means: the two extensions cannot run together. PHP shows the warning "Cannot load module" and does not start your extension, in both orders in `php.ini`. If PHP loads the other extension first, your functions do not exist. If PHP loads it later, PHP keeps them and each call throws `Error`, as for a missing required extension.
+- If PHP loads the other extension later, `extension_loaded` and `php.has_extension` still give `true` for your extension, although it did not start.
+- Both do not work for an extension that `php.ini` loads with `zend_extension`, such as Xdebug. PHP adds it after the check, so your extension starts and PHP shows no warning. An extension in C has the same limit.
 - `ReflectionExtension::getDependencies()` shows `Optional` and `Conflicts`.
