@@ -70,7 +70,9 @@ You can pass `.Ref(r)` to a PHP function without a copy. `f.call` copies a resul
 
 ## How long a value is valid
 
-A `php.Ref` is valid until your function ends, also if a callback changes the variable. The package keeps the value for this time. Do not keep a `php.Ref` after the end of your function.
+A `php.Ref` is valid until your function ends, also if a callback changes the variable. The package keeps the value for this time. Do not keep a `php.Ref` after the end of your function, for example in [`m.shared`](state.md). The same is true for a `php.Callable`. The package does not check this: a use of a kept value reads memory that PHP freed, and PHP can crash. Keep a copy, such as `r.bytes()` or `r.to_data()`.
+
+Only the package makes a `php.Ref` or a `php.Callable`. Their fields are private, so code cannot make one from numbers.
 
 If you read many strings and arrays from an array that your function made, the package keeps each of them until the end.
 

@@ -14,6 +14,7 @@
 
 ### Changed
 
+- The fields of `php.Ref` and `php.Callable` are private. Code outside of the package cannot make or change these values. Use the values that PHP gives you, `php.function` and `r.method`.
 - PHP code that a Blood function calls cannot start, resume or suspend a fiber. PHP throws a `FiberError`.
 - Calls are faster in an extension with many functions, methods and classes. With 100 functions, a call takes about half of the time.
 

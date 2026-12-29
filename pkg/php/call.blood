@@ -5,9 +5,9 @@ namespace php
 pub struct Callable {
     /// The name of a function or method. `value` and `type_` are the object of a method. Without a name,
     /// they are the callable from PHP.
-    name: Option<str>
-    value: u64
-    type_: u32
+    priv name: Option<str>
+    priv value: u64
+    priv type_: u32
 }
 
 /// Calls to PHP. A function that calls PHP has `needs { php.Php }`. A test can provide its own layer.
