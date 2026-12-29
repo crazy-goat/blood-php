@@ -1,10 +1,12 @@
 # Constants
 
-`m.constant(name, value)` adds a global constant:
+`o.constant(name, value)` in a `m.once` block adds a global constant:
 
 ```blood
-m.constant("DEMO_LIMIT", .Int(100))
-m.constant("Demo\\VERSION", .Str(std.bytes.of_str("1.2")))
+m.once { o =>
+    o.constant("DEMO_LIMIT", .Int(100))
+    o.constant("Demo\\VERSION", .Str(std.bytes.of_str("1.2")))
+}
 ```
 
 In PHP:
@@ -24,6 +26,8 @@ echo DEMO_LIMIT, " ", \Demo\VERSION, "\n";
 
 The name follows the rules of PHP code. So `true`, `Demo\true` and `list` are not possible, but `Demo\list` is.
 
+The block of `m.once` runs only when PHP loads the extension. `m.constant(name, value)` also works outside the block. But then `describe` builds the value again for each call, which costs time for a string or an array. In the block, you can use `constant`, `setting` and `info`.
+
 PHP makes the constants one time, when the process starts. If a different extension already has a constant with the same name, PHP shows a warning and keeps the first one.
 
 ## Arrays
@@ -31,10 +35,12 @@ PHP makes the constants one time, when the process starts. If a different extens
 An array can contain all these values, also other arrays:
 
 ```blood
-let sizes = php.Array.new()
-sizes.set("small", .Int(1))
-sizes.set("large", .Int(10))
-m.constant("DEMO_SIZES", .Array(sizes))
+m.once { o =>
+    let sizes = php.Array.new()
+    sizes.set("small", .Int(1))
+    sizes.set("large", .Int(10))
+    o.constant("DEMO_SIZES", .Array(sizes))
+}
 ```
 
 All requests use the same array. PHP makes a copy when code changes it. [Arrays](arrays.md) shows how to make an array.

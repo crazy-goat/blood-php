@@ -3,8 +3,10 @@ namespace types
 /// The classes for tests/modern.php: constants with types and arrays, `private(set)`, `final` properties, and
 /// abstract static methods. The test has the same classes in PHP.
 fn modern(mut m: php.Module) needs { php.Php } {
-    m.constant("Types\\LIST_OF", .Array(nested()))
-    m.constant("TYPES_NO_ITEMS", .Array(php.Array.new()))
+    m.once { o =>
+        o.constant("Types\\LIST_OF", .Array(nested()))
+        o.constant("TYPES_NO_ITEMS", .Array(php.Array.new()))
+    }
     m.interface("Types\\Naming") { c =>
         c.constant("array NAMES", .Array(three_words()))
         c.abstract_method("static named(): string")

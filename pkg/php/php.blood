@@ -220,6 +220,27 @@ pub fn Module.depends(mut m: Module, extension: str) {
     m.before.push(extension.clone())
 }
 
+/// What `once` gives to its block.
+pub struct Once { module: Module }
+
+/// Runs `describe` only when PHP loads the extension, not for a call. Put values that need work here:
+/// `m.once { o => o.constant("NAME", value) }`.
+pub fn Module.once(mut m: Module, describe: (mut Once) -> ()) {
+    if m.task.running { return }
+    let o = Once { module: std.mem.replace(mut m, new_module(no_task())) }
+    describe(mut o)
+    m = std.mem.replace(mut o.module, new_module(no_task()))
+}
+
+/// The same as `Module.constant`.
+pub fn Once.constant(mut o: Once, name: str, move value: Data) { o.module.constant(name, value) }
+
+/// The same as `Module.setting`.
+pub fn Once.setting(mut o: Once, name: str, move default: Data) { o.module.setting(name, default) }
+
+/// The same as `Module.info`.
+pub fn Once.info(mut o: Once, name: str, value: str) { o.module.info(name, value) }
+
 /// Adds a function. `signature` is as in PHP: "repeat(string text, int times = 2): string".
 pub fn Module.function(mut m: Module, signature: str, run: (mut Args) -> Value) { m.add(signature, false, run) }
 
@@ -328,4 +349,12 @@ pub fn Module.constant(mut m: Module, name: str, move value: Data) {
         .Ok(read) => m.constants.push(Constant { name: read.name, value, attributes: read.attributes }),
         .Err(problem) => m.fail(name, problem),
     }
+}
+
+test "once runs its block only at the start" {
+    let m = new_module(no_task())
+    m.once { o => o.constant("A", .Int(1)) }
+    assert m.constants.len() == 1
+    m.task.running = true
+    m.once { _o => assert false }
 }

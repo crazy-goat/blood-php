@@ -66,3 +66,5 @@ m.info("Library", "demo 2.1")
 ```
 
 The text is fixed when PHP starts.
+
+`describe` builds the arguments of `m.setting` and `m.info` again for each call. If a value needs work, for example a string, add it in a [`m.once` block](constants.md): `m.once { o => o.info("Library", "demo 2.1") }`. A setting with a check cannot be in the block.
