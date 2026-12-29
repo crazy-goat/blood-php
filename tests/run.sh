@@ -10,6 +10,7 @@ export OUT="${OUT:-out}"
 php=${PHP:-php}
 config=${PHP_CONFIG:-php-config}
 if [ "$1" = --no-build ]; then shift; else
+    sh tests/build_lock.sh
     for p in hello money search types; do sh pkg/php/build.sh $p; done
     blood lint
     # Not `blood test | tail -1`: the status of a pipe is the status of its last command.

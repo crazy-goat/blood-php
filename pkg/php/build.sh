@@ -11,6 +11,7 @@ lib=$(dirname "$0")
 package=${1:?usage: build.sh PACKAGE [PHP_VERSION[-zts] TARGET | link]}
 out=${OUT:-out}
 lto=${LTO:-full}
+waiting=
 mkdir -p "$out"
 
 fail() { echo "build.sh: $1" >&2; exit 1; }
@@ -53,6 +54,28 @@ case "$3" in
     linux-arm64) target=aarch64-unknown-linux-gnu ;;
     *) fail "unknown target $3" ;;
 esac
+
+# All builds write the file php_version.blood, so only one build can run at a time. The lock is a folder with
+# one file, which has the process ID of its owner as the name. A lock of a stopped build is removed.
+lock=$lib/.build-lock
+empty=0
+until mkdir "$lock" 2> /dev/null && : > "$lock/$$"; do
+    [ -d "$lock" ] || { [ -w "$lib" ] || fail "cannot make $lock"; continue; }
+    owner=$(ls "$lock" 2> /dev/null) || owner=
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2> /dev/null; then
+        # Only one of the waiting builds can remove the file, so only one removes the folder.
+        rm "$lock/$owner" 2> /dev/null && rmdir "$lock"
+        continue
+    fi
+    # A build that stopped before it made its file leaves an empty folder.
+    if [ -z "$owner" ]; then empty=$((empty + 1)); else empty=0; fi
+    [ "$empty" -lt 5 ] || rmdir "$lock" 2> /dev/null || true
+    [ -n "$waiting" ] || echo "build.sh: waiting for a different build; the lock is $lock" >&2
+    waiting=1
+    sleep 1
+done
+trap 'rm -f "$lock/$$"; rmdir "$lock" 2> /dev/null || true' EXIT
+trap 'exit 130' HUP INT TERM
 
 cat "$lib/versions/$php.blood.in" "$lib/threads/$threads.blood.in" > "$lib/php_version.blood"
 if [ -z "$target" ]; then

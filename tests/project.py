@@ -41,7 +41,7 @@ shutil.rmtree(root, ignore_errors=True)
 # In place of the clone: the files of the package, without the one that build.sh makes.
 if "cp -R blood-php/pkg/php pkg/php" not in shell[1] or not os.path.exists("pkg/php/LICENSE"):
     sys.exit("FAIL  project: the page does not copy pkg/php with its license")
-shutil.copytree("pkg/php", f"{root}/pkg/php", ignore=shutil.ignore_patterns("php_version.blood"))
+shutil.copytree("pkg/php", f"{root}/pkg/php", ignore=shutil.ignore_patterns("php_version.blood", ".build-lock"))
 package, code = blocks("docs/first-extension.md", "blood")
 write("pkg/demo/package.blood", package)
 write("pkg/demo/demo.blood", code)

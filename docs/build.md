@@ -22,6 +22,14 @@ To use a different PHP, set `PHP_CONFIG`:
 PHP_CONFIG=/opt/homebrew/opt/php@8.4/bin/php-config sh pkg/php/build.sh demo
 ```
 
+Only one build of a project runs at a time. A second build shows a message and waits for the first one. For example, this gives two correct libraries:
+
+```bash
+OUT=out/8.2 sh pkg/php/build.sh demo 8.2 linux-x86_64 &
+OUT=out/8.4 sh pkg/php/build.sh demo 8.4 linux-x86_64 &
+wait
+```
+
 ## Load the extension
 
 Add this line to `php.ini`, with the full path:
