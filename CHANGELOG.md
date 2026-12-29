@@ -4,6 +4,7 @@
 
 ### Added
 
+- `m.alias` and `m.class_alias` add a second name for a function or a class.
 - `m.once { o => ... }` adds constants, plain settings and `phpinfo()` lines only when PHP loads the extension. Calls do not build these values again.
 - `php.warning`, `php.notice` and `php.deprecated` show a message as a function of PHP does.
 - `php.write` writes output through the output buffers of PHP, as `echo`.

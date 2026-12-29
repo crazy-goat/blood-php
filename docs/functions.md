@@ -133,3 +133,20 @@ m.function("demo_list(int $$order = SORT_ASC, array $$keys = ['id'], Demo\\Level
 - These are not possible: a function call, `new`, `static::`, `? :`, `<=>`, `->`, `X['a']` and `...` in an array.
 - PHP calculates the value in each call. The start of the extension only checks the syntax. An unknown constant gives an `Error` in the call, as in PHP.
 - The default value of a property must be a literal.
+
+## Aliases
+
+`m.alias(alias, name)` adds a second name for a function. Add the function first. The attributes before `alias` are only for the second name:
+
+```blood
+m.function("demo_new(string text): string", run)
+m.alias("#[Deprecated] demo_old", "demo_new")
+```
+
+`m.class_alias(alias, name)` adds a second name for a class, an interface or an enum, as `class_alias` in PHP:
+
+```blood
+m.class_alias("Demo\\OldName", "Demo\\NewName")
+```
+
+The first name is the new alias. This is the other order than in `class_alias` of PHP. If the alias exists, PHP does not start.

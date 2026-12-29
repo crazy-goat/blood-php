@@ -184,7 +184,9 @@ const E_CORE_WARNING: i32 = 32
 /// Before the zend_function_entry table: for a class, its Property records, their number and their
 /// Default records, and the position of the class. For the module, its Class records and their number, then its Constant records
 /// and their number.
-const HEADER_SIZE: u64 = 96
+const HEADER_SIZE: u64 = 104
+/// Only in the header of the module: "alias|name" for each class alias, with "|" between them.
+const HEADER_ALIASES: u64 = 96
 const HEADER_SHARED: u64 = 80
 const HEADER_RESOURCES: u64 = 72
 /// Only in the header of the module: 1 after PHP started the extension.
@@ -266,7 +268,9 @@ const CONSTANT_FLAGS: i32 = 1
 
 /// One Handler per function follows the zend_function_entry table: the zend_string of the function name,
 /// or 0 before the first call.
-const HANDLER_SIZE: u64 = 40
+const HANDLER_SIZE: u64 = 48
+/// The position of the function. For an alias, it is the position of the function with the first name.
+const HANDLER_TARGET: u64 = 40
 const HANDLER_ATTRIBUTES: u64 = 32
 /// Address of one Default per parameter.
 const HANDLER_DEFAULTS: u64 = 8
@@ -317,6 +321,7 @@ pub extern service Runtime {
     fn copy_array(array: std.ffi.Ptr<u8>) -> std.ffi.MutPtr<u8> = "zend_array_dup";
     fn set_string(mut array: Zval, @ptr key: [u8], len: std.ffi.CSize, mut value: Zval) = "add_assoc_zval_ex";
     fn register_class(class: std.ffi.Ptr<u8>, parent: Option<std.ffi.Ptr<u8>>) -> std.ffi.Ptr<u8> = "zend_register_internal_class_ex";
+    fn class_alias(name: std.ffi.Ptr<u8>, len: std.ffi.CSize, class: std.ffi.Ptr<u8>, persistent: bool) -> i32 = "zend_register_class_alias_ex";
     fn register_interface(class: std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8> = "zend_register_internal_interface";
     fn register_enum(name: std.ffi.Ptr<u8>, backing: u8, functions: std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8> = "zend_register_internal_enum";
     /// The same C function for a case without and with a value.
@@ -757,12 +762,12 @@ fn function_count(functions: u64) -> u64 needs { std.Unsafe } {
 priv fn function_index(functions: u64, count: u64, name: u64) -> u64 needs { std.Unsafe } {
     let handlers = functions + (count + 1) * FUNCTION_SIZE
     for i in 0..count {
-        if get_u64(handlers, i * HANDLER_SIZE) == name { return i }
+        if get_u64(handlers, i * HANDLER_SIZE) == name { return get_u64(handlers, i * HANDLER_SIZE + HANDLER_TARGET) }
     }
     for i in 0..count {
         if same_text(get_u64(functions, i * FUNCTION_SIZE), name + STRING_VAL) {
             set_u64(handlers, i * HANDLER_SIZE, name)
-            return i
+            return get_u64(handlers, i * HANDLER_SIZE + HANDLER_TARGET)
         }
     }
     assert false // php: unknown function
@@ -1291,7 +1296,7 @@ priv fn report_start(kind: i32, cause: str) needs { Runtime } {
 /// Makes the zend_module_entry.
 /// The tables stay allocated until the process ends.
 fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe } {
-    let table = function_table(m.functions)
+    let table = function_table(m.functions, m.aliases)
     let classes = permanent((m.classes.len() + 1) * CLASS_RECORD_SIZE)
     set_u64(table - HEADER_SIZE, 0, classes)
     set_u64(table - HEADER_SIZE, HEADER_COUNT, m.classes.len())
@@ -1317,6 +1322,7 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
         set_u64(at, CLASS_RECORD_FUNCTIONS, table)
         if m.classes[i].parent != "" { set_u64(at, CLASS_RECORD_PARENT, permanent_text(m.classes[i].parent)) }
     }
+    set_u64(table - HEADER_SIZE, HEADER_ALIASES, permanent_text(std.text.join(m.class_aliases, "|")))
     let constants = permanent((m.constants.len() + 1) * CONSTANT_SIZE)
     set_u64(table - HEADER_SIZE, HEADER_CONSTANTS, constants)
     set_u64(table - HEADER_SIZE, HEADER_CONSTANT_COUNT, m.constants.len())
@@ -1364,7 +1370,7 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
 
 /// The function table of a class, with its properties in the header.
 priv fn class_table(c: Class) -> u64 needs { Runtime, std.Unsafe } {
-    let table = function_table(c.methods)
+    let table = function_table(c.methods, [])
     let count = c.properties.len()
     let properties = permanent((count + c.statics.len() + 1) * PROPERTY_SIZE)
     let defaults = permanent((count + c.statics.len() + 1) * DEFAULT_SIZE)
@@ -1412,32 +1418,39 @@ priv fn class_constants(constants: Vec<ClassConstant>) -> u64 needs { Runtime, s
 }
 
 /// Address of a zend_function_entry table with a header before it and the handlers after it.
-priv fn function_table(functions: Vec<Function>) -> u64 needs { Runtime, std.Unsafe } {
-    let count = functions.len()
+priv fn function_table(functions: Vec<Function>, aliases: Vec<Alias>) -> u64 needs { Runtime, std.Unsafe } {
+    let own = functions.len()
+    let count = own + aliases.len()
     // The zeroed entry at `count` ends the table.
     let table = permanent(HEADER_SIZE + (count + 1) * FUNCTION_SIZE + count * HANDLER_SIZE) + HEADER_SIZE
     for i in 0..count {
         let at = table + i * FUNCTION_SIZE
         let handler = table + (count + 1) * FUNCTION_SIZE + i * HANDLER_SIZE
-        set_u64(at, 0, permanent_text(functions[i].name))
+        // An alias is a copy of the function, with its own name and attributes.
+        let target = if i < own { i } else { aliases[i - own].target }
+        let name = if i < own { functions[i].name.clone() } else { aliases[i - own].name.clone() }
+        let access = if i < own { functions[i].access } else { function_flags(aliases[i - own].attributes) }
+        set_u64(handler, HANDLER_TARGET, target)
+        set_u64(at, 0, permanent_text(name))
         set_u64(at, 8, Runtime.entry().raw())
-        set_u32(at, 24, functions[i].params.len().to_u32())
-        if functions[i].direct { set_u64(handler, HANDLER_DIRECT, 1) }
-        match functions[i].kind {
-            .Plain => set_u32(at, FUNCTION_FLAGS, functions[i].access),
-            .Static => set_u32(at, FUNCTION_FLAGS, functions[i].access | ACC_STATIC),
+        set_u32(at, 24, functions[target].params.len().to_u32())
+        if functions[target].direct { set_u64(handler, HANDLER_DIRECT, 1) }
+        match functions[target].kind {
+            .Plain => set_u32(at, FUNCTION_FLAGS, access),
+            .Static => set_u32(at, FUNCTION_FLAGS, access | ACC_STATIC),
             .Method => {
                 set_u64(handler, HANDLER_METHOD, 1)
-                set_u32(at, FUNCTION_FLAGS, functions[i].access)
+                set_u32(at, FUNCTION_FLAGS, access)
             }
             .Abstract => {
                 set_u64(at, 8, 0)
-                set_u32(at, FUNCTION_FLAGS, functions[i].access | ACC_ABSTRACT)
+                set_u32(at, FUNCTION_FLAGS, access | ACC_ABSTRACT)
             }
         }
-        set_u64(at, 16, arg_table(functions[i].params, functions[i].result))
-        set_u64(handler, HANDLER_DEFAULTS, default_table(functions[i].params))
-        set_u64(handler, HANDLER_ATTRIBUTES, attribute_table(functions[i].attributes, functions[i].params))
+        set_u64(at, 16, arg_table(functions[target].params, functions[target].result))
+        set_u64(handler, HANDLER_DEFAULTS, default_table(functions[target].params))
+        let attributes = if i < own { attribute_table(functions[i].attributes, functions[i].params) } else { attribute_table(aliases[i - own].attributes, functions[target].params) }
+        set_u64(handler, HANDLER_ATTRIBUTES, attributes)
     }
     table
 }
@@ -1479,6 +1492,7 @@ fn register_entry(number: i32) -> i32 {
                     return 2
                 }
             }
+            if !register_class_aliases(c_text(get_u64(header, HEADER_ALIASES))) { return 2 }
             for i in 0..get_u64(header, HEADER_CONSTANT_COUNT) {
                 if add_constant_attributes(get_u64(header, HEADER_CONSTANTS) + i * CONSTANT_SIZE, number) is .Some(problem) {
                     report_start(E_CORE_ERROR, problem)
@@ -1641,6 +1655,23 @@ priv fn method_of(class: u64, name: str) -> u64 needs { Runtime, std.Unsafe } {
     if class == 0 { return 0 }
     let key = with_nul(name)
     if Runtime.find_string(std.ffi.Ptr.from_raw<u8>(class + CLASS_METHODS), key.view_of(), std.ffi.CSize.from_u64(name.len())) is .Some(found) { get_u64(found.raw(), 0) } else { 0 }
+}
+
+/// Gives false after a message about a problem.
+priv fn register_class_aliases(text: str) -> bool needs { Runtime, Threads, std.Unsafe } {
+    if text == "" { return true }
+    let names = std.text.split(text, "|")
+    for i in 0..names.len() / 2 {
+        let alias = names[i * 2].clone()
+        let class = started_class(names[i * 2 + 1])
+        let problem = if class == 0 { "PHP has no class ${names[i * 2 + 1]}" } else if started_class(alias) != 0 { "PHP already has a class with this name" } else { "" }
+        if problem != "" {
+            report_start(E_CORE_ERROR, "class alias $alias: $problem")
+            return false
+        }
+        let _ = Runtime.class_alias(std.ffi.Ptr.from_raw<u8>(permanent_text(alias)), std.ffi.CSize.from_u64(alias.len()), std.ffi.Ptr.from_raw<u8>(class), true)
+    }
+    true
 }
 
 /// Gives false after a message about a problem.
