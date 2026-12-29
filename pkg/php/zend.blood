@@ -901,7 +901,7 @@ priv fn read_arg(ex: u64, slot: u64, info: u64, num: u32, strict: bool, direct: 
         if error != 0 { Runtime.efree(std.ffi.Ptr.from_raw<u8>(error)) }
         // PHP can load a class for the check.
         if has_exception() { return .None }
-        if valid { return .Some(.Callable(Callable { name: .None, value: get_u64(zval, 0), type_: get_u32(zval, ZVAL_TYPE) })) }
+        if valid { return .Some(.Callable(from_php(zval))) }
         if classes == 0 && mask | MAY_BE_NULL == MAY_BE_CALLABLE | MAY_BE_NULL {
             let null = if mask & MAY_BE_NULL != 0 { " or null" } else { "" }
             argument_type_error(num, "must be a valid callback$null, $problem")

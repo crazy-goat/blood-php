@@ -89,4 +89,6 @@ On an Apple silicon Mac:
 
 These tests use an extension with many functions. Its smallest call takes 3.2 µs.
 
+In a direct function, one call of a callback takes about 60 ns for a closure and about 55 ns for a public static method, such as `"Class::method"` or `["Class", "method"]`.
+
 If your function reads all elements and computes with them, a direct function does not always help. Measure it.

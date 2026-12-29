@@ -84,7 +84,7 @@ m.function("demo_color_count(): int", color_count)
 - `php.with_shared<Table, R>(name) { ... }` runs code with the value, without a copy. Write the type of the value and of the result, as in the example. It gives `.None` after an exception.
 - In a thread-safe PHP (ZTS), each thread has its own value.
 - Only one call can use the value at a time. If your code calls PHP in `with_shared`, and PHP needs the same value, the second `with_shared` throws an `Error`.
-- If `make` or the code in `with_shared` traps, or a fatal error stops it, the value is lost. The next use runs `make` again. So changes to the value are gone, and the memory of the lost value stays in use until the process ends.
+- If `make` or the code in `with_shared` traps, or a fatal error stops it, the value is lost. After a trap, the next use runs `make` again. After a fatal error, this works from the next request: until then, `with_shared` throws an `Error`. So changes to the value are gone, and the memory of the lost value stays in use until the process ends.
 - If `make` calls PHP and gets an exception, the value does not stay.
 - Do not keep a `php.Ref` or a `php.Callable` in the value. They are valid only until your function ends.
 - The memory of the value does not count for `memory_limit`.

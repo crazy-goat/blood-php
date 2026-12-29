@@ -8,6 +8,9 @@ pub struct Callable {
     priv name: Option<str>
     priv value: u64
     priv type_: u32
+    /// The zend_function and its class for a public static method from PHP, or 0. PHP looks for it one time.
+    priv method: u64
+    priv class: u64
 }
 
 /// Calls to PHP. A function that calls PHP has `needs { php.Php }`. A test can provide its own layer.
@@ -140,7 +143,7 @@ pub service Php {
 pub fn has_extension(name: str) -> bool needs { Php } { Php.has_extension(name) }
 
 /// The function or static method with this name, for example "strlen" or "Name\\Class::method".
-pub fn function(name: str) -> Callable { Callable { name: .Some(name.clone()), value: 0, type_: 0 } }
+pub fn function(name: str) -> Callable { Callable { name: .Some(name.clone()), value: 0, type_: 0, method: 0, class: 0 } }
 
 /// Calls the PHP function `name`. Gives `.None` if PHP threw an exception. Then return `.Thrown`.
 pub fn call(name: str, move args: Vec<Data>) -> Option<Data> needs { Php } { function(name).call(args) }
@@ -194,7 +197,8 @@ priv fn no_php() -> u64 {
 pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe } {
     fn call(target: Callable, mut args: Vec<Data>, named: Array, refs: bool, direct: bool) -> Option<Data> {
         if has_exception() { return .None }
-        run_call(target, target.hidden_method(), mut args, named, refs, direct)
+        let known = if target.method != 0 { target.method } else { target.hidden_method() }
+        run_call(target, known, mut args, named, refs, direct)
     }
 
     fn len(r: Ref) -> u64 {
@@ -618,6 +622,57 @@ priv fn Callable.hidden_method(c: Callable) -> u64 needs { Runtime, Threads, std
     if function != 0 && get_u32(function, FUNC_FLAGS) & ACC_PROTECTED != 0 { function } else { 0 }
 }
 
+// zend_fcall_info_cache: the function is at 0.
+priv const CALL_CACHE_SIZE: u64 = 40
+priv const CALL_CACHE_CLASS: u64 = 16
+
+/// A callable from PHP. It keeps the method for "Class::method" and ["Class", "method"] with a public static
+/// method. These values cannot change: the strings are not references. So the next calls need no search.
+/// Each other callable stays for PHP to check, for example one with `self`, `parent` or `__callStatic`.
+/// `at` is the address of its zval.
+fn from_php(at: u64) -> Callable needs { Runtime, std.Unsafe } {
+    let value = get_u64(at, 0)
+    let type_ = get_u32(at, ZVAL_TYPE)
+    let out = Callable { name: .None, value, type_, method: 0, class: 0 }
+    let kind = (type_ % 256).to_u8()
+    let class = Vec.new<u8>()
+    let method = ""
+    if kind == IS_STRING {
+        let text = std.text.from_utf8_lossy(string_bytes(value).view_of())
+        let parts = std.text.split(text, "::")
+        if parts.len() != 2 || std.text.contains(text, "\u{FFFD}") { return out }
+        class = std.bytes.of_str(parts[0])
+        method = parts[1].clone()
+    } else if kind == IS_ARRAY && get_u32(value, ARRAY_COUNT) == 2u32 {
+        let table = std.ffi.Ptr.from_raw<u8>(value)
+        let .Some(first) = Runtime.find_int(table, 0) else { return out }
+        let .Some(second) = Runtime.find_int(table, 1) else { return out }
+        if get_u8(first.raw(), ZVAL_TYPE) != IS_STRING || get_u8(second.raw(), ZVAL_TYPE) != IS_STRING { return out }
+        class = string_bytes(get_u64(first.raw(), 0))
+        method = std.text.from_utf8_lossy(string_bytes(get_u64(second.raw(), 0)).view_of())
+        if std.text.contains(method, "\u{FFFD}") { return out }
+    } else {
+        return out
+    }
+    // The check of the parameter loaded the class. A search with no autoload runs no PHP code.
+    let found = find_class(class.view_of(), NO_AUTOLOAD)
+    if found == 0 { return out }
+    let function = find_method(found, method)
+    if function == 0 || get_u32(function, FUNC_FLAGS) & (ACC_PUBLIC | ACC_STATIC | ACC_ABSTRACT) != ACC_PUBLIC | ACC_STATIC { return out }
+    // PHP gives the class for `static::`. It is the class of `$this`, if the PHP code that calls us runs in an
+    // object of the named class. The method is not one that PHP makes for `__callStatic`, so nothing is to free.
+    let cache = Runtime.calloc(std.ffi.CSize.from_u64(1), std.ffi.CSize.from_u64(CALL_CACHE_SIZE)).raw()
+    let error: u64 = 0
+    let valid = Runtime.is_callable(std.ffi.Ptr.from_raw<u8>(at), .None, CALLABLE_SILENT, .None, .Some(std.ffi.Ptr.from_raw<u8>(cache)), mut error)
+    if error != 0 { Runtime.efree(std.ffi.Ptr.from_raw<u8>(error)) }
+    if valid && get_u64(cache, 0) == function {
+        out.method = function
+        out.class = get_u64(cache, CALL_CACHE_CLASS)
+    }
+    Runtime.free(std.ffi.MutPtr.from_raw<u8>(cache))
+    out
+}
+
 /// The body of `Php.call`. PHP looks for `target` and checks it, unless `known` is a zend_function.
 priv fn run_call(target: Callable, known: u64, mut args: Vec<Data>, named: Array, refs: bool, direct: bool) -> Option<Data> needs { Runtime, Version, Threads, std.Unsafe } {
     let frame = current_call()
@@ -644,7 +699,7 @@ priv fn run_call(target: Callable, known: u64, mut args: Vec<Data>, named: Array
         let _ = Runtime.call_function(.None, mut function, std.ffi.MutPtr.from_raw<u8>(at), count.to_u32(), std.ffi.Ptr.from_raw<u8>(params), names)
     } else {
         let object: Option<std.ffi.Ptr<u8>> = if get_u32(known, FUNC_FLAGS) & ACC_STATIC != 0 { .None } else { .Some(std.ffi.Ptr.from_raw<u8>(target.value)) }
-        let class = std.ffi.Ptr.from_raw<u8>(get_u64(target.value, OBJECT_CLASS))
+        let class = std.ffi.Ptr.from_raw<u8>(if target.method != 0 { target.class } else { get_u64(target.value, OBJECT_CLASS) })
         Version.call_known(std.ffi.Ptr.from_raw<u8>(known), object, class, std.ffi.MutPtr.from_raw<u8>(at), count.to_u32(), std.ffi.Ptr.from_raw<u8>(params), names, 0u32)
     }
     let out: Option<Data> = .None

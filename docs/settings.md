@@ -28,7 +28,7 @@ The default value gives the type: `.Int`, `.Float`, `.Bool` or `.Str`. A word be
 - PHP shows a warning for an `int` that is not a number, and uses the number at its start, or 0.
 - If the check of `m.checked_setting` gives `false`, `ini_set` gives `false` and the old value stays. At the start, PHP uses the default value and shows no message.
 - If the check traps, PHP also refuses the value, and shows a warning with the cause.
-- PHP can run the check before the first request. So the check gets only the value, and must not call PHP.
+- PHP can run the check before the first request. So the check gets only the value, and must not call PHP. Do not use `php.warning` there: if an error handler of PHP code throws, the script ends with a fatal error.
 
 ## Run code after a change
 

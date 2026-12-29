@@ -46,6 +46,34 @@ same('union text', str_replace('Types', 'Test', attempt(fn() => Types\text_or_ca
 same('reflection', [(string) (new ReflectionFunction('Types\kinds'))->getParameters()[0]->getType(), (string) (new ReflectionFunction('Types\kinds'))->getParameters()[1]->getType()],
     [(string) (new ReflectionFunction(fn(?callable $f) => 1))->getParameters()[0]->getType(), (string) (new ReflectionFunction('Test\union'))->getParameters()[0]->getType()]);
 
+// A static method, which the extension looks for one time. Each other callable, PHP checks in each call.
+class Base {
+    static function twice($x) { return 2 * $x; }
+    static function who($x) { return static::class . $x; }
+    private static function secret($x) { return -$x; }
+    static function forms(): array { return ['self::who', 'static::who', [self::class, 'secret'], [static::class, 'secret'], 'Test\Base::secret']; }
+    static function map($f): array { return [Types\map($f, [1, 2]), array_map($f, [1, 2])]; }
+}
+class Derived extends Base { static function who($x) { return "derived$x"; } }
+foreach (['Test\Base::twice', '\test\BASE::TWICE', [Base::class, 'twice'], ['Test\Derived', 'twice'], 'Test\Derived::who', [Base::class, 'who'],
+    [Derived::class, 'Test\Base::who'], [Derived::class, 'parent::who'], 'Test\Helper::magic'] as $i => $f) {
+    $list = range(1, 50);
+    same("static method $i", @Types\map($f, $list), @array_map($f, $list));
+}
+foreach (Derived::forms() as $i => $f) same("static method in a class $i", ...@Derived::map($f));
+// With `$this` of the class or a child, PHP uses the class of `$this` for `static::`.
+class Outer { function run($f) { return [Types\map($f, [1, 2]), array_map($f, [1, 2])]; } }
+class Inner extends Base { function run($f) { return [Types\map($f, [1, 2]), array_map($f, [1, 2])]; } }
+class Last extends Inner {}
+foreach (['Test\Base::who', [Base::class, 'who'], 'Test\Inner::who', [Last::class, 'who'], 'Test\Derived::who'] as $i => $f) {
+    foreach ([new Outer, new Inner, new Last] as $object) same("static method with \$this $i " . $object::class, ...$object->run($f));
+}
+$method = 'twice'; $class = Base::class;
+$pair = [&$class, &$method];
+class Step { static function one($x) { global $method; $method = 'two'; return "one$x"; } static function two($x) { global $class; $class = Derived::class; $GLOBALS['method'] = 'who'; return "two$x"; } }
+$class = Step::class; $method = 'one';
+same('array with references', Types\map($pair, [1, 2, 3]), ['one1', 'two2', 'derived3']);
+
 // Calls by name.
 same('name', [Types\call_name('strlen', 'abcd'), Types\call_name('Test\Helper::minus', 4), Types\call_name('max', 1, 5, 3), Types\call_name('pi')], [4, -4, 5, pi()]);
 same('no function', attempt(fn() => Types\call_name('no_such')), attempt(fn() => throw new Error('Invalid callback no_such, function "no_such" not found or invalid function name')));
