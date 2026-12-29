@@ -4,6 +4,7 @@
 #   pkg/php/build.sh PACKAGE                        for this machine and its PHP
 #   pkg/php/build.sh PACKAGE 8.4 linux-x86_64       only out/libPACKAGE.a, for a different machine
 #   pkg/php/build.sh PACKAGE 8.4-zts linux-arm64    the same for a thread-safe (ZTS) PHP
+#   pkg/php/build.sh PACKAGE 8.4 linux-musl-x86_64  the same for Alpine Linux (musl); also linux-musl-arm64
 #   pkg/php/build.sh PACKAGE link                   only the last step, with an existing out/libPACKAGE.a
 # Set PHP_CONFIG to use a different php-config, OUT to use a different output folder, and LTO=off for a faster build.
 set -e
@@ -52,6 +53,8 @@ case "$3" in
     "") target= ;;
     linux-x86_64) target=x86_64-unknown-linux-gnu ;;
     linux-arm64) target=aarch64-unknown-linux-gnu ;;
+    linux-musl-x86_64) target=x86_64-unknown-linux-musl ;;
+    linux-musl-arm64) target=aarch64-unknown-linux-musl ;;
     *) fail "unknown target $3" ;;
 esac
 

@@ -54,7 +54,7 @@ Blood can compile for Linux on macOS. The last step needs a linker on Linux.
    sh pkg/php/build.sh demo 8.4 linux-x86_64
    ```
 
-   The targets are `linux-x86_64` and `linux-arm64`, both with glibc.
+   The targets are `linux-x86_64` and `linux-arm64` for Linux with glibc, and `linux-musl-x86_64` and `linux-musl-arm64` for Alpine Linux (musl). For Alpine in Docker, see [the Dockerfile for Alpine](own-project.md#alpine-linux).
 
 2. Copy the project folder, with `out/libdemo.a`, to the Linux machine.
 3. Link there:

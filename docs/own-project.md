@@ -110,7 +110,7 @@ docker build -t my-php --build-arg PHP=8.4-cli .
 docker run --rm my-php php -r 'echo demo_repeat("ab"), "\n";'
 ```
 
-- `PHP` is a tag of the [official PHP image](https://hub.docker.com/_/php), such as `8.3-fpm` or `8.5-zts`. Use a tag with Debian 13 (`trixie`), which is the default. The tags with `bookworm` have an older Clang, and the tags with `alpine` have no glibc, so they do not work.
+- `PHP` is a tag of the [official PHP image](https://hub.docker.com/_/php), such as `8.3-fpm` or `8.5-zts`. Use a tag with Debian 13 (`trixie`), which is the default. The tags with `bookworm` have an older Clang. For the tags with `alpine`, use [the Dockerfile for Alpine](#alpine-linux).
 - The build stops if the test fails.
 - An extension works only with one PHP version, and only with NTS or ZTS. So build it for each image that you use. See [PHP versions](php-versions.md).
 
@@ -121,6 +121,56 @@ docker build --target files --output out/8.4 --build-arg PHP=8.4-cli .
 ```
 
 This command needs BuildKit, which is part of the current Docker versions.
+
+## Alpine Linux
+
+Alpine uses the C library musl. Blood compiles the code on Debian, and Alpine links it and runs the test. Make the file `Dockerfile.alpine`:
+
+```dockerfile
+ARG PHP=8.4-cli-alpine
+
+FROM php:${PHP} AS php
+RUN php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION, PHP_ZTS ? "-zts" : "";' > /version
+
+FROM debian:trixie-slim AS compile
+ARG BLOOD=0.0.25
+RUN apt-get update -q && apt-get install -qy --no-install-recommends ca-certificates clang curl lld
+RUN curl -fsSL --retry 5 --retry-all-errors -o /blood.sh https://blood-lang.org/install.sh \
+    && sh /blood.sh --version "$BLOOD"
+ENV PATH="/root/.blood/bin:${PATH}"
+WORKDIR /src
+COPY . .
+COPY --from=php /version /version
+# The extension must also work on a processor without AVX2.
+ENV BLOOD_CPU=generic
+RUN arch=$(uname -m | sed 's/aarch64/arm64/') \
+    && sh pkg/php/build.sh demo "$(cat /version)" "linux-musl-$arch"
+
+FROM php:${PHP} AS build
+RUN apk add --no-cache gcc musl-dev
+WORKDIR /src
+COPY --from=compile /src .
+RUN sh pkg/php/build.sh demo link \
+    && php -d extension=/src/out/demo.so tests/demo.php \
+    && mkdir /files && cp out/demo.so /files/
+
+# Only the extension, for a download.
+FROM scratch AS files
+COPY --from=build /files/ /
+
+# PHP with the extension.
+FROM php:${PHP}
+COPY --from=files /demo.so /demo.so
+RUN mv /demo.so "$(php-config --extension-dir)/" && docker-php-ext-enable demo
+```
+
+To build an image or only the file, use the commands of the section above with `-f Dockerfile.alpine` and a tag with `alpine`. For example:
+
+```bash
+docker build -f Dockerfile.alpine -t my-php --build-arg PHP=8.4-cli-alpine .
+```
+
+A file from this build is for Alpine only.
 
 ## Build in GitHub Actions
 
