@@ -328,6 +328,10 @@ priv fn Class.add(mut c: Class, signature: str, kind: Kind, direct: bool) {
             }
             if c.kind == .Enum && !enum_method(s.name, c.backing != 0u32) { c.fail(signature, "an enum cannot have the method ${s.name}") }
             if function_problem(s.attributes, s.name, s.result) is .Some(problem) { c.fail(signature, problem) }
+            // PHP removes all methods of the class for this.
+            for other in c.methods {
+                if std.text.eq_ignore_ascii_case(other.name, s.name) { c.fail(signature, "the class already has this method") }
+            }
             c.methods.push(Function { name: s.name, params: s.params, result: s.result, kind, direct, access: visible(s.access) | function_flags(s.attributes), attributes: s.attributes })
         }
         .Err(problem) => c.fail(signature, problem),

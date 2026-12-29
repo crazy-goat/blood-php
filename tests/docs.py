@@ -425,6 +425,14 @@ for line, cause in (
     ),
 ):
     broken_starts[line] = cause
+# PHP does not refuse these clearly: it removes all methods, continues without the extension, or only warns.
+broken_starts['m.class("Bad") { c =>\n c.method("m(): int", add)\n c.method("M(): int", add)\n }'] = (
+    'class Bad: "M(): int": the class already has this method'
+)
+broken_starts['m.function("bad_f(): int", double)\n    m.function("BAD_F(): int", double)'] = (
+    '"BAD_F(): int": the extension already has this function'
+)
+broken_starts['m.constant("Bad\\\\A", .Null)\n    m.constant("bad\\\\A", .Null)'] = '"bad\\A": the extension already has this constant'
 test = r"""
 echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
