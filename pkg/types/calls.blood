@@ -15,6 +15,7 @@ fn calls(mut m: php.Module) needs { php.Php } {
     m.function("Types\\ignore(callable f): int", ignore)
     m.function("Types\\trap_after(callable f): int", trap_after)
     m.function("types_report(int level, string text): bool", report)
+    m.function("Types\\write(string ...parts): void", write)
     m.class("Types\\Caller", caller)
 }
 
@@ -33,6 +34,13 @@ fn report(mut args: php.Args) -> php.Value needs { php.Php } {
     let level = args.int(0)
     let shown = if level == 2 { php.warning(text) } else if level == 8 { php.notice(text) } else { php.deprecated(text) }
     if shown { .Bool(true) } else { .Thrown }
+}
+
+fn write(mut args: php.Args) -> php.Value needs { php.Php } {
+    for i in 0..args.len() {
+        if !php.write(args.bytes(i)) { return .Thrown }
+    }
+    .Null
 }
 
 /// The arguments after the first one.

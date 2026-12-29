@@ -360,6 +360,7 @@ pub extern service Runtime {
     fn report(kind: i32, @ptr format: [u8]) = "zend_error";
     /// Variadic too. It adds the name of the running function.
     fn docref_error(docref: Option<std.ffi.Ptr<u8>>, kind: i32, @ptr format: [u8]) = "php_error_docref";
+    fn write_output(@ptr data: [u8], len: std.ffi.CSize) -> std.ffi.CSize = "php_output_write";
     fn throw(class: Option<std.ffi.Ptr<u8>>, @ptr format: [u8]) = "zend_throw_error";
 
     fn free(address: std.ffi.MutPtr<u8>) = "free";

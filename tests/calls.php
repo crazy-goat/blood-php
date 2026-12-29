@@ -133,13 +133,31 @@ $run = function () {
 $run(); $before = memory_get_usage(); $run();
 if (memory_get_usage() - $before > 1000) fail('memory', memory_get_usage() - $before, 0);
 
+// Output goes through the output buffers, with zero bytes and wrong UTF-8.
+ob_start(); Types\write("a\0b", '', "\xff\xfe"); same('write', ob_get_clean(), "a\0b\xff\xfe");
+ob_start(); ob_start(fn($s) => "<$s>", 1); Types\write('x', 'y'); ob_end_flush(); same('write with a callback', ob_get_clean(), '<x><y><>');
+// The callback of ob_start calls the extension again.
+ob_start(); ob_start(fn($s) => Types\map('strrev', [$s])[0], 1); Types\write('ab'); ob_end_flush(); same('nested write', ob_get_clean(), 'ba');
+ob_start(); ob_start(fn($s) => throw new Exception('full'), 1);
+$got = attempt(fn() => Types\write('lost', 'never'));
+ob_end_clean(); ob_end_clean(); same('write with an exception', $got, 'Exception: full');
+require_once __DIR__ . '/child.php';
+function ini_get_extension(): string { return getenv('TYPES_EXTENSION'); }
+$command = escapeshellarg(PHP_BINARY) . ' -n -d display_errors=stderr -d extension=' . escapeshellarg(ini_get_extension());
+$script = "ob_start(function (\$s) { exit(0); }, 1); register_shutdown_function(fn() => fwrite(STDERR, 'end')); Types\\write('a', 'b'); fwrite(STDERR, 'not here');";
+same('exit in the callback of ob_start', shell_exec($command . script($script) . ' 2>&1 >/dev/null'), 'end');
+// The reader goes away, as a client that disconnects. PHP ends the request in the write.
+$script = "register_shutdown_function(fn() => fwrite(STDERR, json_encode(Types\\map('strrev', ['ab'])))); while (true) Types\\write(str_repeat('x', 8192));";
+$process = proc_open($command . script($script), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+fread($pipes[1], 1); fclose($pipes[1]);
+$output = stream_get_contents($pipes[2]); proc_close($process);
+if (!str_ends_with($output, '["ba"]')) fail('disconnect', $output, '["ba"]');
+
 // After `exit` or a fatal error in a callback, the extension still works.
 foreach (['exit(0);' => '', 'ini_set("memory_limit", "3M"); str_repeat("x", 9000000);' => 'Allowed memory size'] as $code => $want) {
     $script = "register_shutdown_function(function () { try { Types\\trap_after(fn() => 1); } catch (Error \$e) { echo 'trap,'; } echo json_encode(Types\\map('strrev', ['ab'])); });
         Types\\map(fn() => Types\\map(function () { $code }, [1]), [1]); echo 'not here';";
-    require_once __DIR__ . '/child.php';
     $output = shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d extension=' . escapeshellarg(ini_get_extension()) . script($script) . ' 2>&1');
     if (!str_ends_with($output, 'trap,["ba"]') || !str_contains($output, $want)) fail("after $code", $output, $want);
 }
-function ini_get_extension(): string { return getenv('TYPES_EXTENSION'); }
 echo "calls OK\n";

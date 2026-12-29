@@ -126,3 +126,25 @@ Deprecated: demo_old_double(): Use demo_double in page.php on line 3
 ```
 
 An error handler in PHP code can throw or call `exit`. Then the function gives false. Return `.Thrown`, as after a call. The text ends at the first zero byte.
+
+## Output
+
+`php.write` writes bytes as `echo` does. The bytes go through the output buffers of PHP, and PHP does not copy them first:
+
+```blood
+fn print_line(mut args: php.Args) -> php.Value needs { php.Php } {
+    if !php.write(args.bytes(0)) { return .Thrown }
+    if !php.write(std.bytes.of_str("\n").view_of()) { return .Thrown }
+    .Null
+}
+```
+
+```blood
+m.function("demo_print_line(string text): void", print_line)
+```
+
+A callback of `ob_start` can throw or call `exit`. Then `php.write` gives false. Return `.Thrown`.
+
+If the client disconnects, PHP ends the request inside `php.write`, as after a fatal error. See [The end of a request](#the-end-of-a-request).
+
+Use `php.write` while PHP calls your function, or in `on_request_start` and `on_request_end`. In `on_start` there is no request, so it traps.

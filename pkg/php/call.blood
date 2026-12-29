@@ -110,6 +110,11 @@ pub service Php {
         let _ = no_php()
         false
     }
+    /// Writes to the output of PHP. Gives false after an exception.
+    fn write(_bytes: [u8]) -> bool {
+        let _ = no_php()
+        false
+    }
     fn new_ref() -> Ref {
         let _ = no_php()
         Ref { value: 0, type_: 0, own: false }
@@ -135,6 +140,11 @@ pub fn notice(message: str) -> bool needs { Php } { Php.report(E_NOTICE, message
 
 /// The same as `warning`, with the level E_DEPRECATED.
 pub fn deprecated(message: str) -> bool needs { Php } { Php.report(E_DEPRECATED, message) }
+
+/// Writes the bytes as `echo` does, through the output buffers of PHP. A callback of `ob_start` can throw or
+/// call `exit`. Then it gives false, and your function must return `.Thrown`.
+/// Use it while PHP calls your function, or in `on_request_start` and `on_request_end`.
+pub fn write(bytes: [u8]) -> bool needs { Php } { Php.write(bytes) }
 
 /// Calls the function. Gives `.None` if PHP threw an exception. Then return `.Thrown`.
 pub fn Callable.call(c: Callable, move args: Vec<Data>) -> Option<Data> needs { Php } {
@@ -463,6 +473,14 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
         if has_exception() { return false }
         let format = c_format(message)
         Runtime.docref_error(.None, kind, format.view_of())
+        !has_exception()
+    }
+
+    fn write(bytes: [u8]) -> bool {
+        // There is no output without a request.
+        let _ = current_call()
+        if has_exception() { return false }
+        if bytes.len() > 0 { let _ = Runtime.write_output(bytes, std.ffi.CSize.from_u64(bytes.len())) }
         !has_exception()
     }
 
