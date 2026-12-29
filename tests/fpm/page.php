@@ -16,6 +16,7 @@ function work(): void {
     // The file of the last request is gone. One request can call this function more than one time.
     static $first = true; need(!$first || !file_exists('types-mem://page'), 'stream of a different request'); $first = false;
     need(file_put_contents('types-mem://page', "$i") === strlen("$i") && file_get_contents('types-mem://page') === "$i", 'stream');
+    need(Types\shared_number() > 7, 'shared value');
     $o = new stdClass; need(types_array([$o]) === [$o] && Types\create('ArrayObject', [$i])[0] === $i, 'objects');
     try { Types\object2($o); need(false, 'no TypeError'); } catch (TypeError) {}
 }
@@ -28,6 +29,8 @@ switch ($_GET['action']) {
     case 'settings':
         need(Types\settings()[0] === 4096 && Types\settings()[7] === 'pool' && Types\settings()[8] === 9, 'settings of the pool: ' . json_encode(Types\settings()));
         need(ini_set('blood_types.int', '1') === false && ini_set('blood_types.positive', '-1') === false && ini_set('blood_types.positive', '8') === '9' && Types\settings()[8] === 8, 'ini_set');
+        // A shared value stays from the work of an earlier request.
+        need(Types\shared_number() > 8, 'shared value of an earlier request');
         // The values of the last request are gone.
         need(Types\count_calls() === 1 && Types\state('old') === 'nothing', 'values of a request'); Types\set_state('old', [str_repeat('x', 100000), new ArrayObject]);
         ob_start(); phpinfo(INFO_MODULES);

@@ -2,7 +2,7 @@
 
 ## Keep a value for one request
 
-Blood code keeps no data between two calls, except [in an object](native-data.md). To keep a value until the end of the request, give it to PHP:
+Blood code keeps no data between two calls, except [in an object](native-data.md) and in a [shared value](#keep-a-blood-value-for-the-life-of-the-process). To keep a PHP value until the end of the request, give it to PHP:
 
 ```blood
 fn next_number(mut _args: php.Args) -> php.Value needs { php.Php } {
@@ -45,3 +45,34 @@ m.on_request_start() { => php.set_state("started", .Bool(true)) }
 - Text that `on_request_start` or `on_request_end` prints goes to the browser, before or after the page. This breaks JSON and downloads, so write messages to a log.
 - If the code traps or an exception stays, PHP shows a warning and continues.
 - A signal such as `SIGKILL` stops the process without `on_request_end` and `on_end`.
+
+## Keep a Blood value for the life of the process
+
+A shared value is a Blood value that all requests of a process use, such as a table that the extension loads one time. PHP code cannot see it.
+
+```blood
+struct Table { words: Vec<str> }
+
+fn load_table() -> Table { Table { words: std.text.split("red green blue", " ") } }
+
+fn color_count(mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(count) = php.with_shared<Table, i64>("table") { (mut table: Table) -> i64 => table.words.len().to_i64() } else { return .Thrown }
+    .Int(count)
+}
+```
+
+```blood
+m.shared<Table>("table") { => load_table() }
+m.function("demo_color_count(): int", color_count)
+```
+
+- `m.shared<Table>(name, make)` adds a value of the type `Table`. An extension can have 32 shared values.
+- `make` runs at the first `with_shared`, not when PHP starts. PHP-FPM makes its workers with `fork` after the start, so each worker makes its own value. Connections and threads are safe to start in `make`.
+- `php.with_shared<Table, R>(name) { ... }` runs code with the value, without a copy. Write the type of the value and of the result, as in the example. It gives `.None` after an exception.
+- In a thread-safe PHP (ZTS), each thread has its own value.
+- Only one call can use the value at a time. If your code calls PHP in `with_shared`, and PHP needs the same value, the second `with_shared` throws an `Error`.
+- If `make` or the code in `with_shared` traps, or a fatal error stops it, the value is lost. The next use runs `make` again. So changes to the value are gone, and the memory of the lost value stays in use until the process ends.
+- If `make` calls PHP and gets an exception, the value does not stay.
+- Do not keep a `php.Ref` or a `php.Callable` in the value. They are valid only until your function ends.
+- The memory of the value does not count for `memory_limit`.
+- Use `with_shared` only while PHP calls your function, or in `on_request_start` and `on_request_end`.

@@ -173,6 +173,7 @@ pub struct Module {
     hooks: u64
     /// The names of the resource types.
     resources: Vec<str>
+    shared_names: Vec<str>
     protocols: Vec<Protocol>
     problem: Option<str>
     task: Task
@@ -189,13 +190,13 @@ fn no_task() -> Task {
 fn new_module(move task: Task) -> Module {
     Module {
         name: "", version: "", functions: Vec.new<Function>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(), before: Vec.new<str>(),
-        settings: Vec.new<Setting>(), rows: Vec.new<Row>(), hooks: 0, resources: Vec.new<str>(), protocols: Vec.new<Protocol>(),
+        settings: Vec.new<Setting>(), rows: Vec.new<Row>(), hooks: 0, resources: Vec.new<str>(), shared_names: Vec.new<str>(), protocols: Vec.new<Protocol>(),
         problem: .None, task,
     }
 }
 
 /// Whether PHP calls a method.
-fn Task.in_class(t: Task) -> bool { t.class != 0 && t.class < FREES_RESOURCE }
+fn Task.in_class(t: Task) -> bool { t.class != 0 && t.class < RUNS_SHARED }
 
 /// Whether PHP calls the next function or class.
 fn Task.here(mut t: Task) -> bool {

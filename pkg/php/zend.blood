@@ -16,6 +16,8 @@ const MODULE_VERSION: u64 = 88
 const MODULE_GLOBALS_SIZE: u64 = 96
 /// The address of the globals, or for ZTS the address of their number.
 const MODULE_GLOBALS: u64 = 104
+const MODULE_GLOBALS_START: u64 = 112
+const MODULE_GLOBALS_END: u64 = 120
 const MODULE_NUMBER: u64 = 152
 const ARG_SIZE: u64 = 32
 const ARG_CLASSES: u64 = 8
@@ -182,7 +184,8 @@ const E_CORE_WARNING: i32 = 32
 /// Before the zend_function_entry table: for a class, its Property records, their number and their
 /// Default records, and the position of the class. For the module, its Class records and their number, then its Constant records
 /// and their number.
-const HEADER_SIZE: u64 = 80
+const HEADER_SIZE: u64 = 88
+const HEADER_SHARED: u64 = 80
 const HEADER_RESOURCES: u64 = 72
 const HEADER_COUNT: u64 = 8
 const HEADER_DEFAULTS: u64 = 16
@@ -385,6 +388,10 @@ pub extern service Runtime {
     fn change_setting() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>, std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, i32) -> i32>;
     @c_symbol("php_ext_shutdown")
     fn shutdown() -> std.ffi.CFn<fn(i32, i32) -> i32>;
+    @c_symbol("php_ext_globals_start")
+    fn globals_start() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>;
+    @c_symbol("php_ext_globals_end")
+    fn globals_end() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>;
     @c_symbol("php_ext_request_start")
     fn request_start() -> std.ffi.CFn<fn(i32, i32) -> i32>;
     @c_symbol("php_ext_request_end")
@@ -502,9 +509,10 @@ fn enter(call: u64, ret: u64) -> u64 needs { Runtime } {
 /// PHP calls this for each function of the module.
 @c_fn("php_ext_call")
 fn call_entry(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
-    provide { Runtime, std.Unsafe } {
+    provide { Runtime, Threads, std.Unsafe } {
         set_u64(call.raw(), CALL_HELD, 0)
         if enter(call.raw(), ret.raw()) == 0 {
+            lose_shared_of(call.raw())
             let cause = c_text(Runtime.trap_message().raw())
             throw_error("${function_name(call.raw())}(): Blood $cause")
         }
@@ -547,6 +555,10 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     }
     if call == CALL_RESOURCE {
         run_resource(ret, describe)
+        return 1
+    }
+    if call == CALL_SHARED || call == CALL_SHARED_END {
+        run_shared(call, ret, describe)
         return 1
     }
     if is_native_call(call) {
@@ -1299,11 +1311,14 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
     set_u64(module, MODULE_INFO, Runtime.info().raw())
     set_u64(table - HEADER_SIZE, HEADER_HOOKS, m.hooks | if m.protocols.len() > 0 { HOOK_REQUEST_START } else { 0 })
     set_u64(table - HEADER_SIZE, HEADER_RESOURCES, resource_table(m.resources))
+    set_u64(table - HEADER_SIZE, HEADER_SHARED, shared_table(m.shared_names))
     set_u64(module, MODULE_SHUTDOWN, Runtime.shutdown().raw())
     set_u64(module, MODULE_REQUEST_START, Runtime.request_start().raw())
     set_u64(module, MODULE_REQUEST_END, Runtime.request_end().raw())
-    set_u64(module, MODULE_GLOBALS_SIZE, STATE_SIZE)
-    set_u64(module, MODULE_GLOBALS, permanent(STATE_SIZE))
+    set_u64(module, MODULE_GLOBALS_SIZE, GLOBALS_SIZE)
+    set_u64(module, MODULE_GLOBALS, permanent(GLOBALS_SIZE))
+    set_u64(module, MODULE_GLOBALS_START, Runtime.globals_start().raw())
+    set_u64(module, MODULE_GLOBALS_END, Runtime.globals_end().raw())
     set_u64(module, MODULE_STARTUP, Runtime.startup().raw())
     set_u64(module, MODULE_VERSION, permanent_text(m.version))
     set_u64(module, 160, build_id(ZTS).as_ptr())

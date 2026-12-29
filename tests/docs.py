@@ -49,7 +49,7 @@ added = (
     + textwrap.indent(large[1] + large[3] + objects[1] + objects[3] + objects[5] + exceptions[1] + exceptions[3], "    ")
     + textwrap.indent('m.class("Demo\\\\WordList", word_list)\n' + inherit[2] + inherit[5] + inherit[6], "    ")
     + textwrap.indent(settings[0] + settings[2] + settings[3], "    ")
-    + textwrap.indent(state[1] + state[2], "    ")
+    + textwrap.indent(state[1] + state[2] + state[4], "    ")
     + textwrap.indent(operators[1] + native[1] + native[3] + 'm.class("Demo\\\\Copies") { c =>\n' + native[4] + "}\n", "    ")
     + textwrap.indent(enums[1] + enums[3] + attributes[0] + resources[1] + resources[2] + streams[1] + streams[3], "    ")
     + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3] + calls[6] + calls[8] + calls[10], "    ")
@@ -88,6 +88,7 @@ parts = [
     enums[2],
     settings[1],
     state[0],
+    state[3],
     native[0],
     operators[0],
     native[2],
@@ -457,6 +458,8 @@ test += "try { demo_greet('Ada'); } catch (ValueError $e) { echo $e->getMessage(
 want += "Hello Ada100demo_greet(): Argument #1 ($name) is too long"
 test += "echo demo_next_number(), demo_next_number();"
 want += "12"
+test += "echo demo_color_count();"
+want += "3"
 test += "$d = new Demo\\Dictionary('a b'); $d->add('c'); echo $d->size(), demo_dictionary_total($d, new Demo\\Dictionary('x'));"
 test += "clone new Demo\\Copies; try { clone $d; } catch (Error $e) { echo $e->getMessage(); }"
 want += "34Trying to clone an uncloneable object of class Demo\\Dictionary"

@@ -1,0 +1,180 @@
+namespace php
+
+// Blood values that stay for the life of the process, or of the thread with ZTS. Each value is in a box of Blood.
+// The globals of the module have a slot for each name. The value is made at its first use, so PHP-FPM makes it
+// after its `fork`.
+
+/// A shared value, for example `m.shared<Table>("table") { => load_table() }`. `make` runs at the first use of the
+/// value in each process, or in each thread with ZTS. It can call PHP. Use the value with `php.with_shared`.
+pub fn Module.shared<T: std.Storable>(mut m: Module, name: str, make: () -> T) {
+    if m.task.running {
+        if m.task.class != RUNS_SHARED || !m.task.here() { return }
+        m.task.result = .Some(.Null)
+        let raw = m.task.object.native
+        if m.task.function == MAKES_SHARED {
+            let value = make()
+            // A lost value leaves its box empty.
+            if raw == 0 { m.task.object.native = std.hot.box_new(value) } else { std.hot.box_put(raw, value) }
+            return
+        }
+        match std.hot.try_box_claim<T>(raw) {
+            .Claimed { value } => {
+                std.hot.box_put(raw, value)
+                let _ = std.hot.try_box_drop<T>(raw)
+                m.task.object.native = 0
+            }
+            // A different thread made the box.
+            _ => {}
+        }
+        return
+    }
+    if name == "" { m.fail("shared", "the name of the shared value is missing") }
+    if std.bytes.of_str(name).contains(0u8) { m.fail("shared", "the name of the shared value has a zero byte") }
+    if m.shared_names.contains(name) { m.fail(name, "the extension already has this shared value") }
+    if m.shared_names.len() == SHARED_MAX { m.fail(name, "an extension can have at most 32 shared values") }
+    m.shared_names.push(name.clone())
+}
+
+/// Runs `use_value` with the shared value `name`, without a copy. `T` is the type from `m.shared`. Gives `.None`
+/// after an exception: the name or the type is wrong, a different call uses the value, or `make` failed. If
+/// `use_value` traps, the next use makes the value again.
+pub fn with_shared<T: std.Storable, R>(name: str, use_value: (mut T) -> R) -> Option<R> needs { Php } {
+    let raw = Php.claim_shared(name)
+    if raw == 0 { return .None }
+    match std.hot.try_box_claim<T>(raw) {
+        .Claimed { value } => {
+            let out = use_value(mut value)
+            std.hot.box_put(raw, value)
+            Php.release_shared(raw)
+            return .Some(out)
+        }
+        .Busy => Php.throw_error(SHARED_BUSY),
+        .Invalid => Php.throw_error("The shared value $name has a different type"),
+    }
+    Php.release_shared(raw)
+    .None
+}
+
+const SHARED_BUSY: str = "A different call uses the shared value"
+
+/// In place of the position of a class in a Task: a shared value starts or ends. Task.left has its position.
+const RUNS_SHARED: u64 = 18446744073709551605
+const MAKES_SHARED: u64 = 0
+const ENDS_SHARED: u64 = 1
+
+/// `describe` gets one of these in place of a call, and the address of the slot.
+const CALL_SHARED: u64 = 7
+const CALL_SHARED_END: u64 = 8
+
+/// The slots are in the module globals after STATE_SIZE. A slot: the address of the box or 0; the zend_execute_data
+/// of the call that uses the value, 0, or SHARED_LOST; and the position of the name.
+const SHARED_MAX: u64 = 32
+const SHARED_SLOT: u64 = 24
+const SHARED_USER: u64 = 8
+const SHARED_POSITION: u64 = 16
+/// A trap or a fatal error stopped a use, so the box is empty.
+const SHARED_LOST: u64 = 1
+const GLOBALS_SIZE: u64 = STATE_SIZE + SHARED_MAX * SHARED_SLOT
+
+/// At HEADER_SHARED: the number of the names, then the address of each name.
+fn shared_table(names: Vec<str>) -> u64 needs { Runtime, std.Unsafe } {
+    let out = permanent(8 + names.len() * 8)
+    set_u64(out, 0, names.len())
+    for i in 0..names.len() { set_u64(out, 8 + i * 8, permanent_text(names[i])) }
+    out
+}
+
+/// The first slot of the module for this thread.
+fn shared_slots(module: u64) -> u64 needs { Threads, std.Unsafe } { module_state(module) + STATE_SIZE }
+
+fn current_module() -> u64 needs { Threads, std.Unsafe } { get_u64(get_u64(current_call(), CALL_FUNC), FUNC_MODULE) }
+
+/// The box of the value `name` for the running call, or 0 after an exception. It makes the value if necessary.
+fn claim_shared(name: str) -> u64 needs { Runtime, Threads, std.Unsafe } {
+    if has_exception() { return 0 }
+    let frame = current_call()
+    let module = current_module()
+    let table = get_u64(get_u64(module, MODULE_FUNCTIONS) - HEADER_SIZE, HEADER_SHARED)
+    let count = get_u64(table, 0)
+    let position: u64 = 0
+    while position < count && c_text(get_u64(table, 8 + position * 8)) != name { position += 1 }
+    if position == count {
+        throw_error("The extension has no shared value $name")
+        return 0
+    }
+    let slot = shared_slots(module) + position * SHARED_SLOT
+    let user = get_u64(slot, SHARED_USER)
+    if user != 0 && user != SHARED_LOST {
+        throw_error(SHARED_BUSY)
+        return 0
+    }
+    set_u64(slot, SHARED_USER, frame)
+    if get_u64(slot, 0) == 0 || user == SHARED_LOST {
+        set_u64(slot, SHARED_POSITION, position)
+        if enter(CALL_SHARED, slot) == 0 {
+            lose_slot(slot)
+            throw_error("The shared value $name: Blood ${c_text(Runtime.trap_message().raw())}")
+            return 0
+        }
+        // `make` called PHP, and that failed. The value can be incomplete, so it does not stay.
+        if has_exception() {
+            let _ = enter(CALL_SHARED_END, slot)
+            set_u64(slot, SHARED_USER, 0)
+            return 0
+        }
+    }
+    get_u64(slot, 0)
+}
+
+fn release_shared(raw: u64) needs { Threads, std.Unsafe } {
+    let slots = shared_slots(current_module())
+    for i in 0..SHARED_MAX {
+        if get_u64(slots + i * SHARED_SLOT, 0) == raw { set_u64(slots + i * SHARED_SLOT, SHARED_USER, 0) }
+    }
+}
+
+priv fn lose_slot(slot: u64) needs { std.Unsafe } {
+    set_u64(slot, SHARED_USER, if get_u64(slot, 0) == 0 { 0 } else { SHARED_LOST })
+}
+
+/// Frees the values that the call `frame` uses, after a trap in that call. With `frame` 0, frees all values in use:
+/// at the start of a request, only a fatal error can leave them.
+fn lose_shared(module: u64, frame: u64) needs { Threads, std.Unsafe } {
+    let slots = shared_slots(module)
+    for i in 0..SHARED_MAX {
+        let slot = slots + i * SHARED_SLOT
+        let user = get_u64(slot, SHARED_USER)
+        if user > SHARED_LOST && (frame == 0 || user == frame) { lose_slot(slot) }
+    }
+}
+
+/// The same after a trap in the call `frame`.
+fn lose_shared_of(frame: u64) needs { Threads, std.Unsafe } { lose_shared(get_u64(get_u64(frame, CALL_FUNC), FUNC_MODULE), frame) }
+
+fn run_shared(call: u64, slot: u64, describe: (mut Module) -> ()) needs { std.Unsafe } {
+    let this = object([])
+    this.native = get_u64(slot, 0)
+    let function = if call == CALL_SHARED { MAKES_SHARED } else { ENDS_SHARED }
+    let m = new_module(Task { running: true, class: RUNS_SHARED, function, left: get_u64(slot, SHARED_POSITION), args: args([]), object: this, result: .None })
+    describe(mut m)
+    set_u64(slot, 0, m.task.object.native)
+}
+
+/// PHP calls this for the globals of each new thread, and one time without ZTS.
+@c_fn("php_ext_globals_start")
+fn globals_start_entry(globals: std.ffi.Ptr<u8>) {
+    provide { std.Unsafe } {
+        for i in 0..GLOBALS_SIZE / 8 { set_u64(globals.raw(), i * 8, 0) }
+    }
+}
+
+/// PHP calls this when a thread or the process ends. A lost value cannot be freed.
+@c_fn("php_ext_globals_end")
+fn globals_end_entry(globals: std.ffi.Ptr<u8>) {
+    provide { Runtime, std.Unsafe } {
+        for i in 0..SHARED_MAX {
+            let slot = globals.raw() + STATE_SIZE + i * SHARED_SLOT
+            if get_u64(slot, 0) != 0 && get_u64(slot, SHARED_USER) == 0 { let _ = Runtime.describe(CALL_SHARED_END, slot) }
+        }
+    }
+}

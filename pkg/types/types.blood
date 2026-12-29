@@ -78,6 +78,7 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     enums(mut m)
     settings(mut m)
     lifecycle(mut m)
+    shared_values(mut m)
     m.stream_protocol("types-late", "Types\\Memory")
     intersections(mut m)
     modern(mut m)
