@@ -22,13 +22,16 @@ function work(): void {
 class Text { function __construct(public Closure $f) {} function __toString(): string { return ($this->f)(); } }
 $n = (int) ($_GET['n'] ?? 1);
 switch ($_GET['action']) {
+    // The real state of opcache. run.py stops if it is not the requested one.
+    case 'opcache': echo (int) (function_exists('opcache_get_status') && (opcache_get_status(false)['opcache_enabled'] ?? false)); exit;
     // The settings of the pool, and a change that must end with the request.
     case 'settings':
         need(Types\settings()[0] === 4096 && Types\settings()[7] === 'pool' && Types\settings()[8] === 9, 'settings of the pool: ' . json_encode(Types\settings()));
         need(ini_set('blood_types.int', '1') === false && ini_set('blood_types.positive', '-1') === false && ini_set('blood_types.positive', '8') === '9' && Types\settings()[8] === 8, 'ini_set');
         // The values of the last request are gone.
         need(Types\count_calls() === 1 && Types\state('old') === 'nothing', 'values of a request'); Types\set_state('old', [str_repeat('x', 100000), new ArrayObject]);
-        ob_start(); phpinfo(INFO_MODULES); $info = ob_get_clean();
+        ob_start(); phpinfo(INFO_MODULES);
+        $info = str_replace('&nbsp;', ' ', ob_get_clean()); // PHP 8.2 writes the spaces of a setting like this.
         need(str_contains($info, '<tr><td class="e">Library </td><td class="v">Blood &amp; PHP 100% </td></tr>') && str_contains($info, '<td class="v">a &lt;b&gt; text</td>'), 'phpinfo');
         break;
     case 'trap':

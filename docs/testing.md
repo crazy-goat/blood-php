@@ -23,6 +23,8 @@ The last number is the number of requests. The test first sends a quarter of thi
 
 On 28 December 2026, this test passed on Linux x86-64 with PHP 8.2 NTS, 8.4 NTS and 8.6 ZTS. Each run had 2.5 million requests and 4 workers. No answer was wrong, no worker stopped, and the memory of the workers did not grow.
 
+The runs with PHP 8.2 and 8.4 had no opcache, because the test did not load it at that time. Only the run with PHP 8.6 had opcache. Now the test stops if opcache is not in the requested state.
+
 ## What the tests compare
 
 - `tests/oracle` is the same extension in C, with the macros of PHP. `arguments`, `types`, `settings` and `operators` must give the same output in Blood and in C.
