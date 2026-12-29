@@ -14,8 +14,8 @@ out=${OUT:-out}
 lto=${LTO:-full}
 waiting=
 mkdir -p "$out"
-# After a failed build, no old extension stays for a test to use.
-rm -f "$out/$package.so"
+# After a failed build, no old extension stays for a test to use. A build for a different machine makes no extension.
+[ -n "$3" ] || rm -f "$out/$package.so"
 
 fail() { echo "build.sh: $1" >&2; exit 1; }
 
