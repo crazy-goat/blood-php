@@ -1838,9 +1838,8 @@ priv fn later_constants(records: u64, count: u64) -> u64 needs { Runtime, Thread
 }
 
 /// PHP does not call `class_linked` for an anonymous class, so PHP can write an object of the request into a
-/// permanent constant. This puts the expressions back at the start and the end
-/// of each request. With ZTS, a different thread can
-/// use the constant at the same time, so there this is not possible.
+/// permanent constant. This puts the expressions back at the start and the end of each request. With ZTS, a
+/// different thread can use the constant at the same time, so there this is not possible.
 fn restore_constants(header: u64) needs { std.Unsafe } {
     let at = get_u64(header, HEADER_LATER)
     if at == 0 { return }
