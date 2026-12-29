@@ -193,8 +193,6 @@ fn record_with(class: u64, bits: u64) -> u64 needs { Runtime, std.Unsafe } {
 }
 
 /// The position of the class of the record.
-fn record_position(record: u64) -> u64 needs { std.Unsafe } { get_u64(get_u64(record, CLASS_RECORD_FUNCTIONS) - HEADER_SIZE, HEADER_CLASS) }
-
 /// Whether a method can run although the object has no value. For `run`.
 fn needs_no_native(name: str) -> bool { is_name(name, "__construct") || is_name(name, "__unserialize") }
 
@@ -202,9 +200,9 @@ fn run_native(call: u64, at: u64, describe: (mut Module) -> ()) needs { Runtime,
     let slot = at - NATIVE_SIZE
     let this = object([])
     this.native = get_u64(slot, if call == CALL_FREE { 0 } else { NATIVE_SOURCE })
-    let position = record_position(record_with(get_u64(at, OBJECT_CLASS), NATIVE))
+    let header = get_u64(record_with(get_u64(at, OBJECT_CLASS), NATIVE), CLASS_RECORD_FUNCTIONS) - HEADER_SIZE
     let function = if call == CALL_FREE { FREES_NATIVE } else { COPIES_NATIVE }
-    let m = new_module(Task { running: true, class: position + 1, function, left: position, args: args([]), object: this, result: .None })
+    let m = new_module(task_at(get_u64(header, HEADER_PLACE), get_u64(header, HEADER_CLASS) + 1, function, args([]), this))
     describe(mut m)
     if call == CALL_COPY { set_u64(slot, 0, m.task.object.native) }
 }

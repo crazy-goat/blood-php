@@ -5,6 +5,11 @@
 ### Added
 
 - `c.constant_of` gives a class constant the value of a case of an enum or of a different constant.
+- `m.group` adds functions and classes in a block that runs only for their calls. In an extension with many functions, a call is faster: with 1000 functions, it takes about 165 ns on an Apple silicon Mac.
+
+### Changed
+
+- The time to find the function of a call does not depend on the number of functions.
 
 ## [0.2.0] - 2026-12-29
 

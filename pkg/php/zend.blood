@@ -185,7 +185,12 @@ const E_CORE_WARNING: i32 = 32
 /// Before the zend_function_entry table: for a class, its Property records, their number and their
 /// Default records, and the position of the class. For the module, its Class records and their number, then its Constant records
 /// and their number.
-const HEADER_SIZE: u64 = 112
+const HEADER_SIZE: u64 = 136
+/// The number of the functions, and the address of a `known_table`.
+const HEADER_FUNCTIONS: u64 = 120
+const HEADER_KNOWN: u64 = 128
+/// The place of the class from `Module.place`.
+const HEADER_PLACE: u64 = 112
 /// Only in the header of the module, NTS: the constants from `later_constants`, or 0.
 const HEADER_LATER: u64 = 104
 /// Only in the header of the module: "alias|name" for each class alias, with "|" between them.
@@ -274,7 +279,9 @@ const CONSTANT_FLAGS: i32 = 1
 
 /// One Handler per function follows the zend_function_entry table: the zend_string of the function name,
 /// or 0 before the first call.
-const HANDLER_SIZE: u64 = 48
+const HANDLER_SIZE: u64 = 56
+/// The place of a function from `Module.place`, or the position of a method in its class.
+const HANDLER_PLACE: u64 = 48
 /// The position of the function. For an alias, it is the position of the function with the first name.
 const HANDLER_TARGET: u64 = 40
 const HANDLER_ATTRIBUTES: u64 = 32
@@ -651,9 +658,8 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
             }
         }
     }
-    let position = if class == 0 { 0 } else { get_u64(header, HEADER_CLASS) }
-    let left = if class == 0 { i } else { position }
-    let m = new_module(Task { running: true, class: if class == 0 { 0 } else { position + 1 }, function: i, left, args, object, result: .None })
+    let place = if class == 0 { get_u64(handler, HANDLER_PLACE) } else { get_u64(header, HEADER_PLACE) }
+    let m = new_module(task_at(place, if class == 0 { 0 } else { get_u64(header, HEADER_CLASS) + 1 }, i, args, object))
     describe(mut m)
     let .Some(value) = std.mem.replace(mut m.task.result, .None) else {
         assert false // php: the description does not have the function in this call
@@ -788,26 +794,49 @@ fn throw_error(message: str) needs { Runtime } {
     Runtime.throw(.None, format.view_of())
 }
 
-fn function_count(functions: u64) -> u64 needs { std.Unsafe } {
-    let n: u64 = 0
-    while get_u64(functions, n * FUNCTION_SIZE) != 0 { n += 1 }
-    n
-}
+fn function_count(functions: u64) -> u64 needs { std.Unsafe } { get_u64(functions - HEADER_SIZE, HEADER_FUNCTIONS) }
 
 /// Position of the function with the zend_string `name`.
 priv fn function_index(functions: u64, count: u64, name: u64) -> u64 needs { std.Unsafe } {
     let handlers = functions + (count + 1) * FUNCTION_SIZE
+    let known = get_u64(functions - HEADER_SIZE, HEADER_KNOWN)
+    // The addresses of zend_strings are multiples of 8.
+    let place = known + ((name >> 3 ^ name >> 9) & get_u64(known, 0)) * 8 + 8
+    // With ZTS, a different thread can write here. The name decides, so a wrong position does no harm.
+    let i = get_u64(place, 0)
+    if get_u64(handlers, i * HANDLER_SIZE) == name { return get_u64(handlers, i * HANDLER_SIZE + HANDLER_TARGET) }
+    find_function(functions, count, name, place)
+}
+
+/// The slow part: compares the names, and keeps the position at `place`.
+@cold
+priv fn find_function(functions: u64, count: u64, name: u64, place: u64) -> u64 needs { std.Unsafe } {
+    let handlers = functions + (count + 1) * FUNCTION_SIZE
+    // Two names can have the same place.
     for i in 0..count {
-        if get_u64(handlers, i * HANDLER_SIZE) == name { return get_u64(handlers, i * HANDLER_SIZE + HANDLER_TARGET) }
+        if get_u64(handlers, i * HANDLER_SIZE) == name {
+            set_u64(place, 0, i)
+            return get_u64(handlers, i * HANDLER_SIZE + HANDLER_TARGET)
+        }
     }
     for i in 0..count {
         if same_text(get_u64(functions, i * FUNCTION_SIZE), name + STRING_VAL) {
             set_u64(handlers, i * HANDLER_SIZE, name)
+            set_u64(place, 0, i)
             return get_u64(handlers, i * HANDLER_SIZE + HANDLER_TARGET)
         }
     }
     assert false // php: unknown function
     0
+}
+
+/// The mask of the table, and then the positions: at least two for each function, so that few names share one.
+priv fn known_table(count: u64) -> u64 needs { Runtime, std.Unsafe } {
+    let size: u64 = 4
+    while size < count * 2 { size *= 2 }
+    let out = permanent(8 + size * 8)
+    set_u64(out, 0, size - 1)
+    out
 }
 
 /// Compares two NUL-terminated texts.
@@ -1357,6 +1386,7 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
         set_u64(at, CLASS_RECORD_CASE_COUNT, m.classes[i].cases.len())
         set_u64(at, CLASS_RECORD_NATIVE, m.classes[i].native | if m.classes[i].can_serialize() { NATIVE_SERIALIZE } else { 0 })
         set_u64(table - HEADER_SIZE, HEADER_CLASS, i)
+        set_u64(table - HEADER_SIZE, HEADER_PLACE, m.classes[i].place)
         set_u64(at, CLASS_RECORD_FUNCTIONS, table)
         if m.classes[i].parent != "" { set_u64(at, CLASS_RECORD_PARENT, permanent_text(m.classes[i].parent)) }
     }
@@ -1467,6 +1497,8 @@ priv fn function_table(functions: Vec<Function>, aliases: Vec<Alias>) -> u64 nee
     let count = own + aliases.len()
     // The zeroed entry at `count` ends the table.
     let table = permanent(HEADER_SIZE + (count + 1) * FUNCTION_SIZE + count * HANDLER_SIZE) + HEADER_SIZE
+    set_u64(table - HEADER_SIZE, HEADER_FUNCTIONS, count)
+    set_u64(table - HEADER_SIZE, HEADER_KNOWN, known_table(count))
     for i in 0..count {
         let at = table + i * FUNCTION_SIZE
         let handler = table + (count + 1) * FUNCTION_SIZE + i * HANDLER_SIZE
@@ -1475,6 +1507,7 @@ priv fn function_table(functions: Vec<Function>, aliases: Vec<Alias>) -> u64 nee
         let name = if i < own { functions[i].name.clone() } else { aliases[i - own].name.clone() }
         let access = if i < own { functions[i].access } else { function_flags(aliases[i - own].attributes) }
         set_u64(handler, HANDLER_TARGET, target)
+        set_u64(handler, HANDLER_PLACE, functions[target].place)
         set_u64(at, 0, permanent_text(name))
         set_u64(at, 8, Runtime.entry().raw())
         set_u32(at, 24, functions[target].params.len().to_u32())

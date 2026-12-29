@@ -143,8 +143,8 @@ fn run_handler(block: u64, describe: (mut Module) -> ()) needs { Runtime, Versio
         }
         items.push(value)
     }
-    let position = record_position(get_u64(block, BLOCK_RECORD))
-    let m = new_module(Task { running: true, class: position + 1, function, left: position, args: args(items), object: object([]), result: .None })
+    let header = get_u64(get_u64(block, BLOCK_RECORD), CLASS_RECORD_FUNCTIONS) - HEADER_SIZE
+    let m = new_module(task_at(get_u64(header, HEADER_PLACE), get_u64(header, HEADER_CLASS) + 1, function, args(items), object([])))
     describe(mut m)
     // The exception from a call to PHP goes to the caller.
     if has_exception() { return }

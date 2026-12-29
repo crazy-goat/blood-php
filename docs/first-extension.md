@@ -92,6 +92,36 @@ You need these programs:
 - Add the same functions in the same order each time.
 - Do not do slow work in `describe`. Each function costs about 1 ns for each call on an Apple silicon Mac. A signature that you build with string interpolation costs much more.
 - Put constants in a [`m.once` block](constants.md). It runs only when PHP loads the extension.
+- In an extension with many functions, put them in groups.
+
+## Many functions
+
+`m.group` adds functions and classes in a block. During a call, the package runs only the block that has the function or the class of the call:
+
+```blood
+fn describe(mut m: php.Module) {
+    m.extension("blood_demo", "0.1.0")
+    m.group(texts)
+    m.group(numbers)
+}
+
+fn texts(mut m: php.Module) {
+    m.function("demo_repeat(string text, int times = 2): string", repeat)
+}
+
+fn numbers(mut m: php.Module) {
+    m.function("demo_twice(int value): int", twice)
+}
+
+fn twice(mut args: php.Args) -> php.Value { .Int(args.int(0) * 2) }
+```
+
+A call of `demo_repeat` does not run `numbers`. PHP does not see the groups: they do not change the names.
+
+- Put about 10 to 25 functions in each group. Then a call takes almost the same time in a small and in a large extension.
+- A group can have classes, and also constants, settings and hooks. A setting or a hook runs all the groups.
+- A group cannot be in a different group.
+- A block that calls PHP needs `needs { php.Php }`, as other functions. Write it as `m.group { m => texts(mut m) }`.
 
 ## Use your own workspace
 

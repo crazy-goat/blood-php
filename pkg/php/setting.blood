@@ -237,7 +237,7 @@ priv fn enter_without_php(call: u64, ret: u64, stage: i32) -> bool needs { Runti
 /// Runs the check at the address `at`.
 fn run_check(at: u64, describe: (mut Module) -> ()) needs { Runtime, std.Unsafe } {
     let value = setting_data(get_u64(at, CHECK_VALUE), get_u64(at, CHECK_KIND).to_u8())
-    let m = new_module(Task { running: true, class: CHECKS_SETTING, function: 0, left: get_u64(at, 0), args: args([value]), object: object([]), result: .None })
+    let m = new_module(Task { running: true, class: CHECKS_SETTING, function: 0, group: 0, left: get_u64(at, 0), args: args([value]), object: object([]), result: .None })
     describe(mut m)
     if m.task.result is .Some(.Bool(right)) {
         if right { set_u64(at, CHECK_ANSWER, 1) }
@@ -247,7 +247,7 @@ fn run_check(at: u64, describe: (mut Module) -> ()) needs { Runtime, std.Unsafe 
 /// Runs `on_change` for the Check record at `at`.
 fn run_change(at: u64, describe: (mut Module) -> ()) needs { Runtime, std.Unsafe } {
     let value = setting_data(get_u64(at, CHECK_VALUE), get_u64(at, CHECK_KIND).to_u8())
-    let m = new_module(Task { running: true, class: CHANGES_SETTING, function: 0, left: get_u64(at, 0), args: args([value]), object: object([]), result: .None })
+    let m = new_module(Task { running: true, class: CHANGES_SETTING, function: 0, group: 0, left: get_u64(at, 0), args: args([value]), object: object([]), result: .None })
     describe(mut m)
 }
 
