@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- `m.once { o => ... }` adds constants, plain settings and `phpinfo()` lines only when PHP loads the extension. Calls do not build these values again.
+- `php.warning`, `php.notice` and `php.deprecated` show a message as a function of PHP does.
+- `php.write` writes output through the output buffers of PHP, as `echo`.
+- `php.called_class` gives the class for `static::` in a method.
+
 ### Changed
 
 - PHP code that a Blood function calls cannot start, resume or suspend a fiber. PHP throws a `FiberError`.
@@ -13,6 +20,8 @@
 - `tests/run.sh` stops if a test of `blood test` fails.
 - The PHP-FPM tests with opcache load opcache on PHP 8.2 to 8.4, and stop if opcache is not on.
 - Two builds at the same time give the correct extensions: the second build waits for the first one.
+- A result or a property with the type `float` accepts an int, as in PHP.
+- A result with the type `callable` accepts each value that PHP accepts as callable.
 
 ## [0.1.1] - 2026-12-29
 

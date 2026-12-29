@@ -151,6 +151,17 @@ SAME(types_string, IS_STRING, zend_string *v, Z_PARAM_STR_OR_NULL(v), if (!v) RE
 ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(ai_void, 0, 0, IS_VOID, 0) ZEND_END_ARG_INFO()
 PHP_FUNCTION(types_void) { ZEND_PARSE_PARAMETERS_NONE(); }
 
+ZEND_BEGIN_ARG_WITH_RETURN_TYPE_INFO_EX(ai_types_report, 0, 2, _IS_BOOL, 0)
+ZEND_ARG_TYPE_INFO(0, level, IS_LONG, 0) ZEND_ARG_TYPE_INFO(0, text, IS_STRING, 0) ZEND_END_ARG_INFO()
+PHP_FUNCTION(types_report)
+{
+    zend_long level; zend_string *text;
+    ZEND_PARSE_PARAMETERS_START(2, 2) Z_PARAM_LONG(level) Z_PARAM_STR(text) ZEND_PARSE_PARAMETERS_END();
+    php_error_docref(NULL, level, "%s", ZSTR_VAL(text));
+    if (EG(exception)) RETURN_THROWS();
+    RETURN_TRUE;
+}
+
 static PHP_INI_MH(number) { zend_ini_parse_quantity_warn(new_value, entry->name); return SUCCESS; }
 /* Without a function, ini_restore() does nothing. */
 static PHP_INI_MH(any) { return SUCCESS; }
@@ -316,7 +327,7 @@ static const zend_function_entry functions[] = {
     PHP_FE(blood_count_byte, ai_count_byte) PHP_FE(blood_reverse, ai_reverse) PHP_FE(blood_levenshtein, ai_levenshtein)
     PHP_FE(types_scalar, ai_scalar) PHP_FE(types_maybe, ai_maybe) PHP_FE(types_optional, ai_optional) PHP_FE(types_special, ai_special)
     PHP_FE(types_int, ai_types_int) PHP_FE(types_float, ai_types_float) PHP_FE(types_bool, ai_types_bool) PHP_FE(types_string, ai_types_string)
-    PHP_FE(types_void, ai_void)
+    PHP_FE(types_void, ai_void) PHP_FE(types_report, ai_types_report)
     ZEND_NS_NAMED_FE("Types", text_open, ZEND_FN(text_open), ai_text_open) ZEND_NS_NAMED_FE("Types", text_read, ZEND_FN(text_read), ai_text_read)
     ZEND_NS_NAMED_FE("Types", text_close, ZEND_FN(text_close), ai_text_close) ZEND_NS_NAMED_FE("Types", text_same, ZEND_FN(text_same), ai_text_maybe)
     ZEND_NS_NAMED_FE("Types", number_open, ZEND_FN(number_open), ai_number_open) PHP_FE_END

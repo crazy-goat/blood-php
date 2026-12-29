@@ -14,7 +14,11 @@ fn calls(mut m: php.Module) needs { php.Php } {
     m.function("Types\\ints(int ...numbers): array", ints)
     m.function("Types\\ignore(callable f): int", ignore)
     m.function("Types\\trap_after(callable f): int", trap_after)
+    m.function("types_report(int level, string text): bool", report)
+    m.function("Types\\write(string ...parts): void", write)
+    m.function("Types\\called_class(): string", called)
     m.class("Types\\Caller", caller)
+    m.class("Types\\Maker", maker)
 }
 
 fn map(mut args: php.Args) -> php.Value needs { php.Php } {
@@ -25,6 +29,35 @@ fn map(mut args: php.Args) -> php.Value needs { php.Php } {
     }
     .Array(out)
 }
+
+/// A message with the level E_WARNING, E_NOTICE or E_DEPRECATED.
+fn report(mut args: php.Args) -> php.Value needs { php.Php } {
+    let text = std.text.from_utf8_lossy(args.bytes(1))
+    let level = args.int(0)
+    let shown = if level == 2 { php.warning(text) } else if level == 8 { php.notice(text) } else { php.deprecated(text) }
+    if shown { .Bool(true) } else { .Thrown }
+}
+
+fn write(mut args: php.Args) -> php.Value needs { php.Php } {
+    for i in 0..args.len() {
+        if !php.write(args.bytes(i)) { return .Thrown }
+    }
+    .Null
+}
+
+fn called(mut _args: php.Args) -> php.Value needs { php.Php } { .Str(std.bytes.of_str(php.called_class())) }
+
+fn maker(mut c: php.Class) needs { php.Php } {
+    c.static_method("make(): static", make)
+    c.method("name(): string", name)
+}
+
+fn make(mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(object) = php.new_object(php.called_class(), []) else { return .Thrown }
+    .Ref(object)
+}
+
+fn name(mut _this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } { called(mut args) }
 
 /// The arguments after the first one.
 fn rest(args: php.Args) -> Vec<php.Data> {

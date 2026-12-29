@@ -12,6 +12,18 @@
 
 ## Speed
 
-A call to an extension in Blood costs more than a call to an extension in C, because the package copies the arguments. For a method, it also copies all properties of the object. For large values, use a [direct function](large-values.md). On an Apple silicon Mac, a call to a small function takes about 125 ns in an extension with 3 functions, and about 400 ns in an extension with 100 functions and 50 constants. The reason is that `describe` runs for each call.
+A call to an extension in Blood costs more than a call to an extension in C, because the package copies the arguments. For a method, it also copies all properties of the object. For large values, use a [direct function](large-values.md). `describe` runs for each call. On an Apple silicon Mac, with PHP 8.6, a call to a small function takes:
+
+| Extension | One call |
+| --- | --- |
+| 1 function | about 85 ns |
+| 3 functions and an array constant with 1000 elements, in `m.once` | about 100 ns |
+| 100 functions and 50 string constants, in `m.once` | about 285 ns |
+| 1 function and 100 string constants, outside `m.once` | about 1040 ns |
+| 1 function and an array constant with 1000 elements, outside `m.once` | about 28000 ns |
+
+Put [constants](constants.md) in a `m.once` block. Then they cost nothing during a call. A function or a class costs about 2 ns for each call. A signature that you build with string interpolation costs much more.
+
+An operator, a comparison, a cast and a request hook also run `describe`. In the test extension `types`, which has many functions and classes, a call takes about 3.2 µs, a comparison about 3.4 µs, and an operator that makes a new object about 7 µs.
 
 Use an extension for work that takes much longer than the call itself.

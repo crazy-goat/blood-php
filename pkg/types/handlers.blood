@@ -133,6 +133,7 @@ fn odd_result(left: php.Data, right: php.Data) -> Option<php.Value> needs { php.
     }
     let mode = text_of(what.bytes())
     assert mode != "trap"
+    if mode == "class" { return .Some(.Str(std.bytes.of_str(php.called_class()))) }
     if mode == "none" { return .None }
     if mode == "error" { return .Some(.Error("refused")) }
     if mode == "array" { return .Some(.Array(php.Array.new())) }

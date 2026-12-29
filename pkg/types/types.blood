@@ -54,6 +54,18 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     m.function("Types\\rest_optional(string first = 'x', ?int second = 2, int|string ...rest): string", describe)
     m.function("Types\\rest_refs(mixed new, mixed &...vars): int", fill)
     m.function("Types\\output(string text, ?array &parts = null, int last = 5): int", output)
+    // tests/parameters.php compares these results with the same functions in PHP.
+    m.function("Types\\to_float(mixed v): float", same)
+    m.function("Types\\to_maybe_float(mixed v): ?float", same)
+    m.function("Types\\to_float_string(mixed v): float|string", same)
+    m.function("Types\\to_callable(mixed v): callable", same)
+    m.class("Types\\Floats") { c =>
+        c.property("public float $$value = 1.5")
+        c.method("set(int v): void") { this, args =>
+            this.set(0, .Int(args.int(0)))
+            .Null
+        }
+    }
     m.function("Types\\stop(): never", nothing)
     m.function("Types\\is_even(int v): true|string", is_even)
     m.function("Types\\not_a_reference(int v): void", not_a_reference)
@@ -72,13 +84,15 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     native(mut m)
     handlers(mut m)
     attributes(mut m)
-    m.constant("TYPES_INT", .Int(std.i64.MIN))
-    m.constant("TYPES_FLOAT", .Float(-0.5))
-    m.constant("TYPES_TRUE", .Bool(true))
-    m.constant("TYPES_FALSE", .Bool(false))
-    m.constant("TYPES_NULL", .Null)
-    m.constant("Types\\Deep\\TEXT", .Str(std.bytes.of_str("a\0ż")))
-    m.constant("TYPES_EMPTY", .Str(Vec.new<u8>()))
+    m.once { o =>
+        o.constant("TYPES_INT", .Int(std.i64.MIN))
+        o.constant("TYPES_FLOAT", .Float(-0.5))
+        o.constant("TYPES_TRUE", .Bool(true))
+        o.constant("TYPES_FALSE", .Bool(false))
+        o.constant("TYPES_NULL", .Null)
+        o.constant("Types\\Deep\\TEXT", .Str(std.bytes.of_str("a\0ż")))
+        o.constant("TYPES_EMPTY", .Str(Vec.new<u8>()))
+    }
     m.class("final Blood\\Counter", counter)
     m.class("BloodBag", bag)
     m.class("BloodEnd", end)

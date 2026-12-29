@@ -105,3 +105,72 @@ test "map calls the function for each item" {
     }
 }
 ```
+
+## Warnings, notices and deprecations
+
+`php.warning`, `php.notice` and `php.deprecated` show a message as a function of PHP does. PHP adds the name of your function, the file and the line:
+
+```blood
+fn old_double(mut args: php.Args) -> php.Value needs { php.Php } {
+    if !php.deprecated("Use demo_double") { return .Thrown }
+    .Int(args.int(0) * 2)
+}
+```
+
+```blood
+m.function("demo_old_double(int n): int", old_double)
+```
+
+```text
+Deprecated: demo_old_double(): Use demo_double in page.php on line 3
+```
+
+An error handler in PHP code can throw or call `exit`. Then the function gives false. Return `.Thrown`, as after a call. The text ends at the first zero byte.
+
+## Output
+
+`php.write` writes bytes as `echo` does. The bytes go through the output buffers of PHP, and PHP does not copy them first:
+
+```blood
+fn print_line(mut args: php.Args) -> php.Value needs { php.Php } {
+    if !php.write(args.bytes(0)) { return .Thrown }
+    if !php.write(std.bytes.of_str("\n").view_of()) { return .Thrown }
+    .Null
+}
+```
+
+```blood
+m.function("demo_print_line(string text): void", print_line)
+```
+
+A callback of `ob_start` can throw or call `exit`. Then `php.write` gives false. Return `.Thrown`.
+
+If the client disconnects, PHP ends the request inside `php.write`, as after a fatal error. See [The end of a request](#the-end-of-a-request).
+
+Use `php.write` while PHP calls your function, or in `on_request_start` and `on_request_end`. In `on_start` there is no request, so it traps.
+
+## The called class
+
+`php.called_class()` gives the class for `static::` in PHP. In a static method, this is the class that PHP code used, which can be a child class. In a normal method, it is the class of the object:
+
+```blood
+fn maker(mut c: php.Class) needs { php.Php } {
+    c.static_method("make(): static", make_self)
+}
+
+fn make_self(mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(object) = php.new_object(php.called_class(), []) else { return .Thrown }
+    .Ref(object)
+}
+```
+
+```blood
+m.class("Demo\\Maker", maker)
+```
+
+```php
+class Label extends Demo\Maker {}
+echo get_class(Label::make()); // Label
+```
+
+A function has no class, so `php.called_class()` traps there. It also traps in the code of `operators`, `compare` and `casts`.
