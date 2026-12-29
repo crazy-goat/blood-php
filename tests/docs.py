@@ -537,6 +537,11 @@ try:
     start = subprocess.run(php, capture_output=True, text=True)
     if 'because required module "missing" is not loaded' not in start.stdout + start.stderr:
         sys.exit(f"FAIL  missing extension: status {start.returncode}\n{start.stdout}{start.stderr}")
+    # PHP keeps the functions. A call must not run them.
+    call = "try { demo_repeat('a'); } catch (Error $e) { echo $e->getMessage(); }"
+    start = subprocess.run([*php[:-1], call], capture_output=True, text=True)
+    if start.returncode != 0 or not re.search(r"The extension \S+ did not start$", start.stdout):
+        sys.exit(f"FAIL  call without a required extension: status {start.returncode}\n{start.stdout}{start.stderr}")
     # PHP keeps its own constant, and the attribute must not go to it.
     with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
         f.write("\n".join([head, added, '    m.constant("#[Demo\\\\Mark] E_ALL", .Int(1))\n', *parts[2:]]))
