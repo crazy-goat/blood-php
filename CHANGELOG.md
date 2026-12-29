@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- A result or a property with the type `float` accepts an int, as in PHP.
+- A result with the type `callable` accepts each value that PHP accepts as callable.
 - `!` on an object with operators in a constant expression, such as a default value of a parameter, does not crash PHP.
 - A trap in Blood code does not crash PHP if a different fiber waits in a call to the extension.
 - `tests/run.sh` stops if a test of `blood test` fails.

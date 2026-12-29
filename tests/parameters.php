@@ -66,6 +66,26 @@ foreach ([new stdClass, STDOUT] as $v) {
     same('object for mixed', Types\union13($v), $v);
 }
 
+// An int for a float, and each callable, as in PHP.
+function to_float(mixed $v): float { return $v; }
+function to_maybe_float(mixed $v): ?float { return $v; }
+function to_float_string(mixed $v): float|string { return $v; }
+function to_callable(mixed $v): callable { return $v; }
+final class Callee { static function shared(): void {} function own(): void {} }
+foreach (['to_float', 'to_maybe_float', 'to_float_string'] as $f) {
+    foreach ([3, PHP_INT_MAX, 1.5] as $v) same("$f $v", attempt(fn() => "Types\\$f"($v)), attempt(fn() => $f($v)));
+}
+same('null for ?float', Types\to_maybe_float(null), to_maybe_float(null));
+foreach ([fn() => 1, strlen(...), 'strlen', 'Callee::shared', ['Callee', 'shared'], [new Callee, 'own']] as $i => $v) {
+    if (Types\to_callable($v) !== to_callable($v)) fail("callable $i", Types\to_callable($v), $v);
+}
+foreach (['no_such_function', ['Callee', 'none'], new stdClass, 5] as $i => $v) {
+    same("not callable $i", attempt(fn() => Types\to_callable($v))[0], ['Error', 'The extension returned a value of a wrong type']);
+}
+$floats = new Types\Floats;
+$floats->set(3);
+same('int for a float property', $floats->value, 3.0);
+
 // A typed property that uses the variable.
 final class Typed { public int $number = 1; public ?string $text = 'a'; public float $float = 1.5; }
 foreach ([['number', 5, 1], ['number', '6', 1], ['number', 'x', 1], ['text', 'b', 14], ['text', 3, 14], ['text', [1], 13], ['float', 2, 13], ['number', 3, 14], ['number', null, 13]] as [$name, $new, $i]) {

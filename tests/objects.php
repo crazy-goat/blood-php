@@ -49,9 +49,10 @@ foreach ($types as $i => $type) {
         foreach (['object', 'direct_object'] as $f) same("$f$i, value $j", attempt(fn() => "Types\\$f$i"($v))[0], is_string($want) ? str_replace('Types\object', "Types\\$f", $want) : $want);
         $fits = attempt(fn() => "Test\\object$i"($v))[0] === $v;
         $got = attempt(fn() => "Types\\give$i"($v))[0];
-        // A result has no conversion, and a callable result comes only from a callable argument.
-        if ($i === 12 && !$v instanceof DateTime) continue;
-        same("give$i, value $j", $got, $fits ? $v : "Error: Types\\give$i(): The extension returned a value of a wrong type");
+        // A result has only one conversion, from an int to a float.
+        $want = $fits ? $v : "Error: Types\\give$i(): The extension returned a value of a wrong type";
+        if ($i === 13 && is_int($v)) $want = (float) $v;
+        same("give$i, value $j", $got, $want);
     }
 }
 same('no class loaded', $loaded, []);

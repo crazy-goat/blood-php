@@ -597,9 +597,16 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     let declared = type_mask(info)
     let classes = get_u64(info, ARG_CLASSES)
     let mask = if declared == 0 && classes == 0 { MAY_BE_VOID } else { declared }
+    // As in PHP, an int is also a float.
+    if value is .Int(n) && mask & (MAY_BE_LONG | MAY_BE_DOUBLE) == MAY_BE_DOUBLE { value = .Float(n.to_f64()) }
     let fits = value_mask(value) & mask != 0
     if value is .Ref(r) {
         if r.is_object() && !fits { fits = object_fits(ex, r.value, mask, classes) }
+    }
+    if !fits && mask & MAY_BE_CALLABLE != 0 {
+        fits = is_callable_value(value)
+        // PHP can load a class for the check.
+        if has_exception() { return 1 }
     }
     if fits {
         if method && !write_object(ex, class, this, header, m.task.object) { return 1 }
@@ -666,8 +673,9 @@ priv fn write_object(ex: u64, class: u64, object: u64, header: u64, from: Object
     let properties = get_u64(header, 0)
     for i in 0..from.items.len() {
         let mask = get_u32(properties, i * PROPERTY_SIZE + PROPERTY_MASK)
-        // PHP checks the class of an object itself.
-        if from.changed[i] && value_mask_of(from.items[i]) & (if mask & TYPE_NAME != 0 { mask | MAY_BE_OBJECT } else { mask }) == 0 {
+        // PHP checks the class of an object itself, and changes an int for a float.
+        let types = (if mask & TYPE_NAME != 0 { mask | MAY_BE_OBJECT } else { mask }) | (if mask & MAY_BE_DOUBLE != 0 { MAY_BE_LONG } else { 0u32 })
+        if from.changed[i] && value_mask_of(from.items[i]) & types == 0 {
             let name = property_name(properties + i * PROPERTY_SIZE)
             throw_error("${function_name(ex)}(): The extension set property $$${name} to a value of a wrong type")
             return false
@@ -1070,6 +1078,24 @@ fn read_bytes(from: u64, len: u64) -> Vec<u8> needs { Runtime, std.Unsafe } {
         Runtime.copy_in(mut out.items.slice_mut(0, len), std.ffi.Ptr.from_raw<u8>(from), std.ffi.CSize.from_u64(len))
     }
     out
+}
+
+/// Whether PHP accepts a string, an array or an object as `callable`.
+priv fn is_callable_value(value: Value) -> bool needs { Runtime, std.Unsafe } {
+    let zval = match value {
+        .Str(v) => Zval { value: new_string(v.view_of()), type_: IS_STRING_EX, extra: 0 },
+        .Array(a) => new_array(a),
+        .Ref(r) => r.zval(),
+        _ => { return false }
+    }
+    let at = Runtime.emalloc(std.ffi.CSize.from_u64(ZVAL_SIZE))
+    put_zval(at.raw(), zval)
+    let error: u64 = 0
+    let valid = Runtime.is_callable(std.ffi.Ptr.from_raw<u8>(at.raw()), .None, CALLABLE_SILENT, .None, .None, mut error)
+    if error != 0 { Runtime.efree(std.ffi.Ptr.from_raw<u8>(error)) }
+    Runtime.efree(std.ffi.Ptr.from_raw<u8>(at.raw()))
+    Runtime.release(mut zval)
+    valid
 }
 
 /// Writes `value` to the result zval, or throws. `fits` is false if it does not agree with the result type.
