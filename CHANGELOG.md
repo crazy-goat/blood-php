@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `this.read(i)` reads a property that has a `get` hook in a child class in PHP code (PHP 8.4).
+
 ## [0.1.0] - 2026-12-29
 
 The first release. The API can still change before version 1.0.0.

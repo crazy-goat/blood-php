@@ -31,6 +31,8 @@ namespace Plain {
         const X = 4; const Y = 4; public int $x = 7; public ?\plain\BASE $link = null; protected int|null|\countable $either = null; public readonly string $once; public static int $total = 20;
         public function next_x(): int { return $this->x; }
         public function next_set(int $x): void { $this->x = $x; }
+        public function next_read(): int { return $this->x; }
+        public function next_change(int $x): int { return $this->x = $x; }
         public function next_ready(): bool { return isset($this->x); }
         public static function next_total(): int { return self::$total; }
     }
@@ -111,11 +113,19 @@ namespace {
     ] as $what => $f) same($what, $f);
     if (!in_array('SPL', array_keys((new ReflectionExtension('blood_types'))->getDependencies())) && (new ReflectionExtension('blood_types'))->getDependencies() !== ['spl' => 'Required']) { echo 'FAIL dependencies'; exit(1); }
 
+    same('read', function ($s) { $n = new ("$s\\Next"); return [$n->next_read(), $n->next_change(5), $n->next_read(), $n]; });
     if (PHP_VERSION_ID >= 80400) {
         // `this` has a copy of the properties, so it cannot run a hook. Its message must show this.
         foreach (['Types', 'Plain'] as $s) eval("class SetHook$s extends $s\\Next { public int \$x = 3 { set => \$value + 1; } } class WriteOnly$s extends $s\\Next { public int \$x { set { echo ''; } } }");
         same('set hook', function ($s) { $h = new ("SetHook$s"); $r = [$h->next_x(), $h->next_ready()]; $h->x = 5; $r[] = [$h->next_x(), $h->base_x()]; $h->next_set(10); return [$r, $h->x, $h->next_x(), $h]; });
         if (!str_contains(run(fn($s) => (new ("WriteOnly$s"))->next_x(), 'Types'), 'Blood trap')) { echo "FAIL write only\n"; exit(1); }
+        // `read` runs the hook, also a hook that calls a method of the object or throws. PHP 8.4 to 8.6 with opcache.jit=function
+        // can crash for the same classes in PHP code, so this does not compare with them.
+        eval('class GetHook extends Types\Next { public int $n = 0; public int $x { get => ++$this->n + $this->next_total(); set => $value; } }
+            class ThrowHook extends Types\Next { public int $x { get => throw new LogicException("hook"); } }');
+        Types\Next::$total = 21; $h = new GetHook; $r = [$h->next_read(), $h->next_total(), $h->n, $h->next_read(), $h->n, $h->next_change(4), $h->n, $h->next_read()];
+        if ($r !== [22, 21, 1, 23, 2, 4, 2, 24]) { echo 'FAIL get hook ', json_encode($r), "\n"; exit(1); }
+        if (($r = run(fn() => (new ThrowHook)->next_read(), 'Types')) !== 'LogicException: hook') { echo "FAIL hook with an exception: $r\n"; exit(1); }
         eval('class Hooked extends Types\Next { public int $x { get => 42; set => $value * 2; } } class Virtual extends Types\Next { public int $x { get => $this->next_total(); } }');
         $h = new Hooked; $h->next_set(4);
         $raw = (new ReflectionProperty('Hooked', 'x'))->getRawValue($h);
