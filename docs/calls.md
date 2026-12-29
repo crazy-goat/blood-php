@@ -105,3 +105,24 @@ test "map calls the function for each item" {
     }
 }
 ```
+
+## Warnings, notices and deprecations
+
+`php.warning`, `php.notice` and `php.deprecated` show a message as a function of PHP does. PHP adds the name of your function, the file and the line:
+
+```blood
+fn old_double(mut args: php.Args) -> php.Value needs { php.Php } {
+    if !php.deprecated("Use demo_double") { return .Thrown }
+    .Int(args.int(0) * 2)
+}
+```
+
+```blood
+m.function("demo_old_double(int n): int", old_double)
+```
+
+```text
+Deprecated: demo_old_double(): Use demo_double in page.php on line 3
+```
+
+An error handler in PHP code can throw or call `exit`. Then the function gives false. Return `.Thrown`, as after a call. The text ends at the first zero byte.

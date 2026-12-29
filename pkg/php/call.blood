@@ -105,6 +105,11 @@ pub service Php {
         .None
     }
     fn show_exception() { let _ = no_php() }
+    /// Shows a message with the name of the running function. Gives false after an exception.
+    fn report(_kind: i32, _message: str) -> bool {
+        let _ = no_php()
+        false
+    }
     fn new_ref() -> Ref {
         let _ = no_php()
         Ref { value: 0, type_: 0, own: false }
@@ -120,6 +125,16 @@ pub fn function(name: str) -> Callable { Callable { name: .Some(name.clone()), v
 
 /// Calls the PHP function `name`. Gives `.None` if PHP threw an exception. Then return `.Thrown`.
 pub fn call(name: str, move args: Vec<Data>) -> Option<Data> needs { Php } { function(name).call(args) }
+
+/// Shows a warning as a function of PHP does: "name(): message". An error handler of PHP can throw or call
+/// `exit`. Then it gives false, and your function must return `.Thrown`.
+pub fn warning(message: str) -> bool needs { Php } { Php.report(E_WARNING, message) }
+
+/// The same as `warning`, with the level E_NOTICE.
+pub fn notice(message: str) -> bool needs { Php } { Php.report(E_NOTICE, message) }
+
+/// The same as `warning`, with the level E_DEPRECATED.
+pub fn deprecated(message: str) -> bool needs { Php } { Php.report(E_DEPRECATED, message) }
 
 /// Calls the function. Gives `.None` if PHP threw an exception. Then return `.Thrown`.
 pub fn Callable.call(c: Callable, move args: Vec<Data>) -> Option<Data> needs { Php } {
@@ -442,6 +457,13 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
     fn show_exception() {
         let exception = get_u64(executor_globals(), GLOBALS_EXCEPTION)
         if exception != 0 { let _ = Runtime.show_exception(std.ffi.Ptr.from_raw<u8>(exception), E_WARNING) }
+    }
+
+    fn report(kind: i32, message: str) -> bool {
+        if has_exception() { return false }
+        let format = c_format(message)
+        Runtime.docref_error(.None, kind, format.view_of())
+        !has_exception()
     }
 
     fn new_ref() -> Ref { own_ref(Runtime.new_array(8).raw(), current_call()) }

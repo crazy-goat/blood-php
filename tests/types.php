@@ -19,3 +19,14 @@ eval('declare(strict_types=1); foreach (["types_int", "types_float", "types_bool
     try { echo "strict $f "; var_dump($f($v)); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }');
 foreach (['scalar', 'maybe', 'optional', 'special', 'int', 'float', 'bool', 'string', 'void'] as $f) echo $r = new ReflectionFunction("types_$f");
 foreach ((new ReflectionFunction('types_special'))->getParameters() as $p) var_dump($p->getDefaultValue());
+
+// Messages: the level, the text, the file and the line, and an error handler that throws.
+foreach ([E_WARNING, E_NOTICE, E_DEPRECATED] as $level) {
+    set_error_handler(function ($n, $m, $file, $line) { echo "[$n] $m ", basename($file), ":$line\n"; return true; });
+    var_dump(types_report($level, 'The file is old: 100%s'));
+    set_error_handler(function ($n, $m) { throw new ErrorException($m, 0, $n); });
+    try { types_report($level, 'stop'); echo "not here\n"; } catch (ErrorException $e) { echo $e->getSeverity(), ' ', $e->getMessage(), "\n"; }
+    restore_error_handler(); restore_error_handler();
+}
+restore_error_handler();
+foreach ([0, 1] as $html) { ini_set('html_errors', $html); ini_set('display_errors', 1); types_report(E_WARNING, "shown <b>"); }

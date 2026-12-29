@@ -52,7 +52,7 @@ added = (
     + textwrap.indent(state[1] + state[2], "    ")
     + textwrap.indent(operators[1] + native[1] + native[3] + 'm.class("Demo\\\\Copies") { c =>\n' + native[4] + "}\n", "    ")
     + textwrap.indent(enums[1] + enums[3] + attributes[0] + resources[1] + resources[2] + streams[1] + streams[3], "    ")
-    + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3], "    ")
+    + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3] + calls[6], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
     + '    m.class("Demo\\\\Ticket", ticket)\n'
     + '    m.class("final Demo\\\\HttpError", http_error)\n'
@@ -70,6 +70,7 @@ parts = [
     calls[0],
     calls[2],
     calls[4],
+    calls[5],
     large[0],
     large[2],
     objects[0],
@@ -429,6 +430,7 @@ try { demo_repeat("a", -1); } catch (ValueError $e) { echo $e->getMessage(), " "
 test += "echo DEMO_LIMIT, ' ', \\Demo\\VERSION;"
 test += "echo ' ', demo_kind(null), demo_kind('1'), demo_split('AB', $p), json_encode($p), demo_sum(1, 2, 3);"
 test += "echo json_encode(demo_map(fn($x) => $x * 10, [1, 2])), demo_upper('a');"
+test += "echo @demo_old_double(4);"
 test += "echo demo_total([1, 2, 3]), json_encode(demo_words(['a'], 1));"
 test += "$u = (object) ['first' => 'Ada', 'last' => 'L'];"
 test += "echo demo_next_day(demo_date('2020-01-31'))->format('Ymd'), demo_full_name($u), $u->greeted;"
@@ -438,7 +440,7 @@ test += "Demo\\Ticket::next(); echo Demo\\Ticket::PREFIX, Demo\\Ticket::next()->
 test += "$e = new Demo\\HttpError('gone', 410); echo $e->getMessage(), $e->status();"
 test += "$w = (new Demo\\WordList)->add('one')->add('two'); echo count($w); foreach ($w as $word) echo $word;"
 test += "$s = new Demo\\Square; $s->side = 3; echo $s->describe(), $s->area(), $s instanceof Demo\\HasArea, $s::UNIT;"
-want = "abababxx 42 [1,4,9] 7 demo_repeat(): Argument #2 ($times) must be greater than or equal to 0 100 1.2 nullstring2[65,66]6[10,20]A"
+want = "abababxx 42 [1,4,9] 7 demo_repeat(): Argument #2 ($times) must be greater than or equal to 0 100 1.2 nullstring2[65,66]6[10,20]A8"
 want += '6{"0":"a","1":0,"last":true}'
 want += "20200201Ada L13The balance is too low10JsonExceptionT-2gone4102onetwoshape has 5 letters91cm"
 test += (

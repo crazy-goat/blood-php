@@ -175,6 +175,7 @@ const NO_AUTOLOAD: u32 = 128u32
 const MAY_BE_SCALAR: u32 = 124u32
 const E_DEPRECATED: i32 = 8192
 const E_WARNING: i32 = 2
+const E_NOTICE: i32 = 8
 const E_CORE_ERROR: i32 = 16
 const E_CORE_WARNING: i32 = 32
 
@@ -357,6 +358,8 @@ pub extern service Runtime {
     fn value_error(num: u32, @ptr format: [u8]) = "zend_argument_value_error";
     fn argument_type_error(num: u32, @ptr format: [u8]) = "zend_argument_type_error";
     fn report(kind: i32, @ptr format: [u8]) = "zend_error";
+    /// Variadic too. It adds the name of the running function.
+    fn docref_error(docref: Option<std.ffi.Ptr<u8>>, kind: i32, @ptr format: [u8]) = "php_error_docref";
     fn throw(class: Option<std.ffi.Ptr<u8>>, @ptr format: [u8]) = "zend_throw_error";
 
     fn free(address: std.ffi.MutPtr<u8>) = "free";

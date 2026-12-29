@@ -14,6 +14,7 @@ fn calls(mut m: php.Module) needs { php.Php } {
     m.function("Types\\ints(int ...numbers): array", ints)
     m.function("Types\\ignore(callable f): int", ignore)
     m.function("Types\\trap_after(callable f): int", trap_after)
+    m.function("types_report(int level, string text): bool", report)
     m.class("Types\\Caller", caller)
 }
 
@@ -24,6 +25,14 @@ fn map(mut args: php.Args) -> php.Value needs { php.Php } {
         out.push(v)
     }
     .Array(out)
+}
+
+/// A message with the level E_WARNING, E_NOTICE or E_DEPRECATED.
+fn report(mut args: php.Args) -> php.Value needs { php.Php } {
+    let text = std.text.from_utf8_lossy(args.bytes(1))
+    let level = args.int(0)
+    let shown = if level == 2 { php.warning(text) } else if level == 8 { php.notice(text) } else { php.deprecated(text) }
+    if shown { .Bool(true) } else { .Thrown }
 }
 
 /// The arguments after the first one.
