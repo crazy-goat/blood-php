@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- The documentation says that a result above the hard memory limit of PHP ends the process with status 137.
 - A failed build of `build.sh` leaves no old `.so` file. The guides run `blood lint` and `blood test`.
 - If the link fails, `build.sh` does not name a cause that it does not know. With `LTO=off`, it links one time.
 - `build.sh` finds a debug build of PHP in each folder layout.

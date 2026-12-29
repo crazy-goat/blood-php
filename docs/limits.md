@@ -9,6 +9,7 @@
 - PHP cannot interrupt a call to an extension. If a call continues for more than 2 seconds after `max_execution_time`, PHP stops the process. The setting `hard_timeout` changes these 2 seconds. This is also true for extensions in C.
 - PHP code that a Blood function calls cannot start, resume or suspend a [fiber](calls.md#fibers).
 - The memory that Blood uses does not count for `memory_limit`.
+- The current PHP releases also have a hard memory limit: two times `memory_limit`, or `memory_limit` + 1 GB if `memory_limit` is more than 1 GB. If a value that the package copies to PHP memory goes above this limit, PHP prints one line and ends the process with status 137. No shutdown function and no `on_request_end` runs, and a PHP-FPM worker stops. PHP functions such as `str_repeat` give the usual fatal error instead. So check the size of a large result before you return it.
 
 ## Speed
 
