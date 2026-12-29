@@ -113,6 +113,11 @@ fn read_property(text: str, allowed: u32, always: u32) -> Result<PropertySignatu
     if param.types & MAY_BE_RESOURCE != 0 && param.types != MAY_BE_ANY { r.fail("a property cannot have the type resource; write mixed") }
     if param.by_ref || param.variadic { r.fail("a property cannot be by reference or variadic") }
     if param.expression != "" { r.fail("the default value of a property must be a literal") }
+    if param.types == 0u32 && param.classes == "" {
+        if access & ACC_READONLY != 0 { r.fail("a readonly property must have a type") }
+        // As in PHP, the default value is null.
+        if param.default is .None { param.default = .Some(.Null) }
+    }
     if r.end() is .Some(problem) { return .Err(problem) }
     .Ok(PropertySignature { param, access })
 }
@@ -295,10 +300,23 @@ fn is_name(text: str, lower: str) -> bool {
     std.bytes.eq_ignore_ascii_case(bytes.view_of(), 0, bytes.len(), lower)
 }
 
-/// Attributes, a type, "&" for a reference, "..." for a variadic parameter, a name and an optional default value.
+/// Whether the parameter or property that comes next has no type: a "$", "&" or "..." is first, or only a
+/// name. A type or a modifier alone is not a name without a "$".
+priv fn Reader.untyped(mut r: Reader) -> bool {
+    r.space()
+    if r.peek() == 36u8 || r.peek() == 38u8 || r.peek() == 46u8 { return true }
+    let start = r.at
+    let name = r.word()
+    r.space()
+    let next = r.peek()
+    r.at = start
+    name != "" && (next == 0u8 || next == 44u8 || next == 41u8 || next == 61u8) && type_bits(name) == 0u32 && modifier(name) == 0u32
+}
+
+/// Attributes, an optional type, "&" for a reference, "..." for a variadic parameter, a name and an optional default value.
 priv fn Reader.param(mut r: Reader) -> Param {
     let attributes = r.attributes()
-    let set = r.type_set(false)
+    let set = if r.untyped() { Types { bits: 0, classes: "", iterable: false } } else { r.type_set(false) }
     let types = set.bits
     let by_ref = r.take(38u8)
     let variadic = r.take(46u8)
@@ -324,7 +342,7 @@ priv fn Reader.param(mut r: Reader) -> Param {
         }
         // PHP also changes an int to a float here.
         if value is .Int(n) && types & (MAY_BE_LONG | MAY_BE_DOUBLE) == MAY_BE_DOUBLE { value = .Float(n.to_f64()) }
-        if value_mask_of(value) & types == 0 { r.fail("the default value of ${out.name} has a different type") }
+        if (types != 0u32 || out.classes != "") && value_mask_of(value) & types == 0 { r.fail("the default value of ${out.name} has a different type") }
         out.default = .Some(value)
     }
     out
@@ -857,7 +875,11 @@ test "a wrong signature gives a problem" {
     assert read_property("?callable a", VISIBILITY, 0u32) is .Err(_)
     assert problem_of("f(callable &a): int") == "the type callable cannot be by reference"
     assert problem_of("f(?callable a = null, callable|int ...b): callable") == "none"
-    assert problem_of("f(a): int") == "the package does not know the type a here; for a class, write \\a"
+    assert problem_of("f(a, &$$b, ...c): int") == "none"
+    assert problem_of("f(a = 'x', b = null): int") == "none"
+    assert problem_of("f(public): int") == "the package does not know the type public here; for a class, write \\public"
+    assert read_property("protected message = 'x'", VISIBILITY, 0u32) is .Ok(_)
+    assert read_property("readonly a", VISIBILITY | ACC_READONLY, 0u32) is .Err(_)
     assert problem_of("f(int): int") == "a name is missing after a type"
     assert problem_of("f(int a int b): int") == "\",\" or \")\" is missing after a parameter"
     assert problem_of("f(int a") == "\",\" or \")\" is missing after a parameter"

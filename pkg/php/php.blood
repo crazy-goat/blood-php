@@ -154,6 +154,9 @@ pub enum Kind { Plain, Method, Static, Abstract }
 /// `result.bits` is 0 for no declared type. A direct function gets no copies.
 pub struct Function { name: str, params: Vec<Param>, result: Types, kind: Kind, direct: bool, access: u32, attributes: Vec<Attribute> }
 
+/// `target` is the position of the function with the first name.
+pub struct Alias { name: str, target: u64, attributes: Vec<Attribute> }
+
 pub struct Constant { name: str, value: Data, attributes: Vec<Attribute> }
 
 /// The description of an extension. PHP runs it once at the start and then for each call, when only the
@@ -162,13 +165,18 @@ pub struct Module {
     name: str
     version: str
     functions: Vec<Function>
+    /// Second names of functions, and of classes as "alias|name".
+    aliases: Vec<Alias>
+    class_aliases: Vec<str>
     classes: Vec<Class>
     constants: Vec<Constant>
-    /// The extensions that PHP must start before this one.
-    before: Vec<str>
+    /// The extensions that this one needs, can use, or cannot run with.
+    deps: Vec<Dependency>
     settings: Vec<Setting>
     /// Lines for phpinfo().
     rows: Vec<Row>
+    /// The settings with `on_change`, in the order of the calls.
+    changes: Vec<str>
     /// Bits such as HOOK_START.
     hooks: u64
     /// The names of the resource types.
@@ -189,8 +197,8 @@ fn no_task() -> Task {
 
 fn new_module(move task: Task) -> Module {
     Module {
-        name: "", version: "", functions: Vec.new<Function>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(), before: Vec.new<str>(),
-        settings: Vec.new<Setting>(), rows: Vec.new<Row>(), hooks: 0, resources: Vec.new<str>(), shared_names: Vec.new<str>(), protocols: Vec.new<Protocol>(),
+        name: "", version: "", functions: Vec.new<Function>(), aliases: Vec.new<Alias>(), class_aliases: Vec.new<str>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(), deps: Vec.new<Dependency>(),
+        settings: Vec.new<Setting>(), rows: Vec.new<Row>(), changes: Vec.new<str>(), hooks: 0, resources: Vec.new<str>(), shared_names: Vec.new<str>(), protocols: Vec.new<Protocol>(),
         problem: .None, task,
     }
 }
@@ -217,8 +225,26 @@ pub fn Module.extension(mut m: Module, name: str, version: str) {
 /// Without it, PHP does not start this extension.
 pub fn Module.depends(mut m: Module, extension: str) {
     if m.task.running { return }
-    if extension == "" { m.fail("depends", "the name of the extension is missing") }
-    m.before.push(extension.clone())
+    m.add_dependency("depends", extension, DEP_REQUIRED)
+}
+
+/// PHP starts `extension` before this one if it is there. Ask `has_extension` whether it is.
+pub fn Module.optional(mut m: Module, extension: str) {
+    if m.task.running { return }
+    m.add_dependency("optional", extension, DEP_OPTIONAL)
+}
+
+/// This extension cannot run together with `extension`. PHP does not start it then.
+pub fn Module.conflicts(mut m: Module, extension: str) {
+    if m.task.running { return }
+    m.add_dependency("conflicts", extension, DEP_CONFLICTS)
+}
+
+struct Dependency { name: str, kind: u8 }
+
+priv fn Module.add_dependency(mut m: Module, what: str, extension: str, kind: u8) {
+    if extension == "" { m.fail(what, "the name of the extension is missing") }
+    m.deps.push(Dependency { name: extension.clone(), kind })
 }
 
 /// What `once` gives to its block.
@@ -269,12 +295,51 @@ priv fn Module.add(mut m: Module, signature: str, direct: bool) {
         .Ok(s) => {
             if function_problem(s.attributes, s.name, s.result) is .Some(problem) { m.fail(signature, problem) }
             // PHP does not load the extension for this, but continues.
-            for other in m.functions {
-                if std.text.eq_ignore_ascii_case(other.name, s.name) { m.fail(signature, "the extension already has this function") }
-            }
+            m.check_function(signature, s.name)
             m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain, direct, access: function_flags(s.attributes), attributes: s.attributes })
         }
         .Err(problem) => m.fail(signature, problem),
+    }
+}
+
+priv fn Module.check_function(mut m: Module, signature: str, name: str) {
+    for other in m.functions {
+        if std.text.eq_ignore_ascii_case(other.name, name) { m.fail(signature, "the extension already has this function") }
+    }
+    for other in m.aliases {
+        if std.text.eq_ignore_ascii_case(other.name, name) { m.fail(signature, "the extension already has this function") }
+    }
+}
+
+/// Adds a second name for a function that `describe` added before, for example
+/// `m.alias("#[Deprecated] demo_old", "demo_new")`. `alias` can have attributes, which only the second name gets.
+pub fn Module.alias(mut m: Module, alias: str, name: str) {
+    if m.task.running { return }
+    match read_name(alias, true, 0u32) {
+        .Ok(read) => {
+            m.check_function(alias, read.name)
+            for i in 0..m.functions.len() {
+                if !std.text.eq_ignore_ascii_case(m.functions[i].name, plain_name(name)) { continue }
+                if function_problem(read.attributes, read.name, m.functions[i].result) is .Some(problem) { m.fail(alias, problem) }
+                m.aliases.push(Alias { name: read.name, target: i, attributes: read.attributes })
+                return
+            }
+            m.fail(alias, "the extension has no function $name before this alias")
+        }
+        .Err(problem) => m.fail(alias, problem),
+    }
+}
+
+/// Adds a second name for a class, an interface or an enum, for example `m.class_alias("Demo\\Old", "Demo\\New")`.
+pub fn Module.class_alias(mut m: Module, alias: str, name: str) {
+    if m.task.running { return }
+    match read_name(alias, true, 0u32) {
+        .Ok(read) => {
+            if is_reserved_class(read.name) { m.fail(alias, reserved(read.name)) }
+            if read.attributes.len() > 0 { m.fail(alias, "a class alias cannot have attributes") }
+            m.class_aliases.push("${read.name}|${plain_name(name)}")
+        }
+        .Err(problem) => m.fail(alias, problem),
     }
 }
 

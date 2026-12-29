@@ -15,6 +15,7 @@ repeat(string text, int times = 2): string
 - The name of a function can have a namespace: `"Demo\\repeat(string text): string"`.
 - Put optional parameters after the required ones.
 - A parameter can be [by reference](#references) or [variadic](#variadic-parameters).
+- A parameter can have no type, for example `"demo_dump(value)"`. It accepts each value, and reflection shows no type.
 
 If a signature is wrong, PHP does not start. It shows the signature and the problem:
 
@@ -133,3 +134,20 @@ m.function("demo_list(int $$order = SORT_ASC, array $$keys = ['id'], Demo\\Level
 - These are not possible: a function call, `new`, `static::`, `? :`, `<=>`, `->`, `X['a']` and `...` in an array.
 - PHP calculates the value in each call. The start of the extension only checks the syntax. An unknown constant gives an `Error` in the call, as in PHP.
 - The default value of a property must be a literal.
+
+## Aliases
+
+`m.alias(alias, name)` adds a second name for a function. Add the function first. The attributes before `alias` are only for the second name:
+
+```blood
+m.function("demo_new(string text): string", run)
+m.alias("#[Deprecated] demo_old", "demo_new")
+```
+
+`m.class_alias(alias, name)` adds a second name for a class, an interface or an enum, as `class_alias` in PHP:
+
+```blood
+m.class_alias("Demo\\OldName", "Demo\\NewName")
+```
+
+The first name is the new alias. This is the other order than in `class_alias` of PHP. If your extension has a function with the name of the alias, or PHP has a class with it, PHP does not start. If PHP has a function with that name, PHP shows a warning and continues without your extension.
