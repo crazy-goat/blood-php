@@ -708,7 +708,8 @@ priv fn write_object(ex: u64, class: u64, object: u64, header: u64, from: Object
     for i in 0..from.items.len() {
         let mask = get_u32(properties, i * PROPERTY_SIZE + PROPERTY_MASK)
         // PHP checks the class of an object itself, and changes an int for a float.
-        let types = (if mask & TYPE_NAME != 0 { mask | MAY_BE_OBJECT } else { mask }) | (if mask & MAY_BE_DOUBLE != 0 { MAY_BE_LONG } else { 0u32 })
+        // A property without a type accepts each value.
+        let types = if mask == 0u32 { MAY_BE_ANY } else { (if mask & TYPE_NAME != 0 { mask | MAY_BE_OBJECT } else { mask }) | (if mask & MAY_BE_DOUBLE != 0 { MAY_BE_LONG } else { 0u32 }) }
         if from.changed[i] && value_mask_of(from.items[i]) & types == 0 {
             let name = property_name(properties + i * PROPERTY_SIZE)
             throw_error("${function_name(ex)}(): The extension set property $$${name} to a value of a wrong type")
@@ -875,6 +876,8 @@ priv fn read_arg(ex: u64, slot: u64, info: u64, num: u32, strict: bool, direct: 
     let arg = std.ffi.Ptr.from_raw<u8>(zval)
     let t = get_u8(zval, ZVAL_TYPE)
     let classes = get_u64(info, ARG_CLASSES)
+    // A parameter without a type accepts each value.
+    if mask == 0u32 && classes == 0 { mask = MAY_BE_ANY }
     let accepted = mask & (1u32 << t.to_u32()) != 0 || t == IS_OBJECT && object_fits(ex, get_u64(zval, 0), mask, classes)
     if t == IS_NULL && !accepted && !strict && null_becomes_scalar(mask) {
         let .Some(value) = null_arg(ex, info, mask, num) else { return .None }

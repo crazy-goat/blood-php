@@ -1,16 +1,37 @@
 namespace types
 
-/// Aliases, for tests/names.php.
+/// Aliases and members without a type, for tests/names.php.
 fn names(mut m: php.Module) {
     m.function("Types\\twice(int value = 1): int") { args => .Int(args.int(0) * 2) }
     m.alias("types_double", "Types\\twice")
     m.alias("#[Deprecated] types_old_twice", "\\Types\\TWICE")
     // A function after the aliases still runs.
     m.function("Types\\half(int value): int") { args => .Int(args.int(0) / 2) }
+    m.function("Types\\untyped(first, $$second = 'x', &$$third = null, ...rest): string", untyped)
 
     m.class("Types\\Labeled") { c =>
         c.method("level(): int") { _this, _args => .Int(1) }
     }
+    m.class("Types\\Faulty") { c =>
+        c.extends("Exception")
+        c.property("protected message = 'Unknown error'")
+        c.property("protected code = 42")
+    }
+    m.class("Types\\Untyped_") { c =>
+        c.property("value")
+        c.property("public $$list = []")
+        c.static_property("count = 1")
+        c.method("put(value): void") { this, args =>
+            if args.items[0] is .Int(n) { this.set(0, .Int(n)) } else { this.set(0, .Str(std.bytes.of_str("other"))) }
+            .Null
+        }
+    }
     m.class_alias("Types\\OldLabeled", "Types\\Labeled")
     m.class_alias("types_old_level", "Types\\Level")
+}
+
+fn untyped(mut args: php.Args) -> php.Value {
+    let out = "${args.len()}"
+    if args.len() > 2 { args.set(2, .Int(7)) }
+    .Str(std.bytes.of_str(out))
 }

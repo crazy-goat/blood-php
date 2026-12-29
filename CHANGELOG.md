@@ -4,6 +4,7 @@
 
 ### Added
 
+- A parameter or a property can have no type, such as `demo_dump(value)`. A child of `Exception` can have its own default `message` and `code`.
 - `m.alias` and `m.class_alias` add a second name for a function or a class.
 - `m.once { o => ... }` adds constants, plain settings and `phpinfo()` lines only when PHP loads the extension. Calls do not build these values again.
 - `php.warning`, `php.notice` and `php.deprecated` show a message as a function of PHP does.

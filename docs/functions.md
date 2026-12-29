@@ -15,6 +15,7 @@ repeat(string text, int times = 2): string
 - The name of a function can have a namespace: `"Demo\\repeat(string text): string"`.
 - Put optional parameters after the required ones.
 - A parameter can be [by reference](#references) or [variadic](#variadic-parameters).
+- A parameter can have no type, for example `"demo_dump(value)"`. It accepts each value, and reflection shows no type.
 
 If a signature is wrong, PHP does not start. It shows the signature and the problem:
 

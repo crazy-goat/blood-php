@@ -33,6 +33,8 @@ You describe a property as in PHP, without `$`: `"private ?string label = null"`
 - Change a property with `this.set(0, value)`.
 - A property without a default value has no value at first. Use `this.is_set(0)` before you read it.
 
+A property can have no type, for example `"protected message = 'Unknown error'"`. It accepts each value, and its default value is `null` if you give none. A `readonly` property must have a type. So a child of `Exception` can have its own default `message` and `code`.
+
 From PHP 8.4, a property can be `final`, and can have a stricter visibility for a write: `"private(set) int count = 0"` or `"protected private(set) int count = 0"`. A static property can be `final` from PHP 8.4, and can have a stricter visibility for a write from PHP 8.5. An older PHP does not start, and shows which version it needs. See [One source for all versions](php-versions.md#one-source-for-all-versions).
 
 A `readonly` property gets its value one time, usually in the constructor: `"readonly string name"`. If a method sets it again, PHP throws `Error`.
@@ -116,4 +118,3 @@ fn http_error_status(mut this: php.Object, mut _args: php.Args) -> php.Value { .
 
 - A class does not allow dynamic properties, except a child of `stdClass`.
 - If a child class in PHP code adds a `get` hook to a property (PHP 8.4), `this` cannot read it, and PHP gets an `Error`. The reason is that `this` has a copy, and PHP runs a hook only when code reads the property. In a class that PHP code can extend in this way, use `this.read(i)`. It runs the hook and gives a copy of the value, or `.None` after an exception. The method needs `php.Php` then. In a direct method, a string or an array is a `Ref`. After `this.set(i, value)`, `this.read(i)` gives this value and runs no hook.
-- All properties have a type. So a child of `Exception` cannot declare `message` or `code` again, because they have no type there.
