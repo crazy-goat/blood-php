@@ -2,9 +2,16 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-29
+
 ### Added
 
 - `this.read(i)` reads a property that has a `get` hook in a child class in PHP code (PHP 8.4).
+
+### Changed
+
+- `build.sh` uses the link-time optimization of Blood. A callback for each element of an array takes up to 28 % less time.
+- `build.sh` stops if the extension has no function `get_module`.
 
 ## [0.1.0] - 2026-12-29
 

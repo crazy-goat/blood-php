@@ -22,7 +22,16 @@ link() {
     fi
 }
 
-if [ "$2" = link ]; then link; exit; fi
+# A linker that cannot read the output of a different Clang gives an empty extension with no error.
+exports() {
+    if [ "$(uname)" = Darwin ]; then nm -gU "$out/$package.so"; else nm -D --defined-only "$out/$package.so"; fi | grep -q 'get_module$'
+}
+
+if [ "$2" = link ]; then
+    link
+    exports || fail "$out/$package.so has no function get_module"
+    exit
+fi
 if [ -n "$2" ]; then
     php=${2%-zts}
     if [ "$php" = "$2" ]; then threads=nts; else threads=zts; fi
@@ -46,8 +55,13 @@ esac
 
 cat "$lib/versions/$php.blood.in" "$lib/threads/$threads.blood.in" > "$lib/php_version.blood"
 if [ -z "$target" ]; then
-    blood build "$package" --emit staticlib -o "$out/lib$package.a"
-    link
+    blood build "$package" --emit staticlib --lto full -o "$out/lib$package.a"
+    if ! link || ! exports; then
+        echo "build.sh: the linker cannot use the link-time optimization of this Clang; building without it" >&2
+        blood build "$package" --emit staticlib -o "$out/lib$package.a"
+        link
+        exports || fail "$out/$package.so has no function get_module"
+    fi
 else
-    blood build "$package" --emit staticlib --target "$target" -o "$out/lib$package.a"
+    blood build "$package" --emit staticlib --lto full --target "$target" -o "$out/lib$package.a"
 fi
