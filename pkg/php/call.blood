@@ -96,6 +96,9 @@ pub service Php {
     /// The box with the Blood value of the resource, or 0 after an exception.
     fn resource(_r: Ref, _name: str) -> u64 { no_php() }
     fn use_resource(_r: Ref, _used: bool) { let _ = no_php() }
+    /// The box of the shared value, or 0 after an exception.
+    fn claim_shared(_name: str) -> u64 { no_php() }
+    fn release_shared(_raw: u64) { let _ = no_php() }
     fn close_resource(_r: Ref) -> bool {
         let _ = no_php()
         false
@@ -460,6 +463,10 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
         Runtime.close_resource(std.ffi.Ptr.from_raw<u8>(r.value))
         true
     }
+
+    fn claim_shared(name: str) -> u64 { claim_shared(name) }
+
+    fn release_shared(raw: u64) { release_shared(raw) }
 
     fn caught() -> Option<Ref> {
         let frame = current_call()

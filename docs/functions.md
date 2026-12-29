@@ -38,7 +38,7 @@ Fatal error: The extension did not start: "demo_repeat(strin text): string": the
 | `void` | | `.Null` | |
 | `never` | | an error | |
 
-Arguments have numbers from 0. Write a number as a decimal number. Constants of your module and expressions cannot be default values.
+Arguments have numbers from 0. Write a literal number as a decimal number. For other default values, see [Constants as default values](#constants-as-default-values).
 
 As in PHP, an `.Int` result is also a valid `float`. A `callable` result can be each value that PHP accepts as callable, for example `.Str` with a function name.
 
@@ -119,3 +119,17 @@ m.function("demo_sum(int ...numbers): int", sum)
 `args.len()` is the number of all arguments. A variadic parameter can also be by reference: `mixed &...vars`.
 
 If PHP code uses unknown names, for example `demo_sum(1, extra: 2)`, these arguments are in the array `args.named`. PHP checks their types too.
+
+## Constants as default values
+
+A default value can also be a constant, a case of an enum, an array with elements or a simple expression, as in PHP:
+
+```blood
+m.function("demo_list(int $$order = SORT_ASC, array $$keys = ['id'], Demo\\Level $$level = Demo\\Level::Low): array", list)
+```
+
+- Write the full name of a class or a constant. The text has no namespace and no `use`.
+- A method can use `self::NAME`.
+- These are not possible: a function call, `new`, `static::`, `? :`, `<=>`, `->`, `X['a']` and `...` in an array.
+- PHP calculates the value in each call. The start of the extension only checks the syntax. An unknown constant gives an `Error` in the call, as in PHP.
+- The default value of a property must be a literal.

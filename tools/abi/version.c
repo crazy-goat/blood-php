@@ -26,6 +26,8 @@ SAME(offsetof(zend_module_entry, info_func), 80);
 SAME(offsetof(zend_module_entry, request_startup_func), 64);
 SAME(offsetof(zend_module_entry, request_shutdown_func), 72);
 SAME(offsetof(zend_module_entry, globals_size), 96);
+SAME(offsetof(zend_module_entry, globals_ctor), 112);
+SAME(offsetof(zend_module_entry, globals_dtor), 120);
 #ifdef ZTS
 SAME(offsetof(zend_module_entry, globals_id_ptr), 104);
 SAME(sizeof(ts_rsrc_id), 4);

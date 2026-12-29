@@ -1,0 +1,97 @@
+namespace types
+
+/// For tests/shared.php.
+struct Table { items: Vec<str> }
+
+/// The same layout with a different name.
+struct OtherTable { items: Vec<str> }
+
+fn shared_values(mut m: php.Module) needs { php.Php } {
+    m.shared<Table>("table") { => new_table() }
+    m.shared<i64>("number") { => 7 }
+    m.shared<i64>("inner") { => 1 }
+    m.shared<i64>("outer") { => traps_inside() }
+    m.function("Types\\shared_inner(): int") { _args =>
+        let .Some(n) = php.with_shared<i64, i64>("inner") { (mut n: i64) -> i64 => n } else { return .Thrown }
+        .Int(n)
+    }
+    m.function("Types\\shared_outer(): int") { _args =>
+        // The value "number" is in use before the trap, and in the same call.
+        let .Some(n) = php.with_shared<i64, i64>("number") { (mut n: i64) -> i64 =>
+            let _ = php.with_shared<i64, i64>("outer") { (mut o: i64) -> i64 => o }
+            n
+        } else { return .Thrown }
+        .Int(n)
+    }
+    m.function("Types\\shared_add(string item): string", shared_add)
+    m.function("Types\\shared_number(): int", shared_number)
+    m.function("Types\\shared_trap(): void", shared_trap)
+    m.function("Types\\shared_nested(callable f): string", shared_nested)
+    m.function("Types\\shared_wrong(int kind): void", shared_wrong)
+}
+
+/// The function `shared_start` of the test gives the first item, or makes the value fail.
+fn new_table() -> Table needs { php.Php } {
+    let first = "new"
+    if php.call("function_exists", [text("shared_start")]) is .Some(.Bool(true)) {
+        if php.call("shared_start", []) is .Some(value) { first = text_of(value.bytes()) }
+    }
+    assert first != "trap"
+    let items = Vec.new<str>()
+    items.push(first)
+    Table { items }
+}
+
+fn shared_add(mut args: php.Args) -> php.Value needs { php.Php } {
+    let item = text_of(args.bytes(0))
+    let .Some(all) = php.with_shared<Table, str>("table") { (mut t: Table) -> str =>
+        t.items.push(item.clone())
+        std.text.join(t.items, " ")
+    } else { return .Thrown }
+    .Str(std.bytes.of_str(all))
+}
+
+fn shared_number(mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(n) = php.with_shared<i64, i64>("number") { (mut n: i64) -> i64 =>
+        n += 1
+        n
+    } else { return .Thrown }
+    .Int(n)
+}
+
+fn shared_trap(mut _args: php.Args) -> php.Value needs { php.Php } {
+    let _ = php.with_shared<Table, u64>("table") { (mut t: Table) -> u64 =>
+        t.items.push("half")
+        assert false
+        0
+    }
+    .Null
+}
+
+/// Calls `f` while it uses the value.
+fn shared_nested(mut args: php.Args) -> php.Value needs { php.Php } {
+    let f = args.items[0].callable()
+    let .Some(all) = php.with_shared<Table, str>("table") { (mut t: Table) -> str =>
+        let _ = f.call([])
+        std.text.join(t.items, " ")
+    } else { return .Thrown }
+    .Str(std.bytes.of_str(all))
+}
+
+fn shared_wrong(mut args: php.Args) -> php.Value needs { php.Php } {
+    let kind = args.int(0)
+    if kind == 0 { let _ = php.with_shared<OtherTable, u64>("table") { (mut t: OtherTable) -> u64 => t.items.len() } }
+    if kind == 1 { let _ = php.with_shared<Vec<str>, u64>("number") { (mut v: Vec<str>) -> u64 => v.len() } }
+    if kind == 2 { let _ = php.with_shared<i64, i64>("none") { (mut n: i64) -> i64 => n } }
+    .Null
+}
+
+/// Starts a value with a trap while it uses a different one.
+fn traps_inside() -> i64 needs { php.Php } {
+    let _ = php.with_shared<i64, i64>("inner") { (mut n: i64) -> i64 =>
+        n += 1
+        assert n == 0
+        n
+    }
+    0
+}
