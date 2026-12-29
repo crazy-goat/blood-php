@@ -256,6 +256,10 @@ priv fn Module.add(mut m: Module, signature: str, direct: bool, run: (mut Args) 
     match read_signature(signature, true, 0u32) {
         .Ok(s) => {
             if function_problem(s.attributes, s.name, s.result) is .Some(problem) { m.fail(signature, problem) }
+            // PHP does not load the extension for this, but continues.
+            for other in m.functions {
+                if std.text.eq_ignore_ascii_case(other.name, s.name) { m.fail(signature, "the extension already has this function") }
+            }
             m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain, direct, access: function_flags(s.attributes), attributes: s.attributes })
         }
         .Err(problem) => m.fail(signature, problem),
@@ -347,7 +351,7 @@ pub fn Module.constant(mut m: Module, name: str, move value: Data) {
     if m.task.running { return }
     if !is_constant(value) { m.fail(name, "a constant must be null, a bool, a number, a string or an array of them") }
     match read_constant(name) {
-        .Ok(read) => m.constants.push(Constant { name: read.name, value, attributes: read.attributes }),
+        .Ok(read) => m.push_constant(name, Constant { name: read.name, value, attributes: read.attributes }),
         .Err(problem) => m.fail(name, problem),
     }
 }
@@ -358,4 +362,11 @@ test "once runs its block only at the start" {
     assert m.constants.len() == 1
     m.task.running = true
     m.once { _o => assert false }
+}
+
+priv fn Module.push_constant(mut m: Module, written: str, move constant: Constant) {
+    for other in m.constants {
+        if same_constant(other.name, constant.name) { m.fail(written, "the extension already has this constant") }
+    }
+    m.constants.push(constant)
 }

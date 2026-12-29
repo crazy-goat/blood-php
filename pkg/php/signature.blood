@@ -25,6 +25,9 @@ fn read_constant(text: str) -> Result<Named, str> {
     .Ok(Named { name, access: 0u32, attributes })
 }
 
+/// PHP ignores the case of the namespace of a constant, but not of its name.
+fn same_constant(a: str, b: str) -> bool { std.text.eq_ignore_ascii_case(a, b) && last_part(a) == last_part(b) }
+
 /// PHP code cannot declare a class or a constant with these names, and can use one only with a backslash before it.
 /// PHP does not check this for an extension.
 const KEYWORDS: str = " abstract and array as break callable case catch class clone const continue declare default do echo else elseif empty enddeclare endfor endforeach endif endswitch endwhile eval exit die extends final finally fn for foreach function global goto if implements include include_once instanceof insteadof interface isset list match namespace new or print private protected public readonly require require_once return static switch throw trait try unset use var while xor yield __halt_compiler __class__ __dir__ __file__ __function__ __line__ __method__ __namespace__ __property__ __trait__ "

@@ -65,6 +65,7 @@ priv fn Reader.flags(mut r: Reader) -> Option<i64> {
     r.expect(58u8, "\"::\" is missing after Attribute")
     let flags = target_of(r.word())
     if flags is .None { r.fail("the class Attribute has no such constant") }
+    if flags is .Some(bits) && target_problem(bits) is .Some(problem) { r.fail(problem) }
     let out = if flags is .Some(bits) { bits.to_i64() } else { 0 }
     if r.take(124u8) {
         if r.flags() is .Some(more) { out = out | more } else { r.fail("a constant of Attribute is missing after \"|\"") }
@@ -72,10 +73,15 @@ priv fn Reader.flags(mut r: Reader) -> Option<i64> {
     .Some(out)
 }
 
+/// Only TARGET_CONSTANT can be 0: PHP has it from version 8.5.
+priv fn target_problem(bits: u32) -> Option<str> {
+    if bits == 0u32 { return .Some("Attribute::TARGET_CONSTANT needs PHP 8.5") }
+    .None
+}
+
 priv fn target_of(name: str) -> Option<u32> {
     let names = ["TARGET_CLASS", "TARGET_FUNCTION", "TARGET_METHOD", "TARGET_PROPERTY", "TARGET_CLASS_CONSTANT", "TARGET_PARAMETER"]
     for i in 0..names.len() { if names[i] == name { return .Some(1u32 << i.to_u32()) } }
-    // PHP has this target from version 8.5.
     if name == "TARGET_CONSTANT" { return .Some(TARGET_CONSTANT) }
     if name == "TARGET_ALL" { return .Some(TARGET_REPEATABLE - 1u32) }
     if name == "IS_REPEATABLE" { return .Some(TARGET_REPEATABLE) }
@@ -329,6 +335,17 @@ priv fn attribute_problem_of(text: str) -> str {
         .Ok(_) => "none",
         .Err(problem) => problem,
     }
+}
+
+test "Attribute::TARGET_CONSTANT before PHP 8.5" {
+    let .Some(problem) = target_problem(0u32) else {
+        assert false
+        return
+    }
+    assert problem == "Attribute::TARGET_CONSTANT needs PHP 8.5"
+    assert target_problem(64u32) is .None
+    let found = attribute_problem_of("#[A(Attribute::TARGET_CONSTANT)] X")
+    assert found == if PHP_VERSION < 80500u32 { "Attribute::TARGET_CONSTANT needs PHP 8.5" } else { "none" }
 }
 
 test "attributes" {

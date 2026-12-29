@@ -45,6 +45,19 @@ m.on_request_start() { => php.set_state("started", .Bool(true)) }
 - Text that `on_request_start` or `on_request_end` prints goes to the browser, before or after the page. This breaks JSON and downloads, so write messages to a log.
 - If the code traps or an exception stays, PHP shows a warning and continues.
 - A signal such as `SIGKILL` stops the process without `on_request_end` and `on_end`.
+- `exit` in `on_request_start` does not stop the page. PHP removes the `exit` without a message and runs the page.
+
+Do not refuse a request in `on_request_start`, for example for a check of access. Do the check in PHP code that runs before each page. Set [`auto_prepend_file`](https://www.php.net/manual/en/ini.core.php#ini.auto-prepend-file) in `php.ini` to a file such as this one, where `demo_allowed` is a function of your extension:
+
+```php
+<?php
+if (!demo_allowed()) {
+    http_response_code(403);
+    exit;
+}
+```
+
+`exit` in this file stops the request before the page. A `.user.ini` or `.htaccess` file can change the setting, unless the server configuration sets it with `php_admin_value`.
 
 ## Keep a Blood value for the life of the process
 

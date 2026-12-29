@@ -53,6 +53,19 @@ foreach (['exit(3);' => 3, 'throw new Exception("lost");' => 255, 'ini_set("memo
     check([str_starts_with($out, 'request start 1'), str_ends_with($out, "request end 2\nstatus $status")], [true, true], "$code gives $out");
 }
 
+// `exit` in on_request_start does not stop the page (docs/state.md). Before PHP 8.4, `exit` is not a function, so the hook fails with a message.
+$out = $run('exit', 'echo "page\n";');
+$end = PHP_VERSION_ID >= 80400 ? "request end 2\nstatus 0" : "\nstatus 0";
+check(str_contains($out, "page\n") && str_ends_with($out, $end), true, "exit in a hook: $out");
+// The safe way: `exit` in auto_prepend_file stops the request before the page.
+$guard = tempnam(getenv('OUT') . '/test', 'guard');
+$page = tempnam(getenv('OUT') . '/test', 'page');
+file_put_contents($guard, '<?php if (Types\state("requests") === 1) { echo "refused"; exit(3); }');
+file_put_contents($page, '<?php echo "page";');
+exec(escapeshellarg(PHP_BINARY) . ' -n -d ' . escapeshellarg('extension=' . getenv('EXTENSION')) . ' -d blood_types.hooks=error_log -d log_errors=0 -d ' . escapeshellarg("auto_prepend_file=$guard") . ' ' . escapeshellarg($page) . ' 2>/dev/null', $lines, $status);
+check([implode("\n", $lines), $status], ['refused', 3], 'exit in auto_prepend_file');
+unlink($guard); unlink($page);
+
 // A trap and an exception show a message, and the process continues.
 $out = $run('trap', 'echo "page\n";');
 foreach (['on_start failed: Blood trap: assertion_failed in types:types.process_hook', 'on_request_start failed: Blood trap: assertion_failed in types:types.request_hook', "\npage\n", 'on_request_end failed: Blood trap', 'on_end failed: Blood trap', "\nstatus 0"] as $part) check(str_contains("\n$out", $part), true, "trap: $part in $out");

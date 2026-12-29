@@ -2,21 +2,27 @@
 # Runs the tests on all supported PHP versions, NTS and ZTS, in the PHP images from tools/php-image.sh.
 #   tests/matrix.sh                    all versions
 #   tests/matrix.sh 8.3-nts 8.4-zts    only these variants
+#   tests/matrix.sh 8.4-nts-alpine     on Alpine Linux (musl)
 # It needs Docker. Blood builds the libraries here; the container links and tests them.
 set -e
 cd "$(dirname "$0")/.."
 rm -f out/matrix-failed
 tags=${*:-8.2-nts 8.2-zts 8.3-nts 8.3-zts 8.4-nts 8.4-zts 8.5-nts 8.5-zts 8.6-nts 8.6-zts}
 case "$(docker version --format '{{.Server.Arch}}')" in
-    arm64) target=linux-arm64 ;;
-    amd64) target=linux-x86_64 ;;
+    arm64) arch=arm64 ;;
+    amd64) arch=x86_64 ;;
     *) echo "Unknown Docker processor" >&2; exit 1 ;;
 esac
 # Blood uses one build folder, so the builds run one after the other.
 for tag in $tags; do
     mkdir -p "out/$tag"
     tools/php-image.sh "$tag" > "out/$tag/image"
-    for p in hello money search types; do OUT=out/$tag sh pkg/php/build.sh $p "${tag%-nts}" "$target" > /dev/null; done
+    case "$tag" in
+        *-alpine) target=linux-musl-$arch ;;
+        *) target=linux-$arch ;;
+    esac
+    version=${tag%-alpine}
+    for p in hello money search types; do OUT=out/$tag sh pkg/php/build.sh $p "${version%-nts}" "$target" > /dev/null; done
 done
 for tag in $tags; do
     (

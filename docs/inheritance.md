@@ -99,4 +99,4 @@ PHP must start the extension of a parent or an interface first. Tell PHP about i
 m.depends("spl")
 ```
 
-Then the order in `php.ini` is not important. If the extension is missing, PHP shows a warning and continues without your extension.
+Then the order in `php.ini` is not important. If the extension is missing, PHP shows a warning and does not start your extension. Its classes, constants and settings do not exist. PHP keeps its functions, so `function_exists` gives `true`, but each call throws `Error` with the message "The extension NAME did not start".

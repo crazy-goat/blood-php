@@ -184,9 +184,11 @@ const E_CORE_WARNING: i32 = 32
 /// Before the zend_function_entry table: for a class, its Property records, their number and their
 /// Default records, and the position of the class. For the module, its Class records and their number, then its Constant records
 /// and their number.
-const HEADER_SIZE: u64 = 88
+const HEADER_SIZE: u64 = 96
 const HEADER_SHARED: u64 = 80
 const HEADER_RESOURCES: u64 = 72
+/// Only in the header of the module: 1 after PHP started the extension.
+const HEADER_STARTED: u64 = 88
 const HEADER_COUNT: u64 = 8
 const HEADER_DEFAULTS: u64 = 16
 const HEADER_CLASS: u64 = 24
@@ -581,6 +583,11 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     let class = get_u64(func, FUNC_SCOPE)
     let functions = if class == 0 { get_u64(get_u64(func, FUNC_MODULE), MODULE_FUNCTIONS) } else { get_u64(class, CLASS_FUNCTIONS) }
     let header = functions - HEADER_SIZE
+    // PHP keeps the functions if a required extension is missing, but not the classes, constants and settings.
+    if class == 0 && get_u64(header, HEADER_STARTED) == 0 {
+        throw_error("The extension ${c_text(get_u64(get_u64(func, FUNC_MODULE), 32))} did not start")
+        return 1
+    }
     let count = function_count(functions)
     let i = function_index(functions, count, get_u64(func, FUNC_NAME))
     let entry = functions + i * FUNCTION_SIZE
@@ -1488,6 +1495,7 @@ fn register_entry(number: i32) -> i32 {
         if get_u64(header, HEADER_HOOKS) & HOOK_START != 0 && enter(CALL_HOOK, HOOK_START) == 0 {
             report_hook(c_text(get_u64(module_with_number(number), 32)), "on_start")
         }
+        set_u64(header, HEADER_STARTED, 1)
         1
     }
 }

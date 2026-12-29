@@ -58,6 +58,27 @@ jobs:
       - if: failure()
         run: tail -n 50 out/*/log.txt
 
+  # All tests on Alpine Linux, which has musl and not glibc.
+  alpine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/blood.sh" https://blood-lang.org/install.sh
+          sh "$RUNNER_TEMP/blood.sh" --version "$BLOOD_VERSION"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: tests/matrix.sh 8.4-nts-alpine
+      - if: failure()
+        run: tail -n 50 out/*/log.txt
+
   # The matrix has no PHP-FPM and no documentation tests. These jobs use the PHP of the runner image.
   # Each part is a job of its own, so that the jobs run at the same time.
   fpm-docs:
@@ -87,13 +108,13 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: ${{ matrix.command }}
         env:
-          IMAGES: 8.4-cli 8.2-fpm 8.6-nts 8.6-zts
+          IMAGES: 8.4-cli 8.2-fpm 8.6-nts 8.6-zts 8.4-cli-alpine
       - if: failure() && matrix.part == 'fpm'
         run: tail -n 50 out/test/*.txt
 
   ci-ok:
     if: always()
-    needs: [lint, linux, fpm-docs]
+    needs: [lint, linux, alpine, fpm-docs]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:

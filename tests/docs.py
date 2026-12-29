@@ -425,6 +425,14 @@ for line, cause in (
     ),
 ):
     broken_starts[line] = cause
+# PHP does not refuse these clearly: it removes all methods, continues without the extension, or only warns.
+broken_starts['m.class("Bad") { c =>\n c.method("m(): int", add)\n c.method("M(): int", add)\n }'] = (
+    'class Bad: "M(): int": the class already has this method'
+)
+broken_starts['m.function("bad_f(): int", double)\n    m.function("BAD_F(): int", double)'] = (
+    '"BAD_F(): int": the extension already has this function'
+)
+broken_starts['m.constant("Bad\\\\A", .Null)\n    m.constant("bad\\\\A", .Null)'] = '"bad\\A": the extension already has this constant'
 test = r"""
 echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
@@ -492,6 +500,10 @@ try:
     got = subprocess.run(php, check=True, capture_output=True, text=True).stdout
     broken_class = 'fn broken(mut c: php.Class) { c.method("n()", add) }\n'
     version = int(subprocess.run([php[0], "-n", "-r", "echo PHP_VERSION_ID;"], check=True, capture_output=True, text=True).stdout)
+    # PHP has the target of an attribute for a global constant from version 8.5.
+    if version < 80500:
+        line = 'm.class("#[Attribute(Attribute::TARGET_CONSTANT)] Bad") { _c => }'
+        broken_starts[line] = '"#[Attribute(Attribute::TARGET_CONSTANT)] Bad": Attribute::TARGET_CONSTANT needs PHP 8.5'
     for line, cause in broken_starts.items():
         # PHP 8.2 has no types for constants.
         if version < 80300 and cause.endswith("has a type that the parent does not allow"):
@@ -529,6 +541,11 @@ try:
     start = subprocess.run(php, capture_output=True, text=True)
     if 'because required module "missing" is not loaded' not in start.stdout + start.stderr:
         sys.exit(f"FAIL  missing extension: status {start.returncode}\n{start.stdout}{start.stderr}")
+    # PHP keeps the functions. A call must not run them.
+    call = "try { demo_repeat('a'); } catch (Error $e) { echo $e->getMessage(); }"
+    start = subprocess.run([*php[:-1], call], capture_output=True, text=True)
+    if start.returncode != 0 or not re.search(r"The extension \S+ did not start$", start.stdout):
+        sys.exit(f"FAIL  call without a required extension: status {start.returncode}\n{start.stdout}{start.stderr}")
     # PHP keeps its own constant, and the attribute must not go to it.
     with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
         f.write("\n".join([head, added, '    m.constant("#[Demo\\\\Mark] E_ALL", .Int(1))\n', *parts[2:]]))
