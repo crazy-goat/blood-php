@@ -37,6 +37,14 @@ check('anonymous class', $made::DEFAULT_LEVEL, Level::Low);
 if (!PHP_ZTS) {
     $made = eval('return new class extends \Types\Labeled implements \Types\HasLevel { const X = self::DEFAULT_LEVEL; const Y = self::LEVEL; };');
     check('constants of an anonymous class', [$made::X, $made::Y], [Level::Low, Level::High]);
+    // PHP closes this stream after the end of the request in the extension.
+    class LateStream {
+        public $context;
+        function stream_open() { return true; }
+        function stream_close() { new class extends Labeled { const X = self::DEFAULT_LEVEL; }; }
+    }
+    stream_wrapper_register('late', 'LateStream');
+    $GLOBALS['late'] = fopen('late://x', 'r');
     check('the parent after it', [Labeled::DEFAULT_LEVEL, HasLevel::LEVEL], [Level::Low, Level::High]);
 }
 $name = 'Eval' . random_int(0, PHP_INT_MAX);
