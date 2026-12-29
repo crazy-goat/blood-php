@@ -31,10 +31,11 @@ On 28 December 2026, this test passed on Linux x86-64 with PHP 8.2 NTS, 8.4 NTS 
 - `calls` compares callbacks and calls from Blood with the same calls in PHP. It also ends requests in the middle of a call.
 - `handlers` checks errors in operators, comparisons and casts, child classes, and the memory.
 - `tests/run.sh` runs all tests three times: without the JIT compiler of PHP, with `opcache.jit=tracing` and with `opcache.jit=function`. The names of the tests with the JIT compiler start with `jit-`. If PHP has no JIT compiler, `tests/run.sh` skips them. Some tests start a second PHP process with `tests/child.php`. This process has the same options for the JIT compiler.
+- `fibers` checks that no fiber can change during a call, and that a trap in a fiber goes to the correct call.
 - `attributes` compares the reflection of attributes with the same code in PHP, and checks the effects of the attributes of PHP.
 - `resources` compares resources with the same resources in C. `resource_values` checks their Blood values: one use at a time, errors, the end of the request, and that the memory does not grow.
 - `streams` compares a protocol for files in memory with the same class in PHP code.
-- `native` checks Blood values in objects, also with fibers, `clone` and errors, and that the memory does not grow.
+- `native` checks Blood values in objects, also with `clone` and errors, and that the memory does not grow.
 - `state` checks the values of a request, and the code at the start and the end, in separate processes.
 - `intersections` compares intersection types, `parent` and `object|iterable` with the same types in PHP.
 - `modern` compares constants with types and arrays, `private(set)`, `final` properties and abstract static methods with the same classes in PHP.

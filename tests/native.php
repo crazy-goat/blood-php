@@ -46,12 +46,8 @@ starts(fn() => $e->each(fn() => $e->text()), 'Error: Types\Document::text(): Blo
 check(error(fn() => $e->each(fn() => Types\count_words($e))), 'Error: A different call uses the native value of the object', 'second use in a function');
 check(error(fn() => $e->add($e)), 'Error: A different call uses the native value of the object', 'the same object two times');
 check([$e->text(), $e->each(fn() => $e->id())], ['x a b c d', 7], 'the value is still there');
-$run = function () { $d = new Document('1 2 3'); $d->each(function ($w) { Fiber::suspend($w); }); return $d->text(); };
-$fibers = [new Fiber($run), new Fiber($run)]; $order = [];
-foreach ($fibers as $f) $order[] = $f->start();
-for ($i = 0; $i < 3; $i++) foreach ($fibers as $f) $order[] = $f->resume();
-check([$order, $fibers[0]->getReturn(), $fibers[1]->getReturn()], [['1', '1', '2', '2', '3', '3', null, null], '1 2 3', '1 2 3'], 'fibers');
-$f = new Fiber($run); $f->start(); unset($f); gc_collect_cycles();
+$run = function () { $d = new Document('1 2 3'); $e = error(fn() => $d->each(function ($w) { Fiber::suspend($w); })); return [$e, $d->text()]; };
+$f = new Fiber($run); $f->start(); check($f->getReturn(), ['FiberError: Cannot switch fibers in current execution context', '1 2 3'], 'fiber');
 // The object goes away while a method uses it.
 $t = new Document('t u'); check([$t->each(function () { $GLOBALS['t'] = null; gc_collect_cycles(); }), $t], [7, null], 'unset in a callback');
 

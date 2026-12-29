@@ -194,7 +194,7 @@ priv fn call_handler(record: u64, function: u64, code: i64, left: u64, right: u6
     set_u64(block, BLOCK_RECORD, record)
     set_u64(block, BLOCK_MASK, mask.to_u64())
     set_u64(globals, GLOBALS_CALL, block)
-    if Runtime.describe(CALL_HANDLER, block) == 0 {
+    if enter(CALL_HANDLER, block) == 0 {
         throw_error("${function_name(block)}(): Blood ${c_text(Runtime.trap_message().raw())}")
     }
     let out = std.ffi.Ptr.from_raw<Zval>(block + BLOCK_RESULT).read()

@@ -151,7 +151,7 @@ fn change_setting(entry: std.ffi.Ptr<u8>, value: Option<std.ffi.Ptr<u8>>, change
         set_u64(at, 0, check - 1)
         set_u64(at, CHECK_KIND, kind)
         set_u64(at, CHECK_VALUE, text.raw())
-        if Runtime.describe(CALL_CHECK, at) == 0 {
+        if enter(CALL_CHECK, at) == 0 {
             let format = c_format("The check of the setting ${std.text.from_utf8_lossy(string_bytes(get_u64(entry.raw(), 0)).view_of())} failed: Blood ${c_text(Runtime.trap_message().raw())}")
             Runtime.report(E_WARNING, format.view_of())
         }
@@ -193,7 +193,7 @@ fn setting_data(text: u64, kind: u8) -> Data needs { Runtime, std.Unsafe } {
 fn shutdown_entry(_type: i32, number: i32) -> i32 {
     provide { Runtime, std.Unsafe } {
         // PHP already removed the module from its list, so this does not check HEADER_HOOKS.
-        if Runtime.describe(CALL_HOOK, HOOK_END) == 0 { report_hook("PHP extension", "on_end") }
+        if enter(CALL_HOOK, HOOK_END) == 0 { report_hook("PHP extension", "on_end") }
         Runtime.remove_settings(number)
     }
     0

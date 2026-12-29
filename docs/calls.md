@@ -36,6 +36,12 @@ PHP checks the callback before your function runs. For a wrong callback, it thro
 
 A callable is valid until your function ends.
 
+### Fibers
+
+A fiber can call your extension. But PHP code that your extension calls cannot start, resume or suspend a fiber. PHP then throws a `FiberError`: "Cannot switch fibers in current execution context". This is also true for operators, hooks and all other code of the extension.
+
+The reason is the way that Blood ends a call after a [trap](errors.md#traps). It goes to the call that started last. With a different fiber, this can be the wrong call.
+
 ## PHP functions
 
 `php.call` calls a function or a static method by its name:

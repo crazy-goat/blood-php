@@ -2,9 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- PHP code that a Blood function calls cannot start, resume or suspend a fiber. PHP throws a `FiberError`.
+
 ### Fixed
 
 - `!` on an object with operators in a constant expression, such as a default value of a parameter, does not crash PHP.
+- A trap in Blood code does not crash PHP if a different fiber waits in a call to the extension.
 
 ## [0.1.1] - 2026-12-29
 
