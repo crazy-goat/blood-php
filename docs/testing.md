@@ -22,9 +22,20 @@ python3 tests/fpm/run.py /path/to/php-fpm out/long load-opcache 2000000
 
 The last number is the number of requests. The test first sends a quarter of this number to warm up.
 
-On 28 December 2026, this test passed on Linux x86-64 with PHP 8.2 NTS, 8.4 NTS and 8.6 ZTS. Each run had 2.5 million requests and 4 workers. No answer was wrong, no worker stopped, and the memory of the workers did not grow.
+On 29 December 2026, before version 0.2.0, this test passed with opcache on Linux x86-64 with PHP 8.2 NTS, 8.4 NTS and 8.6 ZTS. Each run had 625,000 requests and 4 workers. No answer was wrong, no worker stopped, and the memory of the workers did not grow. For version 0.1.0, the same versions passed with 2.5 million requests, but only PHP 8.6 had opcache.
 
-The runs with PHP 8.2 and 8.4 had no opcache, because the test did not load it at that time. Only the run with PHP 8.6 had opcache. Now the test stops if opcache is not in the requested state.
+## A test for wrong memory access
+
+Before a release, run the tests of `types` under [valgrind](https://valgrind.org/):
+
+```bash
+USE_ZEND_ALLOC=0 ZEND_DONT_UNLOAD_MODULES=1 PHP_FLAGS="-d pcre.jit=0" OUT=out EXTENSION=$PWD/out/types.so TYPES_EXTENSION=$PWD/out/types.so \
+    valgrind --trace-children=yes --leak-check=no php -n -d pcre.jit=0 -d extension=$PWD/out/types.so tests/calls.php
+```
+
+PHP does not use its own memory manager in this test. So the checks of `memory_limit` and of the process memory fail, and a test stops there. Remove `exit(1)` from a copy of the test to run all of it, and look only at the errors of valgrind.
+
+On 29 December 2026, valgrind found no error in the tests of `types` with PHP 8.4 NTS on Linux x86-64. This run had no JIT compiler and no opcache.
 
 ## What the tests compare
 
