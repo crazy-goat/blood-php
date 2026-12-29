@@ -36,6 +36,8 @@ PHP checks the callback before your function runs. For a wrong callback, it thro
 
 A callable is valid until your function ends.
 
+For `"Class::method"` and `["Class", "method"]` with a public static method, the extension looks for the method one time. Then these calls take about the same time as calls of a closure. For each other callable, PHP checks it in each call.
+
 ### Fibers
 
 A fiber can call your extension. But PHP code that your extension calls cannot start, resume or suspend a fiber. PHP then throws a `FiberError`: "Cannot switch fibers in current execution context". This is also true for operators, hooks and all other code of the extension.
