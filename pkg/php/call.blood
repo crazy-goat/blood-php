@@ -115,6 +115,10 @@ pub service Php {
         let _ = no_php()
         false
     }
+    fn called_class() -> str {
+        let _ = no_php()
+        ""
+    }
     fn new_ref() -> Ref {
         let _ = no_php()
         Ref { value: 0, type_: 0, own: false }
@@ -145,6 +149,10 @@ pub fn deprecated(message: str) -> bool needs { Php } { Php.report(E_DEPRECATED,
 /// call `exit`. Then it gives false, and your function must return `.Thrown`.
 /// Use it while PHP calls your function, or in `on_request_start` and `on_request_end`.
 pub fn write(bytes: [u8]) -> bool needs { Php } { Php.write(bytes) }
+
+/// The class for `static::` in PHP. In a static method, this is the class that PHP code used, which can be a
+/// child class. In a normal method, it is the class of the object. A function has no class, so it traps.
+pub fn called_class() -> str needs { Php } { Php.called_class() }
 
 /// Calls the function. Gives `.None` if PHP threw an exception. Then return `.Thrown`.
 pub fn Callable.call(c: Callable, move args: Vec<Data>) -> Option<Data> needs { Php } {
@@ -482,6 +490,12 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
         if has_exception() { return false }
         if bytes.len() > 0 { let _ = Runtime.write_output(bytes, std.ffi.CSize.from_u64(bytes.len())) }
         !has_exception()
+    }
+
+    fn called_class() -> str {
+        let frame = current_call()
+        assert get_u64(get_u64(frame, CALL_FUNC), FUNC_SCOPE) != 0 // php: a function has no called class
+        class_name(called_scope(frame))
     }
 
     fn new_ref() -> Ref { own_ref(Runtime.new_array(8).raw(), current_call()) }

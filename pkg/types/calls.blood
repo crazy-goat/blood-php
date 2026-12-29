@@ -16,7 +16,9 @@ fn calls(mut m: php.Module) needs { php.Php } {
     m.function("Types\\trap_after(callable f): int", trap_after)
     m.function("types_report(int level, string text): bool", report)
     m.function("Types\\write(string ...parts): void", write)
+    m.function("Types\\called_class(): string", called)
     m.class("Types\\Caller", caller)
+    m.class("Types\\Maker", maker)
 }
 
 fn map(mut args: php.Args) -> php.Value needs { php.Php } {
@@ -42,6 +44,20 @@ fn write(mut args: php.Args) -> php.Value needs { php.Php } {
     }
     .Null
 }
+
+fn called(mut _args: php.Args) -> php.Value needs { php.Php } { .Str(std.bytes.of_str(php.called_class())) }
+
+fn maker(mut c: php.Class) needs { php.Php } {
+    c.static_method("make(): static", make)
+    c.method("name(): string", name)
+}
+
+fn make(mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(object) = php.new_object(php.called_class(), []) else { return .Thrown }
+    .Ref(object)
+}
+
+fn name(mut _this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } { called(mut args) }
 
 /// The arguments after the first one.
 fn rest(args: php.Args) -> Vec<php.Data> {

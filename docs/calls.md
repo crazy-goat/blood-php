@@ -148,3 +148,29 @@ A callback of `ob_start` can throw or call `exit`. Then `php.write` gives false.
 If the client disconnects, PHP ends the request inside `php.write`, as after a fatal error. See [The end of a request](#the-end-of-a-request).
 
 Use `php.write` while PHP calls your function, or in `on_request_start` and `on_request_end`. In `on_start` there is no request, so it traps.
+
+## The called class
+
+`php.called_class()` gives the class for `static::` in PHP. In a static method, this is the class that PHP code used, which can be a child class. In a normal method, it is the class of the object:
+
+```blood
+fn maker(mut c: php.Class) needs { php.Php } {
+    c.static_method("make(): static", make_self)
+}
+
+fn make_self(mut _args: php.Args) -> php.Value needs { php.Php } {
+    let .Some(object) = php.new_object(php.called_class(), []) else { return .Thrown }
+    .Ref(object)
+}
+```
+
+```blood
+m.class("Demo\\Maker", maker)
+```
+
+```php
+class Label extends Demo\Maker {}
+echo get_class(Label::make()); // Label
+```
+
+A function has no class, so `php.called_class()` traps there.

@@ -894,14 +894,19 @@ priv fn strict_caller(ex: u64) -> bool needs { std.Unsafe } {
     func != 0 && get_u32(func, FUNC_FLAGS) & ACC_STRICT_TYPES != 0
 }
 
+/// The class for `static::` in a call to a method. A static method has no object, but its class.
+fn called_scope(ex: u64) -> u64 needs { std.Unsafe } {
+    let this = get_u64(ex, CALL_THIS)
+    if get_u8(ex, CALL_THIS + ZVAL_TYPE) == IS_OBJECT { get_u64(this, OBJECT_CLASS) } else { this }
+}
+
 /// Whether the type with the bits `mask` and the text of class names at `classes` accepts the object.
 priv fn object_fits(ex: u64, object: u64, mask: u32, classes: u64) -> bool needs { Runtime, std.Unsafe } {
     let class = get_u64(object, OBJECT_CLASS)
     let own = get_u64(get_u64(ex, CALL_FUNC), FUNC_SCOPE)
     if mask & MAY_BE_STATIC != 0 && own != 0 {
         // The class in the call, which can be a child of `own`. A static method has no object.
-        let this = get_u64(ex, CALL_THIS)
-        if is_a(class, if get_u8(ex, CALL_THIS + ZVAL_TYPE) == IS_OBJECT { get_u64(this, OBJECT_CLASS) } else { this }) { return true }
+        if is_a(class, called_scope(ex)) { return true }
     }
     if classes == 0 { return false }
     let start = classes

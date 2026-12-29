@@ -133,6 +133,14 @@ $run = function () {
 $run(); $before = memory_get_usage(); $run();
 if (memory_get_usage() - $before > 1000) fail('memory', memory_get_usage() - $before, 0);
 
+// The class for `static::`.
+class Child extends Types\Maker { static function viaParent(): object { return parent::make(); } }
+$anonymous = new class extends Types\Maker {};
+same('called class', array_map('get_class', [Types\Maker::make(), Child::make(), Child::viaParent(), call_user_func([Child::class, 'make']), $anonymous::make()]),
+    [Types\Maker::class, Child::class, Child::class, Child::class, get_class($anonymous)]);
+same('called class of an object', [(new Child)->name(), $anonymous->name()], [Child::class, get_class($anonymous)]);
+same('no called class', str_starts_with(attempt(fn() => Types\called_class()), 'Error: Types\called_class(): Blood '), true);
+
 // Output goes through the output buffers, with zero bytes and wrong UTF-8.
 ob_start(); Types\write("a\0b", '', "\xff\xfe"); same('write', ob_get_clean(), "a\0b\xff\xfe");
 ob_start(); ob_start(fn($s) => "<$s>", 1); Types\write('x', 'y'); ob_end_flush(); same('write with a callback', ob_get_clean(), '<x><y><>');
