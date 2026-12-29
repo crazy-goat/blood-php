@@ -1,6 +1,6 @@
 <?php
-require_once __DIR__ . '/child.php';
 // Constants with types and arrays, `private(set)`, `final` properties and abstract static methods. The same classes in PHP must give the same results.
+require_once __DIR__ . '/child.php';
 require __DIR__ . '/rss.php';
 function check(mixed $got, mixed $want, string $what): void { if ($got !== $want) { echo "FAIL $what\ngot:  "; var_dump($got); echo 'want: '; var_dump($want); exit(1); } }
 $nested = ["a\0ż" => ['a', 'b', ''], 12 => 0.5, -3 => true, 13 => null, '' => 'ż', 'list' => [[], 'deep' => ['a', 'b', '']], 40 => 1];

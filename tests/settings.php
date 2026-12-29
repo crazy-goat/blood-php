@@ -1,6 +1,6 @@
 <?php
-require_once __DIR__ . '/child.php';
 // Settings and phpinfo(). The output must be the same as for the extension in C.
+require_once __DIR__ . '/child.php';
 $names = array_keys(ini_get_all('blood_types'));
 print_r(ini_get_all('blood_types'));
 foreach ($names as $name) {

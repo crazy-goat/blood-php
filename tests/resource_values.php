@@ -1,6 +1,6 @@
 <?php
-require_once __DIR__ . '/child.php';
 // The Blood values of resources. Each value has 100 KB that are not zero, so a leak is visible in the memory of the process.
+require_once __DIR__ . '/child.php';
 require __DIR__ . '/rss.php';
 use function Types\{ends, ended, text_open, text_counted, text_read, text_close, text_call, text_trap, text_wrong, text_unknown, text_keep, text_any};
 function check(mixed $got, mixed $want, string $what): void { if ($got !== $want) { echo "FAIL $what\ngot:  "; var_dump($got); echo 'want: '; var_dump($want); exit(1); } }
