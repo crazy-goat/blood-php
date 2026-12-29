@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-29
+
 ### Added
 
 - A parameter or a property can have no type, such as `demo_dump(value)`. A child of `Exception` can have its own default `message` and `code`.
