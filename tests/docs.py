@@ -500,6 +500,10 @@ try:
     got = subprocess.run(php, check=True, capture_output=True, text=True).stdout
     broken_class = 'fn broken(mut c: php.Class) { c.method("n()", add) }\n'
     version = int(subprocess.run([php[0], "-n", "-r", "echo PHP_VERSION_ID;"], check=True, capture_output=True, text=True).stdout)
+    # PHP has the target of an attribute for a global constant from version 8.5.
+    if version < 80500:
+        line = 'm.class("#[Attribute(Attribute::TARGET_CONSTANT)] Bad") { _c => }'
+        broken_starts[line] = '"#[Attribute(Attribute::TARGET_CONSTANT)] Bad": Attribute::TARGET_CONSTANT needs PHP 8.5'
     for line, cause in broken_starts.items():
         # PHP 8.2 has no types for constants.
         if version < 80300 and cause.endswith("has a type that the parent does not allow"):
