@@ -29,6 +29,11 @@ check([shared_number(), shared_number()], [8, 9], 'a second value');
 check(str_starts_with(error(fn() => shared_trap()), 'Types\shared_trap(): Blood trap: assertion_failed'), true, 'trap');
 check([shared_add('c'), shared_number()], ['new c', 10], 'a new value after a trap; other values stay');
 
+// `make` of a value uses a different value, and traps there. Both are free again, and "number" is not lost.
+$number = shared_number();
+for ($i = 0; $i < 3; $i++) check(str_starts_with(error(fn() => Types\shared_outer()), 'The shared value outer: Blood trap: assertion_failed'), true, 'trap in make');
+check([Types\shared_inner(), shared_number()], [1, $number + 1], 'after a trap in make');
+
 $inner = '';
 check(shared_nested(function () use (&$inner) { $inner = error(fn() => shared_add('d')); shared_number(); }), 'new c', 'nested use');
 check($inner, 'A different call uses the shared value', 'nested use of the same value');
@@ -41,7 +46,7 @@ check(shared_add('f'), 'new c e f', 'the value stays after an exception');
 check(error(fn() => shared_wrong(0)), 'The shared value table has a different type', 'a type with the same layout');
 check(error(fn() => shared_wrong(1)), 'The shared value number has a different type', 'a different type');
 check(error(fn() => shared_wrong(2)), 'The extension has no shared value none', 'unknown name');
-check([shared_add('g'), shared_number()], ['new c e f g', 12], 'the values stay after type errors');
+check([shared_add('g'), shared_number()], ['new c e f g', 14], 'the values stay after type errors');
 
 // Requests in one process.
 $socket = stream_socket_server('tcp://127.0.0.1:0');

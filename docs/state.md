@@ -67,7 +67,7 @@ m.function("demo_color_count(): int", color_count)
 ```
 
 - `m.shared<Table>(name, make)` adds a value of the type `Table`. An extension can have 32 shared values.
-- `make` runs at the first `with_shared`, not when PHP starts. PHP-FPM makes its workers with `fork` after the start, so each worker makes its own value. Connections and threads are safe to start in `make`.
+- `make` runs at the first `with_shared`, not when PHP starts. PHP-FPM makes its workers with `fork` after the start, so each worker makes its own value, and `make` can open a connection. **Exception:** if the script of `opcache.preload` uses the value, all workers get a copy of the same value. Do not use a value with a connection in that script.
 - `php.with_shared<Table, R>(name) { ... }` runs code with the value, without a copy. Write the type of the value and of the result, as in the example. It gives `.None` after an exception.
 - In a thread-safe PHP (ZTS), each thread has its own value.
 - Only one call can use the value at a time. If your code calls PHP in `with_shared`, and PHP needs the same value, the second `with_shared` throws an `Error`.

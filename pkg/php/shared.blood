@@ -1,8 +1,8 @@
 namespace php
 
 // Blood values that stay for the life of the process, or of the thread with ZTS. Each value is in a box of Blood.
-// The globals of the module have a slot for each name. The value is made at its first use, so PHP-FPM makes it
-// after its `fork`.
+// The globals of the module have a slot for each name. The value is made at its first use. In PHP-FPM, this
+// is after the `fork`, except with `opcache.preload`.
 
 /// A shared value, for example `m.shared<Table>("table") { => load_table() }`. `make` runs at the first use of the
 /// value in each process, or in each thread with ZTS. It can call PHP. Use the value with `php.with_shared`.
@@ -108,11 +108,17 @@ fn claim_shared(name: str) -> u64 needs { Runtime, Threads, std.Unsafe } {
         throw_error(SHARED_BUSY)
         return 0
     }
+    let slots = shared_slots(module)
+    let used = used_by(slots, frame)
     set_u64(slot, SHARED_USER, frame)
     if get_u64(slot, 0) == 0 || user == SHARED_LOST {
         set_u64(slot, SHARED_POSITION, position)
         if enter(CALL_SHARED, slot) == 0 {
-            lose_slot(slot)
+            // Also the values that `make` used when it stopped, but not the values from before.
+            for i in 0..SHARED_MAX {
+                let at = slots + i * SHARED_SLOT
+                if get_u64(at, SHARED_USER) == frame && used & 1 << i == 0 { lose_slot(at) }
+            }
             throw_error("The shared value $name: Blood ${c_text(Runtime.trap_message().raw())}")
             return 0
         }
@@ -124,6 +130,15 @@ fn claim_shared(name: str) -> u64 needs { Runtime, Threads, std.Unsafe } {
         }
     }
     get_u64(slot, 0)
+}
+
+/// One bit for each slot that the call `frame` uses.
+priv fn used_by(slots: u64, frame: u64) -> u64 needs { std.Unsafe } {
+    let out: u64 = 0
+    for i in 0..SHARED_MAX {
+        if get_u64(slots + i * SHARED_SLOT, SHARED_USER) == frame { out |= 1 << i }
+    }
+    out
 }
 
 fn release_shared(raw: u64) needs { Threads, std.Unsafe } {

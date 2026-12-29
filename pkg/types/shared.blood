@@ -9,6 +9,20 @@ struct OtherTable { items: Vec<str> }
 fn shared_values(mut m: php.Module) needs { php.Php } {
     m.shared<Table>("table") { => new_table() }
     m.shared<i64>("number") { => 7 }
+    m.shared<i64>("inner") { => 1 }
+    m.shared<i64>("outer") { => traps_inside() }
+    m.function("Types\\shared_inner(): int") { _args =>
+        let .Some(n) = php.with_shared<i64, i64>("inner") { (mut n: i64) -> i64 => n } else { return .Thrown }
+        .Int(n)
+    }
+    m.function("Types\\shared_outer(): int") { _args =>
+        // The value "number" is in use before the trap, and in the same call.
+        let .Some(n) = php.with_shared<i64, i64>("number") { (mut n: i64) -> i64 =>
+            let _ = php.with_shared<i64, i64>("outer") { (mut o: i64) -> i64 => o }
+            n
+        } else { return .Thrown }
+        .Int(n)
+    }
     m.function("Types\\shared_add(string item): string", shared_add)
     m.function("Types\\shared_number(): int", shared_number)
     m.function("Types\\shared_trap(): void", shared_trap)
@@ -70,4 +84,14 @@ fn shared_wrong(mut args: php.Args) -> php.Value needs { php.Php } {
     if kind == 1 { let _ = php.with_shared<Vec<str>, u64>("number") { (mut v: Vec<str>) -> u64 => v.len() } }
     if kind == 2 { let _ = php.with_shared<i64, i64>("none") { (mut n: i64) -> i64 => n } }
     .Null
+}
+
+/// Starts a value with a trap while it uses a different one.
+fn traps_inside() -> i64 needs { php.Php } {
+    let _ = php.with_shared<i64, i64>("inner") { (mut n: i64) -> i64 =>
+        n += 1
+        assert n == 0
+        n
+    }
+    0
 }
