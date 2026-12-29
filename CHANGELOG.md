@@ -20,6 +20,7 @@
 - Two methods, functions or global constants with the same name stop the start of PHP with a message. Before, the class had no methods, or PHP only showed a warning.
 - If a required extension is missing, a call of a function of your extension throws `Error`. Before, the function ran without the classes, constants and settings.
 - `Attribute::TARGET_CONSTANT` stops the start of PHP before PHP 8.5 with a message. Before, it gave the value 0.
+- The documentation says that `exit` in `on_request_start` does not stop the page.
 - `!` on an object with operators in a constant expression, such as a default value of a parameter, does not crash PHP.
 - A trap in Blood code does not crash PHP if a different fiber waits in a call to the extension.
 - `tests/run.sh` stops if a test of `blood test` fails.

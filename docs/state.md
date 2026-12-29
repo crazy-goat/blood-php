@@ -76,3 +76,17 @@ m.function("demo_color_count(): int", color_count)
 - Do not keep a `php.Ref` or a `php.Callable` in the value. They are valid only until your function ends.
 - The memory of the value does not count for `memory_limit`.
 - Use `with_shared` only while PHP calls your function, or in `on_request_start` and `on_request_end`.
+
+- `exit` in `on_request_start` does not stop the page. PHP removes the `exit` without a message and runs the page.
+
+Do not refuse a request in `on_request_start`, for example for a check of access. Do the check in PHP code that runs before each page. Set [`auto_prepend_file`](https://www.php.net/manual/en/ini.core.php#ini.auto-prepend-file) in `php.ini` to a file such as this one, where `demo_allowed` is a function of your extension:
+
+```php
+<?php
+if (!demo_allowed()) {
+    http_response_code(403);
+    exit;
+}
+```
+
+`exit` in this file stops the request before the page. A `.user.ini` or `.htaccess` file can change the setting, unless the server configuration sets it with `php_admin_value`.
