@@ -82,7 +82,7 @@ You need these programs:
 `describe` runs for each call, but then the package runs only the function that PHP calls. Because of this:
 
 - Add the same functions in the same order each time.
-- Do not do slow work in `describe`. Each function and class costs about 2 ns for each call on an Apple silicon Mac.
+- Do not do slow work in `describe`. Each function costs about 1 ns for each call on an Apple silicon Mac. A signature that you build with string interpolation costs much more.
 - Put constants in a [`m.once` block](constants.md). It runs only when PHP loads the extension.
 
 ## Use your own workspace

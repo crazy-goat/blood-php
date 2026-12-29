@@ -243,16 +243,28 @@ pub fn Once.setting(mut o: Once, name: str, move default: Data) { o.module.setti
 pub fn Once.info(mut o: Once, name: str, value: str) { o.module.info(name, value) }
 
 /// Adds a function. `signature` is as in PHP: "repeat(string text, int times = 2): string".
-pub fn Module.function(mut m: Module, signature: str, run: (mut Args) -> Value) { m.add(signature, false, run) }
-
-/// The same, but strings and arrays stay in PHP: `run` gets a `Ref` for them. Use it for large values.
-pub fn Module.direct_function(mut m: Module, signature: str, run: (mut Args) -> Value) { m.add(signature, true, run) }
-
-priv fn Module.add(mut m: Module, signature: str, direct: bool, run: (mut Args) -> Value) {
+///
+/// During a call, this and the other functions that `describe` uses often only count. Keep their work at the
+/// start in a different function, else each call pays for its large stack frame.
+pub fn Module.function(mut m: Module, signature: str, run: (mut Args) -> Value) {
     if m.task.running {
         if m.task.class == 0 && m.task.here() { m.task.result = .Some(run(mut m.task.args)) }
         return
     }
+    m.add(signature, false)
+}
+
+/// The same, but strings and arrays stay in PHP: `run` gets a `Ref` for them. Use it for large values.
+pub fn Module.direct_function(mut m: Module, signature: str, run: (mut Args) -> Value) {
+    if m.task.running {
+        if m.task.class == 0 && m.task.here() { m.task.result = .Some(run(mut m.task.args)) }
+        return
+    }
+    m.add(signature, true)
+}
+
+@cold
+priv fn Module.add(mut m: Module, signature: str, direct: bool) {
     match read_signature(signature, true, 0u32) {
         .Ok(s) => {
             if function_problem(s.attributes, s.name, s.result) is .Some(problem) { m.fail(signature, problem) }
@@ -277,14 +289,19 @@ fn problem_text(signature: str, problem: str) -> str { "\"$signature\": $problem
 /// `describe` adds its constants, properties and methods.
 pub fn Module.class(mut m: Module, name: str, describe: (mut Class) -> ()) {
     if m.task.running {
-        if !m.task.in_class() || !m.task.here() { return }
-        let c = new_class(name, 0u32, std.mem.replace(mut m.task, no_task()))
-        c.task.left = c.task.function
-        describe(mut c)
-        m.task = std.mem.replace(mut c.task, no_task())
+        if m.task.in_class() && m.task.here() { m.run_class(name, describe) }
         return
     }
     m.add_class(name, .Class, ACC_FINAL | ACC_ABSTRACT | ACC_READONLY, [], describe)
+}
+
+/// Runs the block of the class that has the method that PHP calls.
+@cold
+priv fn Module.run_class(mut m: Module, name: str, describe: (mut Class) -> ()) {
+    let c = new_class(name, 0u32, std.mem.replace(mut m.task, no_task()))
+    c.task.left = c.task.function
+    describe(mut c)
+    m.task = std.mem.replace(mut c.task, no_task())
 }
 
 /// Adds an interface. `describe` adds its constants and its methods, with `abstract_method`.
@@ -303,6 +320,11 @@ pub fn Module.add_enum(mut m: Module, signature: str, describe: (mut Class) -> (
         m.class(signature, describe)
         return
     }
+    m.read_new_enum(signature, describe)
+}
+
+@cold
+priv fn Module.read_new_enum(mut m: Module, signature: str, describe: (mut Class) -> ()) {
     match read_enum(signature) {
         .Ok(read) => {
             let backing = read.access
@@ -315,6 +337,7 @@ pub fn Module.add_enum(mut m: Module, signature: str, describe: (mut Class) -> (
     }
 }
 
+@cold
 priv fn Module.add_class(mut m: Module, name: str, kind: ClassKind, allowed: u32, move attributes: Vec<Attribute>, describe: (mut Class) -> ()) {
     match read_name(name, true, allowed) {
         .Ok(read) => {
@@ -338,17 +361,22 @@ priv fn Module.add_class(mut m: Module, name: str, kind: ClassKind, allowed: u32
 /// Adds an exception class without its own methods. `parent` is an exception class of PHP, such as
 /// "RuntimeException", or one that `describe` added before.
 pub fn Module.exception(mut m: Module, name: str, parent: str) {
-    if parent == "" { m.fail(name, "an exception class must have a parent") }
     if m.task.running {
         if m.task.in_class() { let _ = m.task.here() }
         return
     }
+    if parent == "" { m.fail(name, "an exception class must have a parent") }
     m.add_class(name, .Exception, ACC_FINAL | ACC_ABSTRACT, []) { c => c.extends(parent) }
 }
 
 /// Adds a global constant. Write a namespace as "Name\\CONSTANT". The value can be an array.
 pub fn Module.constant(mut m: Module, name: str, move value: Data) {
     if m.task.running { return }
+    m.add_constant(name, value)
+}
+
+@cold
+priv fn Module.add_constant(mut m: Module, name: str, move value: Data) {
     if !is_constant(value) { m.fail(name, "a constant must be null, a bool, a number, a string or an array of them") }
     match read_constant(name) {
         .Ok(read) => m.push_constant(name, Constant { name: read.name, value, attributes: read.attributes }),

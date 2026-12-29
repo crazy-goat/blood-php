@@ -15,6 +15,7 @@
 ### Changed
 
 - PHP code that a Blood function calls cannot start, resume or suspend a fiber. PHP throws a `FiberError`.
+- Calls are faster in an extension with many functions, methods and classes. With 100 functions, a call takes about half of the time.
 
 ### Fixed
 

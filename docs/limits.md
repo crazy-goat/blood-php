@@ -16,14 +16,21 @@ A call to an extension in Blood costs more than a call to an extension in C, bec
 
 | Extension | One call |
 | --- | --- |
-| 1 function | about 85 ns |
-| 3 functions and an array constant with 1000 elements, in `m.once` | about 100 ns |
-| 100 functions and 50 string constants, in `m.once` | about 285 ns |
+| 1 function | about 115 ns |
+| 3 functions and an array constant with 1000 elements, in `m.once` | about 115 ns |
+| 100 functions and 50 string constants, in `m.once` | about 195 ns for the first function, 240 ns for the last one |
 | 1 function and 100 string constants, outside `m.once` | about 1040 ns |
-| 1 function and an array constant with 1000 elements, outside `m.once` | about 28000 ns |
+| 1 function and an array constant with 1000 elements, outside `m.once` | about 6500 ns |
 
-Put [constants](constants.md) in a `m.once` block. Then they cost nothing during a call. A function or a class costs about 2 ns for each call. A signature that you build with string interpolation costs much more.
+Put [constants](constants.md) in a `m.once` block. Then they cost nothing during a call. A function that PHP does not call costs about 1 ns for each call, and a class costs less than 1 ns. A signature that you build with string interpolation costs much more, because `describe` builds it for each call:
 
-An operator, a comparison, a cast and a request hook also run `describe`. In the test extension `types`, which has many functions and classes, a call takes about 3.2 µs, a comparison about 3.4 µs, and an operator that makes a new object about 7 µs.
+```blood
+// Fast: a call only counts this function.
+m.function("twice(int value): int", twice)
+// Slow: each call of each function of the extension builds this text.
+m.function("$prefix(int value): int", twice)
+```
+
+An operator, a comparison, a cast and a request hook also run `describe`. In the test extension `types`, which has many functions, classes and built signatures, a call takes about 3.2 µs, a comparison about 3.1 µs, and an operator that makes a new object about 6.4 µs.
 
 Use an extension for work that takes much longer than the call itself.

@@ -274,31 +274,39 @@ priv fn Class.check_type(mut c: Class, member: str, classes: str) -> str {
 /// Adds a method, for example "add(int times = 1): int" or "private __construct(int start = 0)". It is public
 /// without a visibility, and can be `final`.
 /// `run` of a constructor returns `.Null`, or an error.
-pub fn Class.method(mut c: Class, signature: str, run: (mut Object, mut Args) -> Value) { c.add_method(signature, false, run) }
-
-/// The same, but strings and arrays stay in PHP, also in the properties of the object: `run` gets a `Ref` for them.
-pub fn Class.direct_method(mut c: Class, signature: str, run: (mut Object, mut Args) -> Value) { c.add_method(signature, true, run) }
-
-priv fn Class.add_method(mut c: Class, signature: str, direct: bool, run: (mut Object, mut Args) -> Value) {
+pub fn Class.method(mut c: Class, signature: str, run: (mut Object, mut Args) -> Value) {
     if c.task.running {
         if c.task.here() { c.task.result = .Some(run(mut c.task.object, mut c.task.args)) }
         return
     }
-    c.add(signature, .Method, direct)
+    c.add(signature, .Method, false)
+}
+
+/// The same, but strings and arrays stay in PHP, also in the properties of the object: `run` gets a `Ref` for them.
+pub fn Class.direct_method(mut c: Class, signature: str, run: (mut Object, mut Args) -> Value) {
+    if c.task.running {
+        if c.task.here() { c.task.result = .Some(run(mut c.task.object, mut c.task.args)) }
+        return
+    }
+    c.add(signature, .Method, true)
 }
 
 /// Adds a method without an object. Do not write `static`.
-pub fn Class.static_method(mut c: Class, signature: str, run: (mut Args) -> Value) { c.add_static_method(signature, false, run) }
-
-/// The same, but strings and arrays stay in PHP: `run` gets a `Ref` for them.
-pub fn Class.direct_static_method(mut c: Class, signature: str, run: (mut Args) -> Value) { c.add_static_method(signature, true, run) }
-
-priv fn Class.add_static_method(mut c: Class, signature: str, direct: bool, run: (mut Args) -> Value) {
+pub fn Class.static_method(mut c: Class, signature: str, run: (mut Args) -> Value) {
     if c.task.running {
         if c.task.here() { c.task.result = .Some(run(mut c.task.args)) }
         return
     }
-    c.add(signature, .Static, direct)
+    c.add(signature, .Static, false)
+}
+
+/// The same, but strings and arrays stay in PHP: `run` gets a `Ref` for them.
+pub fn Class.direct_static_method(mut c: Class, signature: str, run: (mut Args) -> Value) {
+    if c.task.running {
+        if c.task.here() { c.task.result = .Some(run(mut c.task.args)) }
+        return
+    }
+    c.add(signature, .Static, true)
 }
 
 /// Adds a method that a child class must have, for example "protected area(): float". The class must be
@@ -312,6 +320,7 @@ pub fn Class.abstract_method(mut c: Class, signature: str) {
     c.add(signature, .Abstract, false)
 }
 
+@cold
 priv fn Class.add(mut c: Class, signature: str, kind: Kind, direct: bool) {
     let allowed = VISIBILITY | ACC_FINAL
     if c.kind == .Interface {
