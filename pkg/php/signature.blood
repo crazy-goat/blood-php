@@ -398,7 +398,11 @@ priv fn Reader.expression(mut r: Reader, depth: u32) -> bool {
                 return false
             }
             r.constant_name(name)
-            if r.operator("::") { r.constant_name(r.word()) }
+            if r.operator("::") {
+                // PHP stops with a fatal error in the call.
+                if is_name(name, "static") { r.fail("a default value cannot use static::") }
+                r.constant_name(r.word())
+            }
             compound = true
         }
         let more = false
@@ -866,7 +870,7 @@ test "a wrong signature gives a problem" {
     assert problem_of("f(float a = 1.2.3): int") == "the number 1.2.3 is not correct"
     assert problem_of("f(array a = [1], array b = ['k' => X, [-1.5e-3]], int c = 1|2, int d = self::X ** 2): int") == "none"
     assert problem_of("f(Demo\\A a = \\Demo\\A::B, string b = 'a' . \"b\", int c = ~(E_ALL & 1) << 2): int") == "none"
-    for wrong in ["strlen('a')", "new A", "[1", "A::", "1 +", "(2", "A B"] {
+    for wrong in ["strlen('a')", "new A", "[1", "A::", "1 +", "(2", "A B", "static::X", "1 | STATIC::X"] {
         assert problem_of("f(mixed a = $wrong): int") != "none"
     }
     assert problem_of("f(int a = strlen('a')): int") == "the default value of a is not a constant expression"

@@ -130,6 +130,6 @@ m.function("demo_list(int $$order = SORT_ASC, array $$keys = ['id'], Demo\\Level
 
 - Write the full name of a class or a constant. The text has no namespace and no `use`.
 - A method can use `self::NAME`.
-- A function call and `new` are not possible.
+- These are not possible: a function call, `new`, `static::`, `? :`, `<=>`, `->`, `X['a']` and `...` in an array.
 - PHP calculates the value in each call. The start of the extension only checks the syntax. An unknown constant gives an `Error` in the call, as in PHP.
 - The default value of a property must be a literal.
