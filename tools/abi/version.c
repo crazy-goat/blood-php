@@ -10,6 +10,9 @@
 #define U64(name, value) printf("const %s: u64 = %zu\n", name, (size_t)(value))
 #define SAME(what, value) _Static_assert((what) == (value), #what)
 
+SAME(offsetof(zend_fcall_info_cache, function_handler), 0);
+SAME(offsetof(zend_fcall_info_cache, called_scope), 16);
+_Static_assert(sizeof(zend_fcall_info_cache) <= 40, "CALL_CACHE_SIZE");
 SAME(sizeof(zval), 16);
 SAME(offsetof(zval, value), 0);
 SAME(offsetof(zval, u1), 8);

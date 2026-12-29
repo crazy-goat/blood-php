@@ -61,6 +61,13 @@ foreach (['Test\Base::twice', '\test\BASE::TWICE', [Base::class, 'twice'], ['Tes
     same("static method $i", @Types\map($f, $list), @array_map($f, $list));
 }
 foreach (Derived::forms() as $i => $f) same("static method in a class $i", ...@Derived::map($f));
+// With `$this` of the class or a child, PHP uses the class of `$this` for `static::`.
+class Outer { function run($f) { return [Types\map($f, [1, 2]), array_map($f, [1, 2])]; } }
+class Inner extends Base { function run($f) { return [Types\map($f, [1, 2]), array_map($f, [1, 2])]; } }
+class Last extends Inner {}
+foreach (['Test\Base::who', [Base::class, 'who'], 'Test\Inner::who', [Last::class, 'who'], 'Test\Derived::who'] as $i => $f) {
+    foreach ([new Outer, new Inner, new Last] as $object) same("static method with \$this $i " . $object::class, ...$object->run($f));
+}
 $method = 'twice'; $class = Base::class;
 $pair = [&$class, &$method];
 class Step { static function one($x) { global $method; $method = 'two'; return "one$x"; } static function two($x) { global $class; $class = Derived::class; $GLOBALS['method'] = 'who'; return "two$x"; } }
