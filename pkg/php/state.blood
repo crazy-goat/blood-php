@@ -105,7 +105,7 @@ priv fn run_request_hook(module: u64, hook: u64, name: str) needs { Runtime, Thr
     let before = get_u64(globals, GLOBALS_CALL)
     set_u64(frame, CALL_PREVIOUS, before)
     set_u64(globals, GLOBALS_CALL, frame)
-    if Runtime.describe(CALL_HOOK, hook) == 0 { report_hook(c_text(get_u64(module, 32)), name) }
+    if enter(CALL_HOOK, hook) == 0 { report_hook(c_text(get_u64(module, 32)), name) }
     let held = get_u64(frame, CALL_HELD)
     if held != 0 {
         set_u64(frame, CALL_HELD, 0)

@@ -51,7 +51,7 @@ $o = new Odd(fn() => (string) (new Amount(1) + 2)); check($o . 'x', '#3', 'opera
 $o = new Odd(fn($l) => count(debug_backtrace())); check($o + 1 > 1, true, 'backtrace');
 $trace = null; $o = new Odd(function () use (&$trace) { $trace = array_map(fn($f) => ($f['class'] ?? '') . '|' . $f['function'], debug_backtrace()); return 1; }); $o + 1;
 check(in_array('Types\Odd|{operator}', $trace), true, 'name in the backtrace');
-$fiber = new Fiber(function () { return new Odd(fn() => Fiber::suspend('in')) + 1; }); check([$fiber->start(), $fiber->resume(8), $fiber->getReturn()], ['in', null, 8], 'fiber');
+$fiber = new Fiber(fn() => new Odd(fn() => Fiber::suspend('in')) + 1); check(error(fn() => $fiber->start()), 'FiberError: Cannot switch fibers in current execution context', 'fiber');
 $loop = new Odd(function () { $GLOBALS['loop'] = null; return 9; }); check([$loop + 1, $loop], [9, null], 'the operand goes away');
 // The operand goes away, and the code gives no result. Then PHP continues with the operand from before.
 // A read of $GLOBALS['g'] gives PHP a copy, and then the object does not go away. So this is a real variable.

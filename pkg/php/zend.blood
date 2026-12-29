@@ -433,6 +433,9 @@ pub extern service Runtime {
     fn entry() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.MutPtr<u8>) -> ()>;
     /// The entry function of the extension, which calls `run`. A trap stops there and gives 0.
     fn describe(call: u64, ret: u64) -> u64 = "php_ext_describe";
+    /// Until the unblock, PHP throws a `FiberError` for each start, resume and suspend of a fiber.
+    fn block_fibers() = "zend_fiber_switch_block";
+    fn unblock_fibers() = "zend_fiber_switch_unblock";
     @c_symbol("php_ext_startup")
     fn startup() -> std.ffi.CFn<fn(i32, i32) -> i32>;
     /// Returns 1, or 0 after a trap.
@@ -482,12 +485,22 @@ fn get_i64(base: u64, offset: u64) -> i64 needs { std.Unsafe } {
 
 // Calls from PHP
 
+/// Runs the entry function of the extension. Gives 0 after a trap.
+/// A trap goes to the entry that started last in this thread. With two fibers, that can be an entry on the stack of
+/// the other fiber, and a jump to it damages both. So no fiber can change while Blood code runs.
+fn enter(call: u64, ret: u64) -> u64 needs { Runtime } {
+    Runtime.block_fibers()
+    let done = Runtime.describe(call, ret)
+    Runtime.unblock_fibers()
+    done
+}
+
 /// PHP calls this for each function of the module.
 @c_fn("php_ext_call")
 fn call_entry(call: std.ffi.Ptr<u8>, ret: std.ffi.MutPtr<u8>) {
     provide { Runtime, std.Unsafe } {
         set_u64(call.raw(), CALL_HELD, 0)
-        if Runtime.describe(call.raw(), ret.raw()) == 0 {
+        if enter(call.raw(), ret.raw()) == 0 {
             let cause = c_text(Runtime.trap_message().raw())
             throw_error("${function_name(call.raw())}(): Blood $cause")
         }
@@ -1392,7 +1405,7 @@ fn register_entry(number: i32) -> i32 {
             complete_types(header + HEADER_SIZE, get_u64(compiler_globals(), GLOBALS_FUNCTIONS))
             add_function_attributes(header + HEADER_SIZE, get_u64(compiler_globals(), GLOBALS_FUNCTIONS))
         }
-        if get_u64(header, HEADER_HOOKS) & HOOK_START != 0 && Runtime.describe(CALL_HOOK, HOOK_START) == 0 {
+        if get_u64(header, HEADER_HOOKS) & HOOK_START != 0 && enter(CALL_HOOK, HOOK_START) == 0 {
             report_hook(c_text(get_u64(module_with_number(number), 32)), "on_start")
         }
         1

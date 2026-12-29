@@ -7,6 +7,7 @@
 - Windows and macOS on Intel are not supported.
 - The CI tests only Linux. Run `tests/run.sh` on macOS before a release.
 - PHP cannot interrupt a call to an extension. If a call continues for more than 2 seconds after `max_execution_time`, PHP stops the process. The setting `hard_timeout` changes these 2 seconds. This is also true for extensions in C.
+- PHP code that a Blood function calls cannot start, resume or suspend a [fiber](calls.md#fibers).
 - The memory that Blood uses does not count for `memory_limit`.
 
 ## Speed
