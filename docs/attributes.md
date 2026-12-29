@@ -46,7 +46,7 @@ echo $method->getAttributes(Demo\Route::class)[0]->newInstance()->path;   // /us
 
 ## Your own attribute class
 
-A class with `#[Attribute]` is an attribute. The argument gives the places where it is possible: `Attribute::TARGET_CLASS`, `TARGET_FUNCTION`, `TARGET_METHOD`, `TARGET_PROPERTY`, `TARGET_CLASS_CONSTANT`, `TARGET_PARAMETER`, `TARGET_CONSTANT` and `TARGET_ALL`. Join them with `|`. With `Attribute::IS_REPEATABLE`, one place can have the attribute more than one time.
+A class with `#[Attribute]` is an attribute. The argument gives the places where it is possible: `Attribute::TARGET_CLASS`, `TARGET_FUNCTION`, `TARGET_METHOD`, `TARGET_PROPERTY`, `TARGET_CLASS_CONSTANT`, `TARGET_PARAMETER`, `TARGET_CONSTANT` (only with PHP 8.5 and later) and `TARGET_ALL`. Join them with `|`. With `Attribute::IS_REPEATABLE`, one place can have the attribute more than one time.
 
 PHP checks these places when it compiles the PHP code. For an attribute class in PHP code, it checks them only in `newInstance()`.
 
