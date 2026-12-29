@@ -345,8 +345,10 @@ pub struct Object {
     /// False for a property that has no value yet.
     ready: Vec<bool>
     changed: Vec<bool>
-    /// True if a child class in PHP code has a hook for a read of the property.
-    hooked: Vec<bool>
+    /// The name of the property if a child class in PHP code has a hook for its read, or "".
+    hooked: Vec<str>
+    /// Whether a string or an array stays in PHP, as a `Ref`.
+    direct: bool
     itself: Ref
     /// Address of the box with the Blood value of the object, or 0.
     native: u64
@@ -355,7 +357,7 @@ pub struct Object {
 /// An object for tests, with `items` as its properties.
 pub fn object(move items: Vec<Data>) -> Object {
     let n = items.len()
-    Object { items, ready: Vec.filled<bool>(n, true), changed: Vec.filled<bool>(n, false), hooked: Vec.filled<bool>(n, false), itself: Ref { value: 0, type_: 0, own: false }, native: 0 }
+    Object { items, ready: Vec.filled<bool>(n, true), changed: Vec.filled<bool>(n, false), hooked: Vec.filled<str>(n, ""), direct: false, itself: Ref { value: 0, type_: 0, own: false }, native: 0 }
 }
 
 /// The object in PHP memory. It has the current properties, and not the copies. Use it to give `$this`
@@ -369,15 +371,22 @@ pub fn Object.call_parent(o: Object, name: str, move args: Vec<Data>) -> Option<
 
 /// Whether property `i` has a value. A property without a default value has none before the first `set`.
 pub fn Object.is_set(o: Object, i: u64) -> bool {
-    assert !o.hooked[i] // php: a child class has a hook for a read of the property; use this.object().property
+    assert o.hooked[i].len() == 0 // php: a child class has a hook for a read of the property; use this.read
     o.ready[i]
 }
 
 /// Property `i`. This traps if the property has no value.
 pub fn Object.get(o: Object, i: u64) -> view Data {
-    assert !o.hooked[i] // php: a child class has a hook for a read of the property; use this.object().property
+    assert o.hooked[i].len() == 0 // php: a child class has a hook for a read of the property; use this.read
     assert o.ready[i]
     o.items[i]
+}
+
+/// A copy of property `i`. If a child class in PHP code has a hook for a read of the property, this runs the hook.
+/// Gives `.None` after an exception. After `set`, it gives the value from `set` and runs no hook.
+pub fn Object.read(o: Object, i: u64) -> Option<Data> needs { Php } {
+    if o.hooked[i].len() > 0 { return Php.property(o.itself, o.hooked[i], o.direct) }
+    .Some(o.get(i).to_owned())
 }
 
 pub fn Object.is_null(o: Object, i: u64) -> bool { o.get(i) is .Null }
@@ -399,7 +408,7 @@ pub fn Object.set(mut o: Object, i: u64, move value: Data) {
     o.items[i] = value
     o.ready[i] = true
     o.changed[i] = true
-    o.hooked[i] = false
+    o.hooked[i] = ""
 }
 
 priv fn property_access(text: str, extra: u32, version: u32) -> str {

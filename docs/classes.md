@@ -115,5 +115,5 @@ fn http_error_status(mut this: php.Object, mut _args: php.Args) -> php.Value { .
 ## Limits
 
 - A class does not allow dynamic properties, except a child of `stdClass`.
-- If a child class in PHP code adds a `get` hook to a property (PHP 8.4), `this` cannot read it, and PHP gets an `Error`. The reason is that `this` has a copy, and PHP runs a hook only when code reads the property. Use `this.object().property("name")` in a class that PHP code can extend in this way.
+- If a child class in PHP code adds a `get` hook to a property (PHP 8.4), `this` cannot read it, and PHP gets an `Error`. The reason is that `this` has a copy, and PHP runs a hook only when code reads the property. In a class that PHP code can extend in this way, use `this.read(i)`. It runs the hook and gives a copy of the value, or `.None` after an exception. The method needs `php.Php` then. After `this.set(i, value)`, `this.read(i)` gives this value and runs no hook.
 - All properties have a type. So a child of `Exception` cannot declare `message` or `code` again, because they have no type there.

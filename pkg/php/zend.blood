@@ -600,16 +600,17 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
 /// the same places in an object of a child class, except with hooks.
 priv fn read_object(ex: u64, object: u64, header: u64, direct: bool) -> Option<Object> needs { Runtime, std.Unsafe } {
     let properties = get_u64(header, 0)
-    let out = Object { items: Vec.new<Data>(), ready: Vec.new<bool>(), hooked: Vec.new<bool>(), changed: Vec.new<bool>(), itself: Ref { value: object, type_: IS_OBJECT_EX, own: false }, native: 0 }
+    let out = Object { items: Vec.new<Data>(), ready: Vec.new<bool>(), hooked: Vec.new<str>(), direct, changed: Vec.new<bool>(), itself: Ref { value: object, type_: IS_OBJECT_EX, own: false }, native: 0 }
     for i in 0..get_u64(header, HEADER_COUNT) {
         let place = place_of(object, properties + i * PROPERTY_SIZE)
-        out.hooked.push(place is .None)
         let .Some(offset) = place else {
+            out.hooked.push(property_name(properties + i * PROPERTY_SIZE))
             out.items.push(.Null)
             out.ready.push(false)
             out.changed.push(false)
             continue
         }
+        out.hooked.push("")
         let slot = object + offset
         let zval = if get_u8(slot, ZVAL_TYPE) == IS_REFERENCE { get_u64(slot, 0) + REFERENCE_VAL } else { slot }
         out.ready.push(get_u8(zval, ZVAL_TYPE) != 0u8)

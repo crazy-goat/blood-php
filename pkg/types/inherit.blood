@@ -147,12 +147,22 @@ fn next(mut c: php.Class) needs { php.Php } {
     c.property("public readonly string once")
     c.static_property("public int total = 20")
     c.method("next_x(): int", get_first)
+    c.method("next_read(): int", read_first)
+    c.method("next_change(int x): int", change_first)
     c.method("next_set(int x): void", set_first)
     c.method("next_ready(): bool", is_first_set)
     c.static_method("next_total(): int", next_total)
 }
 
 fn get_first(mut this: php.Object, mut _args: php.Args) -> php.Value { .Int(this.int(0)) }
+
+fn read_first(mut this: php.Object, mut _args: php.Args) -> php.Value needs { php.Php } { result(this.read(0)) }
+
+/// The value from `set` comes before the hook.
+fn change_first(mut this: php.Object, mut args: php.Args) -> php.Value needs { php.Php } {
+    this.set(0, .Int(args.int(0)))
+    result(this.read(0))
+}
 
 fn is_first_set(mut this: php.Object, mut _args: php.Args) -> php.Value { .Bool(this.is_set(0)) }
 
