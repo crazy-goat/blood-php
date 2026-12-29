@@ -51,7 +51,7 @@ If the code in `with_native` traps, or PHP stops it with a fatal error, the obje
 
 This is intentional. A trap can stop your code between two changes, so the value can be incomplete. To use or to free such a value is not safe. A lost value cannot come back, and `set_native` also gives an `Error` for this object. Thus:
 
-- Check the arguments before `with_native`, and throw an exception with `.Throw` for a wrong value. An exception keeps the value.
+- Check the arguments before `with_native`, and return `.BadArg` or `.Error` for a wrong value. See [Errors](errors.md). An exception keeps the value.
 - In PHP code, make a new object after an `Error` from a trap.
 
 Do not keep a `php.Ref` or a `php.Callable` in the value. They are valid only until your function ends. Keep PHP values in a [property](classes.md#properties).

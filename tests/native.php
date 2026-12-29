@@ -57,7 +57,7 @@ $t = new Document('t u'); check([$t->each(function () { $GLOBALS['t'] = null; gc
 
 // After a trap, the object has lost its value, but nothing crashes.
 $lost = new Document('a'); starts(fn() => $lost->trap(), 'Error: Types\Document::trap(): Blood trap: assertion_failed in types:types', 'trap');
-starts(fn() => $lost->__construct("b"), "Error: Types\\Document::__construct(): Blood trap", "a new value after a trap"); starts(fn() => $lost->text(), 'Error: Types\Document::text(): Blood trap', 'after a trap'); check($lost->id(), 7, 'the properties are still there'); unset($lost);
+starts(fn() => $lost->__construct('b'), 'Error: Types\Document::__construct(): Blood trap', 'a new value after a trap'); starts(fn() => $lost->text(), 'Error: Types\Document::text(): Blood trap', 'after a trap'); check($lost->id(), 7, 'the properties are still there'); unset($lost);
 
 // Clone.
 $uncloneable = 'Error: Trying to clone an uncloneable object of class ';
