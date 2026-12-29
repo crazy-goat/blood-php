@@ -4,6 +4,16 @@
 
 ## [0.2.0] - 2026-12-29
 
+### When you upgrade
+
+These changes can need a change in your code:
+
+- PHP does not start if two methods, functions or global constants of your extension have the same name.
+- PHP before 8.5 does not start if your extension uses `Attribute::TARGET_CONSTANT`.
+- Code that makes a `php.Ref` or a `php.Callable` from its fields does not compile.
+- PHP code that your extension calls cannot switch fibers.
+- Each call of a function throws `Error` if a required extension is missing.
+
 ### Added
 
 - A parameter or a property can have no type, such as `demo_dump(value)`. A child of `Exception` can have its own default `message` and `code`.

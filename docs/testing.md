@@ -26,7 +26,16 @@ On 29 December 2026, before version 0.2.0, this test passed with opcache on Linu
 
 ## A test for wrong memory access
 
-Before a release, run the tests of `types` under [valgrind](https://valgrind.org/) with `USE_ZEND_ALLOC=0` and `-d pcre.jit=0`. Tests that check `memory_limit` or the memory of the process fail there, because PHP does not use its own memory manager. Look only at the errors of valgrind. On 29 December 2026, valgrind found no error with PHP 8.4 NTS on Linux x86-64.
+Before a release, run the tests of `types` under [valgrind](https://valgrind.org/):
+
+```bash
+USE_ZEND_ALLOC=0 ZEND_DONT_UNLOAD_MODULES=1 PHP_FLAGS="-d pcre.jit=0" OUT=out EXTENSION=$PWD/out/types.so TYPES_EXTENSION=$PWD/out/types.so \
+    valgrind --trace-children=yes --leak-check=no php -n -d pcre.jit=0 -d extension=$PWD/out/types.so tests/calls.php
+```
+
+PHP does not use its own memory manager in this test. So the checks of `memory_limit` and of the process memory fail, and a test stops there. Remove `exit(1)` from a copy of the test to run all of it, and look only at the errors of valgrind.
+
+On 29 December 2026, valgrind found no error in the tests of `types` with PHP 8.4 NTS on Linux x86-64. This run had no JIT compiler and no opcache.
 
 ## What the tests compare
 
