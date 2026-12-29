@@ -53,9 +53,10 @@ foreach (['exit(3);' => 3, 'throw new Exception("lost");' => 255, 'ini_set("memo
     check([str_starts_with($out, 'request start 1'), str_ends_with($out, "request end 2\nstatus $status")], [true, true], "$code gives $out");
 }
 
-// `exit` in on_request_start does not stop the page (docs/state.md). Before PHP 8.4, `exit` is not a function.
+// `exit` in on_request_start does not stop the page (docs/state.md). Before PHP 8.4, `exit` is not a function, so the hook fails with a message.
 $out = $run('exit', 'echo "page\n";');
-check(str_contains($out, "page\n") && str_ends_with($out, "request end 2\nstatus 0"), true, "exit in a hook: $out");
+$end = PHP_VERSION_ID >= 80400 ? "request end 2\nstatus 0" : "\nstatus 0";
+check(str_contains($out, "page\n") && str_ends_with($out, $end), true, "exit in a hook: $out");
 // The safe way: `exit` in auto_prepend_file stops the request before the page.
 $guard = tempnam(getenv('OUT') . '/test', 'guard');
 $page = tempnam(getenv('OUT') . '/test', 'page');
