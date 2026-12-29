@@ -80,11 +80,11 @@ On an Apple silicon Mac:
 
 | Work | With copies | Direct | PHP |
 | --- | --- | --- | --- |
-| Get a string of 1 MB and give it back | 47 µs | 1.5 µs | |
-| Find one key in 100,000 elements | 2,500 µs | 1.5 µs | |
-| Build a new array from 100,000 strings | 6,700 µs | 2,300 µs | 330 µs (`array_reverse`) |
-| Call a callback for 100,000 elements | 8,100 µs | 7,400 µs | 1,600 µs (`array_map`) |
+| Get a string of 1 MB and give it back | 50 µs | 3 µs | |
+| Find one key in 100,000 elements | 1,500 µs | 3.5 µs | |
+| Build a new array from 100,000 strings | 5,400 µs | 1,300 µs | 340 µs (`array_reverse`) |
+| Call a callback for 100,000 elements | 7,500 µs | 6,000 µs | 1,600 µs (`array_map`) |
 
-These tests use an extension with many functions. Its smallest call takes 1.4 µs.
+These tests use an extension with many functions. Its smallest call takes 3.5 µs.
 
 If your function reads all elements and computes with them, a direct function does not always help. Measure it.

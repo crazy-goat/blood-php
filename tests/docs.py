@@ -473,6 +473,8 @@ try:
         f.write(package)
     with open("pkg/demo/demo.blood", "w", encoding="utf-8") as f:
         f.write("\n".join(parts))
+    # This builds many small extensions. tests/run.sh checks the optimization.
+    os.environ["LTO"] = "off"
     subprocess.run(["sh", "pkg/php/build.sh", "demo"], check=True)
     # The documentation has a Blood test too.
     subprocess.run(["blood", "test"], check=True, stdout=subprocess.DEVNULL)
