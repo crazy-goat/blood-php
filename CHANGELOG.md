@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- `build.sh` links on Linux if the path of `pkg/php` has a comma.
 - Two methods, functions or global constants with the same name stop the start of PHP with a message. Before, the class had no methods, or PHP only showed a warning.
 - If a required extension is missing, a call of a function of your extension throws `Error`. Before, the function ran without the classes, constants and settings.
 - `Attribute::TARGET_CONSTANT` stops the start of PHP before PHP 8.5 with a message. Before, it gave the value 0.
