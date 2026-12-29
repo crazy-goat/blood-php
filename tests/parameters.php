@@ -188,4 +188,32 @@ if ($error[0] !== 'Error' || !str_contains($error[1], 'assertion_failed in php:p
 $run = function () { for ($i = 0; $i < 2000; $i++) { $v = str_repeat('x', 100); $p = [$v]; Types\ref13($v, $p); Types\output($v[0][0], $p); Types\rest_refs('y', $v, $p); } };
 $run(); $before = memory_get_usage(); $run();
 if (memory_get_usage() - $before > 1000) fail('memory', memory_get_usage() - $before, 0);
+
+// Default values that are not literals. PHP calculates them in each call.
+eval('final class PlainDefaults {
+    const LIMIT = 7;
+    static function limit(int $n = self::LIMIT * 2): int { return $n; }
+}
+function defaults(int $order = SORT_ASC, array $keys = ["id", "n" => PHP_INT_SIZE], Types\Suit $suit = Types\Suit::Spades,
+    int $flags = 1 | E_ERROR << 2, float $f = PHP_INT_SIZE, string $text = "a" . "b"): array { return func_get_args() ?: [$order, $keys, $suit, $flags, $f, $text]; }');
+$values = fn(string $f) => array_map(fn($p) => [$p->getName(), $p->isOptional(), $p->getDefaultValue()], (new ReflectionFunction($f))->getParameters());
+foreach (['Types\\defaults', 'Types\\direct_expressions'] as $f) {
+    same("reflection of $f", $values($f), $values('defaults'));
+    same("call of $f", $f(), defaults());
+    same("named argument of $f", $f(text: 'z'), defaults(text: 'z'));
+    same("some arguments of $f", $f(3, ['x']), [3, ['x'], ...array_slice(defaults(), 2)]);
+}
+same('self', [Types\Defaults::limit(), (new ReflectionMethod('Types\\Defaults', 'limit'))->getParameters()[0]->getDefaultValue()], [PlainDefaults::limit(), 14]);
+same('wrong type', attempt(fn() => Types\wrong_default())[0][0], TypeError::class);
+// An error of the evaluation goes to the caller. Later, the same call can succeed.
+same('unknown', attempt(fn() => Types\later_default())[0], [Error::class, 'Class "Types\Later" not found']);
+spl_autoload_register($loader = function (string $name) { if ($name === 'Types\\Later') throw new LogicException('no'); });
+same('autoload', attempt(fn() => Types\later_default())[0], [LogicException::class, 'no']);
+spl_autoload_unregister($loader);
+eval('namespace Types; class Later { const VALUE = ["later", false]; }');
+same('later', Types\later_default(), ['later', false]);
+for ($i = 0; $i < 3; $i++) { Types\defaults(); Types\direct_expressions(); Types\later_default(); }
+$before = memory_get_usage();
+for ($i = 0; $i < 1000; $i++) { Types\defaults(); Types\direct_expressions(); Types\later_default(); attempt(fn() => Types\wrong_default()); }
+if (memory_get_usage() - $before > 2000) fail('memory', memory_get_usage() - $before, 0);
 echo "parameters OK\n";

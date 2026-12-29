@@ -69,6 +69,7 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     m.function("Types\\stop(): never", nothing)
     m.function("Types\\is_even(int v): true|string", is_even)
     m.function("Types\\not_a_reference(int v): void", not_a_reference)
+    defaults(mut m)
     calls(mut m)
     refs(mut m)
     objects(mut m)
@@ -98,6 +99,25 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     m.class("BloodBag", bag)
     m.class("BloodEnd", end)
     m.class("Types\\Mixer", mixer)
+}
+
+/// Default values that are not literals. tests/parameters.php has the same functions in PHP.
+fn defaults(mut m: php.Module) {
+    let params = "int $$order = SORT_ASC, array $$keys = ['id', 'n' => PHP_INT_SIZE,], \\Types\\Suit $$suit = \\Types\\Suit::Spades, int $$flags = 1 | E_ERROR << 2, float $$f = PHP_INT_SIZE, string $$text = 'a' . \"b\""
+    m.function("Types\\defaults($params): array", all)
+    m.direct_function("Types\\direct_expressions($params): array", all)
+    m.function("Types\\later_default(mixed $$v = Types\\Later::VALUE): mixed", same)
+    m.function("Types\\wrong_default(int $$v = PHP_EOL): int", same)
+    m.class("Types\\Defaults") { c =>
+        c.constant("LIMIT", .Int(7))
+        c.static_method("limit(int $$n = self::LIMIT * 2): int", same)
+    }
+}
+
+fn all(mut args: php.Args) -> php.Value {
+    let out = php.Array.new()
+    for i in 0..args.len() { out.push(copy(args.items[i])) }
+    .Array(out)
 }
 
 /// All arguments as text. A float shows as its bits.

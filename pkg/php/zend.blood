@@ -277,6 +277,8 @@ const HANDLER_DIRECT: u64 = 24
 const DEFAULT_SIZE: u64 = 24
 const DEFAULT_VALUE: u64 = 8
 const DEFAULT_LEN: u64 = 16
+/// Not a zval type: PHP calculates the default value from its text in each call.
+const DEFAULT_EXPRESSION: u8 = 255u8
 /// One element of an array in a constant: the value, and then the key, both as a Default record.
 /// DEFAULT_VALUE of the array is the address of the first element, and DEFAULT_LEN is the count.
 const ELEMENT_SIZE: u64 = 48
@@ -348,6 +350,10 @@ pub extern service Runtime {
     fn change_property(scope_: std.ffi.Ptr<u8>, object: std.ffi.Ptr<u8>, @ptr name: [u8], len: std.ffi.CSize, mut value: Zval) = "zend_update_property";
     fn update_property(scope: std.ffi.Ptr<u8>, object: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, len: std.ffi.CSize, mut value: Zval) = "zend_update_property";
     fn release(mut value: Zval) = "zval_ptr_dtor";
+    /// The value or the syntax tree of the text of a default value. `arg_info` is an entry of the function of PHP.
+    fn default_value(out: std.ffi.MutPtr<u8>, arg_info: std.ffi.Ptr<u8>) -> i32 = "zend_get_default_from_internal_arg_info";
+    /// Calculates a syntax tree in place. It does nothing for a different value.
+    fn update_constant(value: std.ffi.MutPtr<u8>, class: Option<std.ffi.Ptr<u8>>) -> i32 = "zval_update_constant_ex";
     @c_symbol("module_registry")
     fn module_registry() -> std.ffi.Ptr<u8>;
     /// Address of a variable that holds the address of the function for `intern`.
@@ -790,11 +796,35 @@ priv fn read_args(ex: u64, entry: u64, defaults: u64, direct: bool) -> Option<Ar
     }
     let named = if variadic { params - 1 } else { params }
     for i in given..named {
-        let value = default_arg(defaults + i.to_u64() * DEFAULT_SIZE)
+        let record = defaults + i.to_u64() * DEFAULT_SIZE
+        if get_u8(record, 0) == DEFAULT_EXPRESSION {
+            let at = info + (i.to_u64() + 1) * ARG_SIZE
+            let .Some(value) = evaluate_default(ex, at, i, strict, direct) else { return .None }
+            out.add(value, at)
+            continue
+        }
+        let value = default_arg(record)
         out.add(if direct { held_data(ex, value) } else { value }, info + (i.to_u64() + 1) * ARG_SIZE)
     }
     if named_arguments && !read_named(ex, info + params.to_u64() * ARG_SIZE, given, strict, direct, mut out.named) { return .None }
     .Some(out)
+}
+
+/// The default value of parameter `i`, which `info` describes. PHP reads the text as for a named argument that
+/// skips the parameter. The value stays until the call ends. Gives `.None` after a PHP exception.
+priv fn evaluate_default(ex: u64, info: u64, i: u32, strict: bool, direct: bool) -> Option<Data> needs { Runtime, Version, Threads, std.Unsafe } {
+    let func = get_u64(ex, CALL_FUNC)
+    let slot = Runtime.emalloc(std.ffi.CSize.from_u64(ZVAL_SIZE))
+    set_u32(slot.raw(), ZVAL_TYPE, 0u32)
+    if Runtime.default_value(slot, std.ffi.Ptr.from_raw<u8>(get_u64(func, FUNC_ARGS) + i.to_u64() * FUNC_ARG_SIZE)) == 0 {
+        let class = get_u64(func, FUNC_SCOPE)
+        let _ = Runtime.update_constant(slot, if class == 0 { .None } else { .Some(std.ffi.Ptr.from_raw<u8>(class)) })
+    }
+    let value: Option<Data> = if has_exception() { .None } else { read_arg(ex, slot.raw(), info, i + 1, strict, direct) }
+    let zval = std.ffi.Ptr.from_raw<Zval>(slot.raw()).read()
+    if zval.type_ != 0 { hold(ex, zval) }
+    Runtime.efree(std.ffi.Ptr.from_raw<u8>(slot.raw()))
+    value
 }
 
 /// Copies the unknown named arguments. `info` describes the variadic parameter. False after a PHP exception.
@@ -1927,7 +1957,10 @@ priv fn arg_table(params: Vec<Param>, result: Types) -> u64 needs { Runtime, std
         let by_ref = if params[i].by_ref { ARG_BY_REF } else { 0u32 }
         let variadic = if params[i].variadic { ARG_VARIADIC } else { 0u32 }
         set_type(at, params[i].types | by_ref | variadic, params[i].classes, false)
-        if params[i].default is .Some(v) { set_u64(at, ARG_DEFAULT, permanent_text(php_literal(v))) }
+        if params[i].default is .Some(v) {
+            let text = if params[i].expression != "" { params[i].expression.clone() } else { php_literal(v) }
+            set_u64(at, ARG_DEFAULT, permanent_text(text))
+        }
     }
     table
 }
@@ -1946,7 +1979,8 @@ priv fn default_table(params: Vec<Param>) -> u64 needs { Runtime, std.Unsafe } {
 
 /// Writes the Default record at `at`. It stays zeroed if there is no default value.
 priv fn put_default(at: u64, p: Param) needs { Runtime, std.Unsafe } {
-    if p.default is .Some(v) { put_data(at, v) }
+    if p.expression != "" { set_u32(at, 0, DEFAULT_EXPRESSION.to_u32()) }
+    else if p.default is .Some(v) { put_data(at, v) }
 }
 
 fn put_data(at: u64, v: Data) needs { Runtime, std.Unsafe } {

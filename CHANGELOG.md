@@ -7,8 +7,9 @@
 - `m.once { o => ... }` adds constants, plain settings and `phpinfo()` lines only when PHP loads the extension. Calls do not build these values again.
 - `php.warning`, `php.notice` and `php.deprecated` show a message as a function of PHP does.
 - `php.write` writes output through the output buffers of PHP, as `echo`.
-- `m.shared<T>` and `php.with_shared`: a Blood value that stays for the life of the process, or of the thread with ZTS, such as a cache or a table (#93).
+- `m.shared<T>` and `php.with_shared`: a Blood value that stays for the life of the process, or of the thread with ZTS, such as a cache or a table.
 - `php.called_class` gives the class for `static::` in a method.
+- The default value of a parameter can be a constant, a case of an enum, an array with elements or a simple expression, such as `int $flags = 1 | 2`.
 
 ### Changed
 

@@ -2,9 +2,10 @@ namespace php
 
 // Reads signatures in the syntax of PHP. A `$` before a name is optional, because Blood needs `$$` for it.
 
-/// A parameter or a property. `types` is a set of MAY_BE bits. `classes` has the class names, with "|"
+/// A parameter or a property. A default value that is not a literal has its PHP text in `expression`, and
+/// `default` is `.Some(.Null)`. `types` is a set of MAY_BE bits. `classes` has the class names, with "|"
 /// between them. An intersection type is one of them, with "&" between its names.
-pub struct Param { name: str, types: u32, classes: str, default: Option<Data>, by_ref: bool, variadic: bool, attributes: Vec<Attribute>, iterable: bool }
+pub struct Param { name: str, types: u32, classes: str, default: Option<Data>, expression: str, by_ref: bool, variadic: bool, attributes: Vec<Attribute>, iterable: bool }
 
 struct Signature { attributes: Vec<Attribute>, access: u32, name: str, params: Vec<Param>, result: Types }
 
@@ -108,6 +109,7 @@ fn read_property(text: str, allowed: u32, always: u32) -> Result<PropertySignatu
     if param.types & MAY_BE_CALLABLE != 0 { r.fail("a property cannot have the type callable") }
     if param.types & MAY_BE_RESOURCE != 0 && param.types != MAY_BE_ANY { r.fail("a property cannot have the type resource; write mixed") }
     if param.by_ref || param.variadic { r.fail("a property cannot be by reference or variadic") }
+    if param.expression != "" { r.fail("the default value of a property must be a literal") }
     if r.end() is .Some(problem) { return .Err(problem) }
     .Ok(PropertySignature { param, access })
 }
@@ -302,16 +304,138 @@ priv fn Reader.param(mut r: Reader) -> Param {
     let name = r.word()
     if name == "" { r.fail("a name is missing after a type") } else { r.check_name(name, false) }
     if by_ref && types & MAY_BE_CALLABLE != 0 { r.fail("the type callable cannot be by reference") }
-    let out = Param { name, types, classes: set.classes, default: .None, by_ref, variadic, attributes, iterable: set.iterable }
+    let out = Param { name, types, classes: set.classes, default: .None, expression: "", by_ref, variadic, attributes, iterable: set.iterable }
     if r.take(61u8) {
         if variadic { r.fail("the variadic parameter ${out.name} cannot have a default value") }
+        r.space()
+        let start = r.at
         let value = r.value()
+        r.space()
+        if r.problem is .Some(_) || r.at < r.text.len() && r.peek() != 44u8 && r.peek() != 41u8 {
+            let expression = r.default_expression(start, out.name)
+            if expression != "" {
+                out.expression = expression
+                out.default = .Some(.Null)
+                return out
+            }
+        }
         // PHP also changes an int to a float here.
         if value is .Int(n) && types & (MAY_BE_LONG | MAY_BE_DOUBLE) == MAY_BE_DOUBLE { value = .Float(n.to_f64()) }
         if value_mask_of(value) & types == 0 { r.fail("the default value of ${out.name} has a different type") }
         out.default = .Some(value)
     }
     out
+}
+
+/// The text of a default value at `from` that is not a literal, or an empty text for a literal or a wrong text.
+/// PHP calculates it in each call, so this only looks at the syntax. It keeps the problem of the literal.
+priv fn Reader.default_expression(mut r: Reader, from: u64, param: str) -> str {
+    let problem: Option<str> = if r.problem is .Some(p) { .Some(p.clone()) } else { .None }
+    let after = r.at
+    r.problem = .None
+    r.at = from
+    let first = r.peek()
+    if r.expression(0) && r.problem is .None && (r.at == r.text.len() || r.peek() == 44u8 || r.peek() == 41u8) {
+        let text = Vec.new<u8>()
+        let end = r.at
+        while end > from && r.text[end - 1] <= 32u8 { end -= 1 }
+        for i in from..end { text.push(r.text[i]) }
+        let out = std.text.from_utf8_lossy(text.view_of())
+        // PHP reads a text with a quote at both ends as one string.
+        return if first == 39u8 || first == 34u8 { "($out)" } else { out }
+    }
+    r.problem = .None
+    r.at = after
+    if is_name_byte(first, true) || first == 91u8 || first == 40u8 {
+        r.fail("the default value of $param is not a constant expression")
+    } else if problem is .Some(p) {
+        r.fail(p)
+    }
+    ""
+}
+
+/// Goes after a constant expression of PHP. False if it is only one number or string.
+priv fn Reader.expression(mut r: Reader, depth: u32) -> bool {
+    if depth > 32 {
+        r.fail("the default value has too many levels")
+        return false
+    }
+    let compound = false
+    loop {
+        r.space()
+        while r.peek() == 45u8 || r.peek() == 43u8 || r.peek() == 33u8 || r.peek() == 126u8 {
+            r.at += 1
+            r.space()
+        }
+        let b = r.peek()
+        if b == 39u8 || b == 34u8 {
+            let _ = r.string()
+        } else if b == 91u8 {
+            r.at += 1
+            while r.problem is .None && !r.take(93u8) {
+                let _ = r.expression(depth + 1)
+                if r.operator("=>") { let _ = r.expression(depth + 1) }
+                compound = true
+                if !r.take(44u8) {
+                    r.expect(93u8, "\"]\" is missing")
+                    break
+                }
+            }
+        } else if b == 40u8 {
+            r.at += 1
+            let _ = r.expression(depth + 1)
+            r.expect(41u8, "\")\" is missing")
+            compound = true
+        } else if is_digit(b) || b == 46u8 {
+            let last = 0u8
+            while is_name_byte(r.peek(), false) && r.peek() != 92u8 || r.peek() == 46u8 || (r.peek() == 43u8 || r.peek() == 45u8) && (last == 101u8 || last == 69u8) {
+                last = r.next()
+            }
+        } else {
+            let name = r.word()
+            if name == "" {
+                r.fail("a value is missing")
+                return false
+            }
+            r.constant_name(name)
+            if r.operator("::") { r.constant_name(r.word()) }
+            compound = true
+        }
+        let more = false
+        // The longer operators are first.
+        for op in ["===", "!==", "**", "<<", ">>", "==", "!=", "<=", ">=", "&&", "||", "??", "+", "-", "*", "/", "%", ".", "&", "|", "^", "<", ">"] {
+            if r.operator(op) {
+                more = true
+                compound = true
+                break
+            }
+        }
+        if !more || r.problem is .Some(_) { break }
+    }
+    r.space()
+    compound
+}
+
+/// The name of a constant or a class, also with a backslash before it.
+priv fn Reader.constant_name(mut r: Reader, name: str) {
+    let bytes = std.bytes.of_str(name)
+    let plain = Vec.new<u8>()
+    for i in 0..bytes.len() {
+        if i > 0 || bytes[i] != 92u8 { plain.push(bytes[i]) }
+    }
+    r.check_name(std.text.from_utf8_lossy(plain.view_of()), true)
+}
+
+/// Goes after `op` if it is next, after spaces.
+priv fn Reader.operator(mut r: Reader, op: str) -> bool {
+    r.space()
+    let bytes = std.bytes.of_str(op)
+    if r.at + bytes.len() > r.text.len() { return false }
+    for i in 0..bytes.len() {
+        if r.text[r.at + i] != bytes[i] { return false }
+    }
+    r.at += bytes.len()
+    true
 }
 
 /// A type. It can be a union. Only a result can be `void`, `never` or `static`.
@@ -740,7 +864,13 @@ test "a wrong signature gives a problem" {
     assert problem_of("f(int a = 010): int") == "the number 010 is not correct"
     assert problem_of("f(int a = 9223372036854775808): int") == "the default value of a has a different type"
     assert problem_of("f(float a = 1.2.3): int") == "the number 1.2.3 is not correct"
-    assert problem_of("f(array a = [1]): int") == "an array can only have the default value []"
+    assert problem_of("f(array a = [1], array b = ['k' => X, [-1.5e-3]], int c = 1|2, int d = self::X ** 2): int") == "none"
+    assert problem_of("f(Demo\\A a = \\Demo\\A::B, string b = 'a' . \"b\", int c = ~(E_ALL & 1) << 2): int") == "none"
+    for wrong in ["strlen('a')", "new A", "[1", "A::", "1 +", "(2", "A B"] {
+        assert problem_of("f(mixed a = $wrong): int") != "none"
+    }
+    assert problem_of("f(int a = strlen('a')): int") == "the default value of a is not a constant expression"
+    assert read_property("array a = [1]", VISIBILITY, 0u32) is .Err(_)
     assert problem_of("f(string a = 'x): int") == "the end of a string is missing"
     assert problem_of("a\\b\\c(): int") == "none"
     assert problem_of("\\a(): int") == "the name \\a is not correct"

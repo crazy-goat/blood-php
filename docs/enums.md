@@ -61,6 +61,5 @@ m.function("demo_other_suit(\\Demo\\Suit suit): \\Demo\\Suit", other_suit)
 
 ## Limits
 
-- The default value of a parameter cannot be a case. Use `?\Demo\Suit suit = null`.
 - The value of a constant cannot be a case.
 - PHP 8.3 can clone a case of an enum from an extension, and the copy is not `===` to the case. This is an error in PHP 8.3 and also occurs with `Random\IntervalBoundary`. The other versions throw an `Error`.
