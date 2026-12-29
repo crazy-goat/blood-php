@@ -42,11 +42,9 @@ else
     config=${PHP_CONFIG:-php-config}
     command -v "$config" > /dev/null || fail "$config not found; install the PHP development files or set PHP_CONFIG"
     php=$("$config" --version | cut -d. -f1,2)
-    # The folder name shows how PHP was built, for example no-debug-zts-20250925.
-    case "$(basename "$("$config" --extension-dir)")" in
-        debug-*) fail "debug builds of PHP are not supported" ;;
-    esac
-    if grep -q '^#define ZTS 1' "$("$config" --include-dir)/main/php_config.h"; then threads=zts; else threads=nts; fi
+    header=$("$config" --include-dir)/main/php_config.h
+    if grep -q '^#define ZEND_DEBUG 1' "$header"; then fail "debug builds of PHP are not supported"; fi
+    if grep -q '^#define ZTS 1' "$header"; then threads=zts; else threads=nts; fi
 fi
 [ -f "$lib/versions/$php.blood.in" ] || fail "PHP $php is not supported; see $lib/versions"
 case "$3" in

@@ -53,4 +53,8 @@ header 0
 build
 [ "$status" = 0 ] || fail "the link in a folder with a comma and a space"
 
+header 1
+build
+[ "$status" != 0 ] && grep -q "debug builds of PHP are not supported" "$dir/log" || fail "a debug build of PHP"
+
 echo "ok    build.sh"
