@@ -100,6 +100,8 @@ SAME(offsetof(zend_class_constant, value.u2.constant_flags), 12);
 SAME(sizeof(zend_module_dep), 32);
 SAME(offsetof(zend_module_dep, type), 24);
 SAME(MODULE_DEP_REQUIRED, 1);
+SAME(MODULE_DEP_CONFLICTS, 2);
+SAME(MODULE_DEP_OPTIONAL, 3);
 SAME(offsetof(zend_module_entry, deps), 24);
 SAME(offsetof(zend_class_entry, ce_flags), 28);
 SAME(offsetof(zend_object, properties_table), 40);

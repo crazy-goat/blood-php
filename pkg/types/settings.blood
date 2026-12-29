@@ -16,10 +16,15 @@ fn settings(mut m: php.Module) needs { php.Php } {
         value.bytes().len() <= 3
     }
     m.once { o => o.info("Library", "Blood & PHP 100%") }
+    m.optional("blood_hello")
+    m.conflicts("blood_money")
+    m.function("Types\\has_extension(string name): bool", loaded)
     m.function("Types\\settings(): array", all_settings)
     m.function("Types\\setting_int(string name): int", one_setting)
     m.function("Types\\has_setting(string name): bool", has_setting)
 }
+
+fn loaded(mut args: php.Args) -> php.Value needs { php.Php } { .Bool(php.has_extension(text_of(args.bytes(0)))) }
 
 fn all_settings(mut _args: php.Args) -> php.Value needs { php.Php } {
     let out = php.Array.new()

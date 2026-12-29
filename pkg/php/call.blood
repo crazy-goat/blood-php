@@ -108,6 +108,10 @@ pub service Php {
         .None
     }
     fn show_exception() { let _ = no_php() }
+    fn has_extension(_name: str) -> bool {
+        let _ = no_php()
+        false
+    }
     /// Shows a message with the name of the running function. Gives false after an exception.
     fn report(_kind: i32, _message: str) -> bool {
         let _ = no_php()
@@ -131,6 +135,9 @@ pub service Php {
         r
     }
 }
+
+/// Whether PHP has the extension, for example one from `Module.optional`. In `describe`, PHP can still load it later.
+pub fn has_extension(name: str) -> bool needs { Php } { Php.has_extension(name) }
 
 /// The function or static method with this name, for example "strlen" or "Name\\Class::method".
 pub fn function(name: str) -> Callable { Callable { name: .Some(name.clone()), value: 0, type_: 0 } }
@@ -478,6 +485,8 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
         Runtime.clear_exception()
         .Some(out)
     }
+
+    fn has_extension(name: str) -> bool { is_loaded(name) }
 
     /// Shows the exception as a warning and removes it. After `exit`, this shows nothing.
     fn show_exception() {

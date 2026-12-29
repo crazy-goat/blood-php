@@ -170,8 +170,8 @@ pub struct Module {
     class_aliases: Vec<str>
     classes: Vec<Class>
     constants: Vec<Constant>
-    /// The extensions that PHP must start before this one.
-    before: Vec<str>
+    /// The extensions that this one needs, can use, or cannot run with.
+    deps: Vec<Dependency>
     settings: Vec<Setting>
     /// Lines for phpinfo().
     rows: Vec<Row>
@@ -195,7 +195,7 @@ fn no_task() -> Task {
 
 fn new_module(move task: Task) -> Module {
     Module {
-        name: "", version: "", functions: Vec.new<Function>(), aliases: Vec.new<Alias>(), class_aliases: Vec.new<str>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(), before: Vec.new<str>(),
+        name: "", version: "", functions: Vec.new<Function>(), aliases: Vec.new<Alias>(), class_aliases: Vec.new<str>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(), deps: Vec.new<Dependency>(),
         settings: Vec.new<Setting>(), rows: Vec.new<Row>(), hooks: 0, resources: Vec.new<str>(), shared_names: Vec.new<str>(), protocols: Vec.new<Protocol>(),
         problem: .None, task,
     }
@@ -223,8 +223,26 @@ pub fn Module.extension(mut m: Module, name: str, version: str) {
 /// Without it, PHP does not start this extension.
 pub fn Module.depends(mut m: Module, extension: str) {
     if m.task.running { return }
-    if extension == "" { m.fail("depends", "the name of the extension is missing") }
-    m.before.push(extension.clone())
+    m.add_dependency("depends", extension, DEP_REQUIRED)
+}
+
+/// PHP starts `extension` before this one if it is there. Ask `has_extension` whether it is.
+pub fn Module.optional(mut m: Module, extension: str) {
+    if m.task.running { return }
+    m.add_dependency("optional", extension, DEP_OPTIONAL)
+}
+
+/// This extension cannot run together with `extension`. PHP does not start it then.
+pub fn Module.conflicts(mut m: Module, extension: str) {
+    if m.task.running { return }
+    m.add_dependency("conflicts", extension, DEP_CONFLICTS)
+}
+
+struct Dependency { name: str, kind: u8 }
+
+priv fn Module.add_dependency(mut m: Module, what: str, extension: str, kind: u8) {
+    if extension == "" { m.fail(what, "the name of the extension is missing") }
+    m.deps.push(Dependency { name: extension.clone(), kind })
 }
 
 /// What `once` gives to its block.

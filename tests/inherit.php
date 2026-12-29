@@ -111,7 +111,7 @@ namespace {
         'throw it' => function ($s) { try { throw new ("$s\\Traced")('t', 1, new Error('p')); } catch (Exception $e) { return [$e->mine(), $e->getPrevious()->getMessage()]; } },
         'a child must have the methods' => fn($s) => array_map(fn($m) => $m->name, array_values(array_filter((new ReflectionClass("$s\\Figure"))->getMethods(), fn($m) => $m->isAbstract()))),
     ] as $what => $f) same($what, $f);
-    if (!in_array('SPL', array_keys((new ReflectionExtension('blood_types'))->getDependencies())) && (new ReflectionExtension('blood_types'))->getDependencies() !== ['spl' => 'Required']) { echo 'FAIL dependencies'; exit(1); }
+    if (((new ReflectionExtension('blood_types'))->getDependencies()['spl'] ?? null) !== 'Required') { echo 'FAIL dependencies'; exit(1); }
 
     same('read', function ($s) { $n = new ("$s\\Next"); return [$n->next_read(), $n->next_change(5), $n->next_read(), $n]; });
     if (PHP_VERSION_ID >= 80400) {

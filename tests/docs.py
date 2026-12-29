@@ -48,7 +48,7 @@ added = (
     '    m.function("demo_kind(int|string|null v): string", kind)\n'
     + textwrap.indent(large[1] + large[3] + objects[1] + objects[3] + objects[5] + exceptions[1] + exceptions[3], "    ")
     + textwrap.indent('m.class("Demo\\\\WordList", word_list)\n' + inherit[2] + inherit[5] + inherit[6], "    ")
-    + textwrap.indent(settings[0] + settings[2] + settings[3], "    ")
+    + textwrap.indent(settings[0] + settings[2] + settings[3] + inherit[7], "    ")
     + textwrap.indent(state[1] + state[2] + state[4], "    ")
     + textwrap.indent(operators[1] + native[1] + native[3] + 'm.class("Demo\\\\Copies") { c =>\n' + native[4] + "}\n", "    ")
     + textwrap.indent(enums[1] + enums[3] + attributes[0] + resources[1] + resources[2] + streams[1] + streams[3], "    ")

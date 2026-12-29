@@ -257,7 +257,10 @@ const CONSTANT_SIZE: u64 = 56
 const CONSTANT_ATTRIBUTES: u64 = 40
 /// CONST_DEPRECATED or 0.
 const CONSTANT_EXTRA_FLAGS: u64 = 48
-/// A zend_module_dep: the name, then the kind of the dependency. MODULE_DEP_REQUIRED is 1.
+/// A zend_module_dep: the name, then the kind of the dependency, such as MODULE_DEP_REQUIRED.
+const DEP_REQUIRED: u8 = 1u8
+const DEP_CONFLICTS: u8 = 2u8
+const DEP_OPTIONAL: u8 = 3u8
 const DEP_SIZE: u64 = 32
 const DEP_KIND: u64 = 24
 const MODULE_DEPS: u64 = 24
@@ -1343,12 +1346,12 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
     std.ffi.MutPtr.from_raw<u8>(module + MODULE_ZTS).write(if ZTS { 1u8 } else { 0u8 })
     set_u64(module, 32, permanent_text(m.name))
     // A zeroed entry ends the list.
-    let before = permanent((m.before.len() + 1) * DEP_SIZE)
-    for i in 0..m.before.len() {
-        set_u64(before + i * DEP_SIZE, 0, permanent_text(m.before[i]))
-        std.ffi.MutPtr.from_raw<u8>(before + i * DEP_SIZE + DEP_KIND).write(1u8)
+    let deps = permanent((m.deps.len() + 1) * DEP_SIZE)
+    for i in 0..m.deps.len() {
+        set_u64(deps + i * DEP_SIZE, 0, permanent_text(m.deps[i].name))
+        std.ffi.MutPtr.from_raw<u8>(deps + i * DEP_SIZE + DEP_KIND).write(m.deps[i].kind)
     }
-    set_u64(module, MODULE_DEPS, before)
+    set_u64(module, MODULE_DEPS, deps)
     set_u64(module, MODULE_FUNCTIONS, table)
     set_u64(table - HEADER_SIZE, HEADER_SETTINGS, setting_table(m.settings))
     set_u64(table - HEADER_SIZE, HEADER_SETTING_COUNT, m.settings.len())
@@ -1473,7 +1476,9 @@ fn startup_entry(_type: i32, number: i32) -> i32 {
 @c_fn("php_ext_register")
 fn register_entry(number: i32) -> i32 {
     provide { Runtime, std.Unsafe } {
-        let header = get_u64(module_with_number(number), MODULE_FUNCTIONS) - HEADER_SIZE
+        let module = module_with_number(number)
+        if refuse_conflict(module) { return 1 }
+        let header = get_u64(module, MODULE_FUNCTIONS) - HEADER_SIZE
         if get_u64(header, HEADER_SETTING_COUNT) > 0 {
             if Runtime.add_settings(std.ffi.Ptr.from_raw<u8>(get_u64(header, HEADER_SETTINGS)), number) != 0 {
                 report_start(E_CORE_ERROR, "a different extension already has one of the settings")
@@ -1515,6 +1520,32 @@ fn register_entry(number: i32) -> i32 {
         set_u64(header, HEADER_STARTED, 1)
         1
     }
+}
+
+/// PHP refuses a module only if a conflicting one started before it. In the other order, this keeps the module
+/// without classes, constants, settings and hooks, so its functions throw.
+priv fn refuse_conflict(module: u64) -> bool needs { Runtime, std.Unsafe } {
+    let at = get_u64(module, MODULE_DEPS)
+    while get_u64(at, 0) != 0 {
+        if get_u8(at, DEP_KIND) == DEP_CONFLICTS && is_loaded(c_text(get_u64(at, 0))) {
+            let format = c_format("Cannot load module \"${c_text(get_u64(module, 32))}\" because conflicting module \"${c_text(get_u64(at, 0))}\" is already loaded")
+            Runtime.report(E_CORE_WARNING, format.view_of())
+            // PHP reads these after the start of all modules.
+            set_u64(module, MODULE_SHUTDOWN, 0)
+            set_u64(module, MODULE_REQUEST_START, 0)
+            set_u64(module, MODULE_REQUEST_END, 0)
+            set_u64(module, MODULE_INFO, 0)
+            return true
+        }
+        at += DEP_SIZE
+    }
+    false
+}
+
+/// Whether PHP has an extension with this name, as `extension_loaded`.
+fn is_loaded(name: str) -> bool needs { Runtime, std.Unsafe } {
+    let lower = lower_text(name)
+    Runtime.find_string(Runtime.module_registry(), lower.view_of(), std.ffi.CSize.from_u64(name.len())).is_some()
 }
 
 /// Address of the zend_module_entry that has `number` in the module registry.
