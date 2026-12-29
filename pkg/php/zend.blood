@@ -1607,7 +1607,7 @@ priv fn declare_constants(record: u64, class: std.ffi.Ptr<u8>) -> bool needs { R
         let name = interned_string(get_u64(at, 0), get_u64(at, CONSTANT_LEN))
         let value = default_zval(at + CONSTANT_VALUE)
         let type_ = property_type(get_u32(at, CLASS_CONSTANT_MASK), get_u64(at, CLASS_CONSTANT_CLASSES))
-        // If a class in PHP code inherits the constant, opcache frees the lists of its type before PHP 8.3.8.
+        // If a class or an interface in PHP code inherits the constant, opcache frees the lists of its type before PHP 8.3.8.
         if PHP_VERSION < 80400u32 { type_.mask = keep_lists(type_) }
         let _ = Version.declare_constant(class, std.ffi.Ptr.from_raw<u8>(name), mut value, access.to_i32(), .None, type_)
     }
