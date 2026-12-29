@@ -12,7 +12,10 @@ config=${PHP_CONFIG:-php-config}
 if [ "$1" = --no-build ]; then shift; else
     for p in hello money search types; do sh pkg/php/build.sh $p; done
     blood lint
-    blood test | tail -1
+    # Not `blood test | tail -1`: the status of a pipe is the status of its last command.
+    mkdir -p "$OUT"
+    blood test > "$OUT/blood-test.txt" || { cat "$OUT/blood-test.txt"; exit 1; }
+    tail -1 "$OUT/blood-test.txt"
 fi
 rm -rf "$OUT/test" && mkdir -p "$OUT/test"
 # shellcheck disable=SC2046
