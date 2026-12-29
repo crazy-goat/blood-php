@@ -550,6 +550,8 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
 
 /// Address of the value of a static property, without a reference. Gives `.None` after an exception.
 priv fn static_place(class: str, name: str, access: i32) -> Option<u64> needs { Runtime, Threads, std.Unsafe } {
+    // Before `find_class`: it can load a class, and that is not possible without a running function.
+    let _ = current_call()
     if has_exception() { return .None }
     let found = find_class(std.bytes.of_str(class).view_of(), 0)
     if found == 0 {

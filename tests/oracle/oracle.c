@@ -179,6 +179,7 @@ PHP_INI_BEGIN()
     PHP_INI_ENTRY("blood_types.system", "fixed", PHP_INI_SYSTEM, any)
     PHP_INI_ENTRY("blood_types.positive", "5", PHP_INI_ALL, positive)
     PHP_INI_ENTRY("blood_types.short", "abc", PHP_INI_ALL, shorter)
+    PHP_INI_ENTRY("blood_types.watched", "", PHP_INI_ALL, any)
     PHP_INI_ENTRY("blood_types.hooks", "", PHP_INI_ALL, any)
 PHP_INI_END()
 

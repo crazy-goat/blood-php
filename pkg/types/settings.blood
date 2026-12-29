@@ -16,12 +16,35 @@ fn settings(mut m: php.Module) needs { php.Php } {
         value.bytes().len() <= 3
     }
     m.once { o => o.info("Library", "Blood & PHP 100%") }
+    // For tests/changes.php. They do nothing for a value without "!" at the start.
+    m.setting("blood_types.watched", text(""))
+    m.on_change("blood_types.watched", watched)
+    m.on_info { info =>
+        let value = php.setting_bytes("blood_types.watched")
+        if marked(value.view_of()) {
+            // A call to PHP, which must work here.
+            let upper = php.call("strtoupper", [.Str(value)])
+            if upper is .Some(.Str(out)) { info.row("Watched", text_of(out.view_of())) }
+        }
+    }
     m.optional("blood_hello")
     m.conflicts("blood_money")
     m.function("Types\\has_extension(string name): bool", loaded)
     m.function("Types\\settings(): array", all_settings)
     m.function("Types\\setting_int(string name): int", one_setting)
     m.function("Types\\has_setting(string name): bool", has_setting)
+}
+
+fn marked(value: [u8]) -> bool { value.len() > 0 && value[0] == 33u8 }
+
+/// Writes each value that starts with "!". "!call" and "!state" call PHP.
+fn watched(value: php.Data) needs { php.Php } {
+    let bytes = value.bytes()
+    if !marked(bytes) { return }
+    let _ = php.notice("watched ${text_of(bytes)}")
+    if bytes == std.bytes.of_str("!call") { let _ = php.call("printf", [.Str(std.bytes.of_str("called\n"))]) }
+    if bytes == std.bytes.of_str("!state") { php.set_state("watched", value.clone()) }
+    if bytes == std.bytes.of_str("!class") { let _ = php.static_property("Missing", "x") }
 }
 
 fn loaded(mut args: php.Args) -> php.Value needs { php.Php } { .Bool(php.has_extension(text_of(args.bytes(0)))) }

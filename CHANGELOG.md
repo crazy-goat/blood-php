@@ -11,6 +11,7 @@
 - `php.write` writes output through the output buffers of PHP, as `echo`.
 - `m.shared<T>` and `php.with_shared`: a Blood value that stays for the life of the process, or of the thread with ZTS, such as a cache or a table.
 - `m.optional` and `m.conflicts` name extensions that start first if they exist, or cannot run together with yours. `php.has_extension` tells if PHP has one.
+- `m.on_change` runs code after a setting changes. `m.on_info` adds lines of the moment to `phpinfo()`.
 - `php.called_class` gives the class for `static::` in a method.
 - The default value of a parameter can be a constant, a case of an enum, an array with elements or a simple expression, such as `int $flags = 1 | 2`.
 - Alpine Linux (musl): the targets `linux-musl-x86_64` and `linux-musl-arm64` of `build.sh`, and a Dockerfile for Alpine in the guide.

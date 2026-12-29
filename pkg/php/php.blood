@@ -175,6 +175,8 @@ pub struct Module {
     settings: Vec<Setting>
     /// Lines for phpinfo().
     rows: Vec<Row>
+    /// The settings with `on_change`, in the order of the calls.
+    changes: Vec<str>
     /// Bits such as HOOK_START.
     hooks: u64
     /// The names of the resource types.
@@ -196,7 +198,7 @@ fn no_task() -> Task {
 fn new_module(move task: Task) -> Module {
     Module {
         name: "", version: "", functions: Vec.new<Function>(), aliases: Vec.new<Alias>(), class_aliases: Vec.new<str>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(), deps: Vec.new<Dependency>(),
-        settings: Vec.new<Setting>(), rows: Vec.new<Row>(), hooks: 0, resources: Vec.new<str>(), shared_names: Vec.new<str>(), protocols: Vec.new<Protocol>(),
+        settings: Vec.new<Setting>(), rows: Vec.new<Row>(), changes: Vec.new<str>(), hooks: 0, resources: Vec.new<str>(), shared_names: Vec.new<str>(), protocols: Vec.new<Protocol>(),
         problem: .None, task,
     }
 }

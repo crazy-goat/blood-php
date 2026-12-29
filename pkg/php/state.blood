@@ -14,6 +14,33 @@ pub fn Module.on_request_start(mut m: Module, run: () -> ()) { m.add_hook(HOOK_R
 /// Runs `run` at the end of each request, also after `exit` and a fatal error. Text from it comes after the page.
 pub fn Module.on_request_end(mut m: Module, run: () -> ()) { m.add_hook(HOOK_REQUEST_END, "on_request_end", run) }
 
+/// The rows that `on_info` adds.
+pub struct Info { rows: Vec<Row> }
+
+/// Adds a line to the section of the extension in `phpinfo()`.
+pub fn Info.row(mut i: Info, name: str, value: str) { i.rows.push(Row { name: name.clone(), value: value.clone() }) }
+
+/// Runs `run` each time PHP shows `phpinfo()` or `php --ri`, for lines with values of this moment. They come
+/// after the lines of `info`.
+pub fn Module.on_info(mut m: Module, run: (mut Info) -> ()) {
+    if m.task.running {
+        if m.task.class == RUNS_HOOK && m.task.left == HOOK_INFO {
+            let info = Info { rows: Vec.new<Row>() }
+            run(mut info)
+            m.rows = std.mem.replace(mut info.rows, Vec.new<Row>())
+        }
+        return
+    }
+    if m.hooks & HOOK_INFO != 0 { m.fail("on_info", "the extension already has this function") }
+    m.hooks |= HOOK_INFO
+}
+
+fn rows_of_now(describe: (mut Module) -> ()) -> Vec<Row> {
+    let m = new_module(Task { running: true, class: RUNS_HOOK, function: 0, left: HOOK_INFO, args: args([]), object: object([]), result: .None })
+    describe(mut m)
+    std.mem.replace(mut m.rows, Vec.new<Row>())
+}
+
 /// The value that `set_state` kept in this request, or `.None`.
 pub fn state(name: str) -> Option<Data> needs { Php } { Php.state(name, false) }
 
@@ -30,6 +57,7 @@ const HOOK_START: u64 = 1
 const HOOK_END: u64 = 2
 const HOOK_REQUEST_START: u64 = 4
 const HOOK_REQUEST_END: u64 = 8
+const HOOK_INFO: u64 = 16
 
 /// In place of the position of a class in a Task: PHP runs a hook. Task.left has its bit.
 const RUNS_HOOK: u64 = 18446744073709551614
@@ -88,11 +116,16 @@ fn request_end_entry(_type: i32, number: i32) -> i32 {
     }
 }
 
-/// Runs a hook as if PHP called a function of the extension, so it can call PHP and keep objects.
 priv fn run_request_hook(module: u64, hook: u64, name: str) needs { Runtime, Threads, std.Unsafe } {
     let header = get_u64(module, MODULE_FUNCTIONS) - HEADER_SIZE
     if get_u64(header, HEADER_HOOKS) & hook == 0 { return }
-    let at = module_state(module)
+    // No code can catch the exception. After `exit`, this shows nothing.
+    run_in_frame(module, module_state(module), name, CALL_HOOK, hook, true)
+}
+
+/// Runs Blood code as if PHP called a function of the extension, so it can call PHP and keep objects.
+/// `at` is a block of STATE_SIZE bytes. An exception stays for the PHP code that runs, except with `show`.
+fn run_in_frame(module: u64, at: u64, name: str, call: u64, ret: u64, show: bool) needs { Runtime, Threads, std.Unsafe } {
     let function = at + STATE_FUNCTION
     let frame = at + STATE_FRAME
     for i in 1..STATE_SIZE / 8 { set_u64(at, i * 8, 0) }
@@ -106,7 +139,7 @@ priv fn run_request_hook(module: u64, hook: u64, name: str) needs { Runtime, Thr
     let before = get_u64(globals, GLOBALS_CALL)
     set_u64(frame, CALL_PREVIOUS, before)
     set_u64(globals, GLOBALS_CALL, frame)
-    if enter(CALL_HOOK, hook) == 0 {
+    if enter(call, ret) == 0 {
         lose_shared_of(frame)
         report_hook(c_text(get_u64(module, 32)), name)
     }
@@ -116,9 +149,8 @@ priv fn run_request_hook(module: u64, hook: u64, name: str) needs { Runtime, Thr
         let array = Zval { value: held, type_: IS_ARRAY_EX, extra: 0 }
         Runtime.release(mut array)
     }
-    // No code can catch the exception. After `exit`, this shows nothing.
     let exception = get_u64(globals, GLOBALS_EXCEPTION)
-    if exception != 0 { let _ = Runtime.show_exception(std.ffi.Ptr.from_raw<u8>(exception), E_WARNING) }
+    if (show || before == 0) && exception != 0 { let _ = Runtime.show_exception(std.ffi.Ptr.from_raw<u8>(exception), E_WARNING) }
     set_u64(globals, GLOBALS_CALL, before)
     let label = Zval { value: text, type_: IS_STRING_EX, extra: 0 }
     Runtime.release(mut label)
