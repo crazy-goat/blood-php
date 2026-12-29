@@ -1,11 +1,12 @@
 <?php
 // The Blood values of resources. Each value has 100 KB that are not zero, so a leak is visible in the memory of the process.
+require_once __DIR__ . '/child.php';
 require __DIR__ . '/rss.php';
 use function Types\{ends, ended, text_open, text_counted, text_read, text_close, text_call, text_trap, text_wrong, text_unknown, text_keep, text_any};
 function check(mixed $got, mixed $want, string $what): void { if ($got !== $want) { echo "FAIL $what\ngot:  "; var_dump($got); echo 'want: '; var_dump($want); exit(1); } }
 function error(Closure $run): string { try { $run(); } catch (Throwable $e) { return get_class($e) . ': ' . $e->getMessage(); } return 'no error'; }
 /** The output of a new PHP process that runs `$code`. */
-function run(string $code): string { return (string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d html_errors=0 -d extension=' . escapeshellarg(getenv('TYPES_EXTENSION')) . ' -r ' . escapeshellarg($code) . ' 2>&1'); }
+function run(string $code): string { return (string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d html_errors=0 -d extension=' . escapeshellarg(getenv('TYPES_EXTENSION')) . script($code) . ' 2>&1'); }
 
 $ends = ends();
 $a = text_counted('a', $ends); $b = $a; unset($a);

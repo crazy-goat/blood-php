@@ -1,5 +1,6 @@
 <?php
 // Values that stay for one request, and code at the start and the end of a request and of the process.
+require_once __DIR__ . '/child.php';
 use function Types\{state, direct_state, set_state, set_direct_state, unset_state, count_calls};
 function check(mixed $got, mixed $want, string $what): void { if ($got !== $want) { echo "FAIL $what\ngot:  "; var_dump($got); echo 'want: '; var_dump($want); exit(1); } }
 
@@ -37,10 +38,13 @@ $g = (function () { set_state('gen', 1); yield state('gen'); yield count_calls()
 
 // Each part runs in its own process, because the start and the end are not visible here.
 $run = function (string $hooks, string $code, string $more = ''): string {
-    $command = escapeshellarg(PHP_BINARY) . " -n $more -d display_errors=stderr -d html_errors=0 -d log_errors=0 -d " . escapeshellarg('extension=' . getenv('EXTENSION')) . ' -d ' . escapeshellarg("blood_types.hooks=$hooks") . ' -r ' . escapeshellarg($code) . ' 2>&1';
+    $command = escapeshellarg(PHP_BINARY) . " -n $more -d display_errors=stderr -d html_errors=0 -d log_errors=0 -d " . escapeshellarg('extension=' . getenv('EXTENSION')) . ' -d ' . escapeshellarg("blood_types.hooks=$hooks") . script($code) . ' 2>&1';
     exec($command, $lines, $status);
     return implode("\n", array_filter($lines, fn($l) => $l !== '')) . "\nstatus $status";
 };
+// The other tests start processes in the same way.
+$jit = 'function_exists("opcache_get_status") && ($s = opcache_get_status()) && ($s["jit"]["on"] ?? false) && count($s["scripts"]) > 0';
+check($run('', "echo json_encode($jit);"), json_encode(eval("return $jit;")) . "\nstatus 0", 'the JIT compiler in a new process');
 check($run('', 'echo Types\state("started");'), "nothing\nstatus 0", 'no hooks');
 check($run('error_log', 'echo json_encode([Types\state("started"), Types\state("requests")]), "\n";'), "request start 1\n[true,1]\nrequest end 2\nstatus 0", 'hooks that call PHP');
 check($run('printf', 'echo "page\n";'), "request start 1page\nrequest end 2\nstatus 0", 'text from the hooks');

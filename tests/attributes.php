@@ -57,7 +57,8 @@ namespace {
     check(array_map(fn($a) => $a->newInstance()::class, (new ReflectionClass('Page'))->getAttributes()), ['Types\Mark', 'Types\Tag', 'Types\Tag'], 'attributes in PHP');
     check((new ReflectionClass('Page'))->getAttributes()[0]->newInstance()->all, [1, 'two' => 2], 'arguments in PHP');
     // PHP checks the target when it compiles the code.
-    $code = fn(string $code) => shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d html_errors=0 -d log_errors=0 -d extension=' . escapeshellarg(getenv('EXTENSION')) . ' -r ' . escapeshellarg($code) . ' 2>&1');
+    require_once __DIR__ . '/child.php';
+    $code = fn(string $code) => shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d html_errors=0 -d log_errors=0 -d extension=' . escapeshellarg(getenv('EXTENSION')) . script($code) . ' 2>&1');
     check((bool) preg_match('/Fatal error: Attribute "Types\\\\Tag" cannot target method \(allowed targets: class, parameter\)/', $got = $code("class A { #[Types\\Tag('x')] function f() {} } echo 'compiled';")), true, "wrong target: $got");
     check((bool) preg_match('/Fatal error: Attribute "Types\\\\Mark" must not be repeated/', $got = $code("#[Types\\Mark, Types\\Mark] class A {} echo 'compiled';")), true, "repeated: $got");
 

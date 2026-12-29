@@ -1,5 +1,6 @@
 <?php
 // Constants with types and arrays, `private(set)`, `final` properties and abstract static methods. The same classes in PHP must give the same results.
+require_once __DIR__ . '/child.php';
 require __DIR__ . '/rss.php';
 function check(mixed $got, mixed $want, string $what): void { if ($got !== $want) { echo "FAIL $what\ngot:  "; var_dump($got); echo 'want: '; var_dump($want); exit(1); } }
 $nested = ["a\0ż" => ['a', 'b', ''], 12 => 0.5, -3 => true, 13 => null, '' => 'ż', 'list' => [[], 'deep' => ['a', 'b', '']], 40 => 1];
@@ -104,7 +105,7 @@ check($results['Types'], $results['Plain'], 'classes');
 check(str_starts_with($got = $error(fn() => Types\Magic::any()), 'Error: Cannot call abstract method Magic::'), true, "abstract __callStatic: $got");
 
 // PHP refuses the same child classes.
-$run = fn(string $code) => trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d html_errors=0 -d extension=' . escapeshellarg(getenv('EXTENSION')) . ' -r ' . escapeshellarg($code) . ' 2>&1'));
+$run = fn(string $code) => trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d html_errors=0 -d extension=' . escapeshellarg(getenv('EXTENSION')) . script($code) . ' 2>&1'));
 $wrong = ['class Bad extends Types\Model { static function hidden(): array {} }' => 'abstract method', 'abstract class Bad extends Types\Model { function table($value = 1): string {} }' => 'Cannot make static method',
     'abstract class Bad extends Types\Model { const MAP = 1; }' => 'final constant'];
 if (PHP_VERSION_ID >= 80300) $wrong['abstract class Bad extends Types\Model { const string RATE = "a"; }'] = 'must be compatible with';

@@ -1,5 +1,6 @@
 <?php
 // Blood values in objects. Each value has 100 KB that are not zero, so a leak is visible in the memory of the process.
+require_once __DIR__ . '/child.php';
 require __DIR__ . '/rss.php';
 use Types\{Document, Report, Buffer, Number, NoNative};
 function check(mixed $got, mixed $want, string $what): void { if ($got !== $want) { echo "FAIL $what\ngot:  "; var_dump($got); echo 'want: '; var_dump($want); exit(1); } }
@@ -129,7 +130,7 @@ foreach ($cases as $name => $run) {
 
 // The end of a process with live objects.
 $run = function (string $code): string {
-    exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=stderr -d html_errors=0 -d log_errors=0 -d ' . escapeshellarg('extension=' . getenv('EXTENSION')) . ' -r ' . escapeshellarg('$d = new Types\Document("a b"); ' . $code) . ' 2>&1', $lines, $status);
+    exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=stderr -d html_errors=0 -d log_errors=0 -d ' . escapeshellarg('extension=' . getenv('EXTENSION')) . script('$d = new Types\Document("a b"); ' . $code) . ' 2>&1', $lines, $status);
     return implode("\n", array_filter($lines, fn($l) => $l !== '')) . "\nstatus $status";
 };
 check($run('echo $d->text(), "\n"; exit(3);'), "a b\nstatus 3", 'exit');

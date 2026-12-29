@@ -84,7 +84,8 @@ foreach (['Types', 'Plain'] as $n) {
 check($results['Types'], $results['Plain'], 'classes');
 
 // PHP compares the methods of a child class with these types.
-$run = fn(string $code) => trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d html_errors=0 -d extension=' . escapeshellarg(getenv('EXTENSION')) . ' -r ' . escapeshellarg($code) . ' 2>&1'));
+require_once __DIR__ . '/child.php';
+$run = fn(string $code) => trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d display_errors=1 -d html_errors=0 -d extension=' . escapeshellarg(getenv('EXTENSION')) . script($code) . ' 2>&1'));
 foreach (['take(Countable&Stringable $value): Countable', 'take(Countable&Traversable $value): Stringable', 'both(ArrayAccess&Countable $value): Countable&Traversable'] as $method) {
     $out = $run("class Bad extends Types\\TypedBase implements Types\\Pairs { public function both(\$value): Countable&Traversable {} public function $method {} }");
     if (str_starts_with($method, 'both')) $out = $run("class Bad implements Types\\Pairs { public function $method {} }");

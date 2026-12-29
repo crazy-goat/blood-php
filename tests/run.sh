@@ -25,7 +25,7 @@ ${CC:-cc} "$@" -w -O1 -DCOMPILE_DL_ORACLE $("$config" --includes) tests/oracle/o
 flags='' label=''
 fail() { echo "FAIL  $1: see $OUT/test/$2"; touch "$OUT/test/failed"; }
 # shellcheck disable=SC2086
-run() { EXTENSION="$(cd "$OUT" && pwd)/$1.so" TYPES_EXTENSION="$(cd "$OUT" && pwd)/types.so" "$php" -n $flags -d extension="$(cd "$OUT" && pwd)/$1.so" "tests/$2.php"; }
+run() { PHP_FLAGS="$flags" EXTENSION="$(cd "$OUT" && pwd)/$1.so" TYPES_EXTENSION="$(cd "$OUT" && pwd)/types.so" "$php" -n $flags -d extension="$(cd "$OUT" && pwd)/$1.so" "tests/$2.php"; }
 
 # The exit status must be 0. With an .expected file, the output must be the same.
 check() {

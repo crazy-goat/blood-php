@@ -1,10 +1,11 @@
 <?php
 // A protocol with a class of the extension: files in memory. The same class in PHP must give the same results.
+require_once __DIR__ . '/child.php';
 require __DIR__ . '/rss.php';
 function check(mixed $got, mixed $want, string $what): void { if ($got !== $want) { echo "FAIL $what\ngot:  "; var_dump($got); echo 'want: '; var_dump($want); exit(1); } }
 function error(Closure $run): string { try { $run(); } catch (Throwable $e) { return get_class($e) . ': ' . $e->getMessage(); } return 'no error'; }
 /** The output of a new PHP process that runs `$code`. */
-function run(string $code, string $options = ''): string { return (string) shell_exec(escapeshellarg(PHP_BINARY) . " -n -d display_errors=1 -d html_errors=0 $options -d extension=" . escapeshellarg(getenv('TYPES_EXTENSION')) . ' -r ' . escapeshellarg($code) . ' 2>&1'); }
+function run(string $code, string $options = ''): string { return (string) shell_exec(escapeshellarg(PHP_BINARY) . " -n -d display_errors=1 -d html_errors=0 $options -d extension=" . escapeshellarg(getenv('TYPES_EXTENSION')) . script($code) . ' 2>&1'); }
 
 class Memory {
     public mixed $context = null;
@@ -122,9 +123,9 @@ check([fwrite($f, 'next'), fclose($f), file_get_contents('types-mem://t')], [4, 
 // The protocols exist in each request, also for a different machine.
 check(array_values(array_filter(stream_get_wrappers(), fn($w) => str_starts_with($w, 'types'))), ['types-mem', 'types.remote', 'types-late', 'types-mem2'], 'protocols');
 check([stream_is_local('types-mem://a'), stream_is_local('types.remote://a')], [true, false], 'local');
-$code = 'file_put_contents("types.remote://a", "<?php echo 5;"); include "types.remote://a";';
+$code = 'file_put_contents("types.remote://a", "<?php echo \"included\";"); include "types.remote://a";';
 check(str_contains($out = run($code), 'allow_url_include=0'), true, "include from a different machine: $out");
-check(str_contains($out = run($code, '-d allow_url_include=1'), '5'), true, "allowed include: $out");
+check(str_ends_with($out = run($code, '-d allow_url_include=1'), 'included'), true, "allowed include: $out");
 check(str_contains($out = run('echo 1;', '-d disable_functions=stream_wrapper_register'), '"stream_wrapper_register" not found'), true, "disabled function: $out");
 // A failure stops neither the function at the start of the request nor a later protocol.
 check(str_contains($out = run('echo "page";', '-d blood_types.hooks=printf -d disable_functions=stream_wrapper_register'), 'request start 1'), true, "hook after a disabled function: $out");

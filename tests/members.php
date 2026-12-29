@@ -114,7 +114,8 @@ namespace {
     equal('no parent method', message(fn() => (new Types\HttpError('x'))->no_parent('nothing')), 'Error: Types\HttpError cannot call parent::nothing()');
     equal('private parent method', message(fn() => (new Types\HttpError('x'))->no_parent('__clone')), 'Error: Types\HttpError cannot call parent::__clone()');
     equal('no parent class', message(fn() => new class('a') extends Types\Shape { function __construct($n) {} function area(): float { return 1; } protected function scale(float $by, Types\Shape|int ...$rest): static { return $this; } }), 'none');
-    equal('child without a method', str_contains(shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d ' . escapeshellarg('extension=' . getenv('TYPES_EXTENSION')) . ' -r ' . escapeshellarg('class A extends Types\Shape {}') . ' 2>&1'), 'contains 2 abstract methods'), true);
+    require_once __DIR__ . '/child.php';
+    equal('child without a method', str_contains(shell_exec(escapeshellarg(PHP_BINARY) . ' -n -d ' . escapeshellarg('extension=' . getenv('TYPES_EXTENSION')) . script('class A extends Types\Shape {}') . ' 2>&1'), 'contains 2 abstract methods'), true);
 
     $work = function () {
         for ($i = 0; $i < 3000; $i++) {
