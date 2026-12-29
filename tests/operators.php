@@ -29,3 +29,8 @@ $sum = new Amount(0); for ($i = 0; $i < 1000; $i++) $sum += $i; echo show($sum),
 $r = new Amount(1); $s = &$r; $s += 5; echo show($r), "\n";
 $o = new stdClass; $o->a = new Amount(1); $o->a .= 5; $o->b = [new Amount(2)]; $o->b[0] **= 3; $o->b[0]++; echo show($o->a), show($o->b[0]), "\n";
 var_dump(new Amount(5));
+// PHP calculates constant expressions with other functions than normal code.
+const NOT = [!new Amount(5), !new Amount(0), !!new Amount(5), !new More(7)]; var_dump(NOT);
+const OTHERS = [~new Amount(5), -new Amount(5), +new Amount(5), new Amount(5) + 1, 1 . new Amount(5), new Amount(5) xor true, new Amount(5) && false, new Amount(0) || false, new Amount(5) ?: 1, new Amount(5) <=> 4, new Amount(5) == 5];
+echo implode(' ', array_map('show', OTHERS)), "\n";
+function not($x = !new Amount(5), $y = !new Amount(0)) { static $z = !new Amount(3); var_dump($x, $y, $z); } not(); not();

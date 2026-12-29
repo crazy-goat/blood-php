@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `!` on an object with operators in a constant expression, such as a default value of a parameter, does not crash PHP.
+
 ## [0.1.1] - 2026-12-29
 
 ### Added

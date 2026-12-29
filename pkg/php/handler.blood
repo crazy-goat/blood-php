@@ -18,7 +18,7 @@ pub enum Cast { Int, Float, Bool, String, Number }
 /// right side is `.Null`. PHP limits the types of the result, and an object must be new. With `.None`, PHP does the same as without your code, usually a `TypeError`.
 pub fn Class.operators(mut c: Class, run: (Operator, Data, Data) -> Option<Value>) {
     if c.task.running {
-        if c.task.function == RUNS_OPERATOR { c.task.result = run(operator_of(c.task.args.int(0)), c.task.args.items[1], c.task.args.items[2]) }
+        if c.task.function == RUNS_OPERATOR && operator_of(c.task.args.int(0)) is .Some(operator) { c.task.result = run(operator, c.task.args.items[1], c.task.args.items[2]) }
         return
     }
     c.add_handler(HAS_OPERATORS, "operators")
@@ -62,9 +62,12 @@ priv fn Class.add_handler(mut c: Class, bit: u64, name: str) {
     c.native |= bit
 }
 
-priv fn operator_of(code: i64) -> Operator {
+/// `None` for a code that has no `Operator`: PHP sends ZEND_BOOL_NOT (14) for `!` in a constant expression.
+priv fn operator_of(code: i64) -> Option<Operator> {
     let all: Vec<Operator> = [.Add, .Subtract, .Multiply, .Divide, .Modulo, .ShiftLeft, .ShiftRight, .Concat, .BitOr, .BitAnd, .BitXor, .Power, .BitNot]
-    if code == 15 { .BoolXor } else { all[(code - 1).cast_unsigned()] }
+    if code == 15 { return .Some(.BoolXor) }
+    if code < 1 || code > 13 { return .None }
+    .Some(all[(code - 1).cast_unsigned()])
 }
 
 priv fn cast_of(code: i64) -> Cast {
@@ -152,9 +155,9 @@ fn run_handler(block: u64, describe: (mut Module) -> ()) needs { Runtime, Versio
 
 /// The types that the optimizer of PHP expects from an operator with an object (binary_op_result_type in
 /// zend_inference.c). PHP does not check them, and the JIT compiler damages the memory after a different type.
-priv fn operator_mask(code: i64, left: u64, right: u64, in_place: bool) -> u32 needs { std.Unsafe } {
+priv fn operator_mask(operator: Operator, left: u64, right: u64, in_place: bool) -> u32 needs { std.Unsafe } {
     let common = MAY_BE_OBJECT | MAY_BE_FALSE
-    match operator_of(code) {
+    match operator {
         .Concat => MAY_BE_STRING,
         .BoolXor => MAY_BE_BOOL,
         .BitNot => MAY_BE_OBJECT | MAY_BE_LONG,
@@ -162,7 +165,7 @@ priv fn operator_mask(code: i64, left: u64, right: u64, in_place: bool) -> u32 n
         .Add | .Subtract | .Multiply | .Divide | .Power => {
             // `$a++` is the same call as `$a += 1`, but PHP expects an object.
             let one = get_u8(right, ZVAL_TYPE) == IS_LONG && get_u64(right, 0) == 1
-            if in_place && one && (code == 1 || code == 2) { return MAY_BE_OBJECT }
+            if in_place && one && (operator == .Add || operator == .Subtract) { return MAY_BE_OBJECT }
             if get_u8(left, ZVAL_TYPE) == IS_DOUBLE || get_u8(right, ZVAL_TYPE) == IS_DOUBLE { return common | MAY_BE_DOUBLE }
             common | MAY_BE_LONG | MAY_BE_DOUBLE
         }
@@ -267,8 +270,10 @@ priv fn is_one(at: u64) -> bool needs { std.Unsafe } { at != 0 && get_u8(at, ZVA
 @c_fn("php_ext_operator")
 fn operator_entry(code: u8, result: std.ffi.MutPtr<u8>, left: std.ffi.Ptr<u8>, right: Option<std.ffi.Ptr<u8>>) -> i32 {
     provide { Runtime, Threads, std.Unsafe } {
+        // PHP then calculates `!` from the cast to bool, as for each object.
+        let .Some(operator) = operator_of(code.to_i64()) else { return -1 }
         let other = if right is .Some(r) { r.raw() } else { 0 }
-        let mask = operator_mask(code.to_i64(), left.raw(), other, result.raw() == left.raw())
+        let mask = operator_mask(operator, left.raw(), other, result.raw() == left.raw())
         let held = keep_operands(left.raw(), other)
         let made = call_operands(HAS_OPERATORS, RUNS_OPERATOR, code.to_i64(), held, if other == 0 { 0 } else { held + ZVAL_SIZE }, mask)
         drop_operands(held)
