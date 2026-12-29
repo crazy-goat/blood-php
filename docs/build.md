@@ -8,7 +8,13 @@ sh pkg/php/build.sh demo
 
 The result is `out/demo.so`. Blood compiles the code, and needs Clang 16 or newer for this. The C compiler only links it.
 
-The build uses link-time optimization, which makes the extension faster. If the linker cannot read the output of your Clang, `build.sh` shows a message and builds without this optimization. On Linux, Blood needs `ld.lld` from the package `lld` for it. Without `ld.lld`, Blood builds without this optimization and shows no message.
+The build uses link-time optimization, which makes the extension faster. But the build then takes more time, mostly on Linux: about 8 seconds and not 2 for a small extension. During development, set `LTO=off`:
+
+```bash
+LTO=off sh pkg/php/build.sh demo
+```
+
+If the linker cannot read the output of your Clang, `build.sh` shows a message and builds without this optimization. On Linux, Blood needs `ld.lld` from the package `lld` for it. Without `ld.lld`, Blood builds without this optimization and shows no message.
 
 To use a different PHP, set `PHP_CONFIG`:
 

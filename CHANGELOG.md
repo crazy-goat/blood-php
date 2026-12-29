@@ -12,6 +12,7 @@
 
 - `build.sh` uses the link-time optimization of Blood. A callback for each element of an array takes up to 28 % less time.
 - `build.sh` stops if the extension has no function `get_module`.
+- `LTO=off` builds without the link-time optimization, which is faster during development.
 
 ## [0.1.0] - 2026-12-29
 
