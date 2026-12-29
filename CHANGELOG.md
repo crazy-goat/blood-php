@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-29
+
+The first release. The API can still change before version 1.0.0.
+
 ### Added
 
 - Constants with a type, `"final int LIMIT"`, and constants with an array as the value, also global ones.
@@ -32,7 +36,7 @@
 - PHP signatures describe functions, methods and properties: `m.function("repeat(string text, int times = 2): string", repeat)`.
 - The `php` package: functions with `int`, `float`, `bool`, `string` and `array`, optional parameters, `null`, and simple classes. Array keys and destructors work as in PHP.
 - PHP 8.2, 8.3, 8.4, 8.5 and 8.6, NTS and ZTS, on Linux (x86-64, arm64) and macOS (Apple silicon).
-- Documentation in `docs/`, with [rules for new versions](docs/stability.md).
+- Documentation in `docs/`, with [rules for new versions](https://github.com/crazy-goat/blood-php/blob/main/docs/stability.md).
 - A mistake in the description of an extension, such as a wrong type, a reserved name or a class that already exists, stops the start of PHP with a message that shows the cause.
 - Global constants: `m.constant`.
 - A trap in Blood gives an `Error` with the PHP function, the cause and the place in the source. PHP continues.

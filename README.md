@@ -34,7 +34,7 @@ The result is a normal PHP extension. It does not use PHP FFI.
 - Linux on x86-64 and arm64, macOS on Apple silicon
 - Functions, arrays, classes, interfaces, enums, attributes, operators, exceptions, settings and calls to PHP.
 
-The [limits](docs/limits.md) show what does not work. The page [Stable parts and version numbers](docs/stability.md) shows what can change in a new version.
+The [limits](docs/limits.md) show what does not work. The package has no version 1.0 yet, so a new minor version can change the API. The page [Stable parts and version numbers](docs/stability.md) shows what can change in a new version.
 
 ## Documentation
 
