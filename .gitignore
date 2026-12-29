@@ -2,6 +2,8 @@
 out/
 # build.sh makes this file from versions/
 php_version.blood
+# The lock of build.sh
+.build-lock/
 __pycache__/
 .DS_Store
 # Scratch files of the workflow

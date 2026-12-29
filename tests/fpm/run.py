@@ -86,9 +86,16 @@ class Fpm:
             args.append("-R")
         for e in ("hello", "types"):
             args += ["-d", f"extension={os.path.abspath(os.environ.get('OUT', 'out'))}/{e}.so"]
+        # Before PHP 8.5, opcache is a separate file, and `-n` does not load it.
+        if opcache and "Zend OPcache" not in subprocess.run([fpm, "-n", "-m"], capture_output=True, text=True).stdout:
+            args += ["-d", "zend_extension=opcache"]
         args += ["-d", f"opcache.enable={int(opcache)}", "-d", "display_errors=1", "-d", "html_errors=0"]
         self.p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.wait()
+        state = request("action=opcache")
+        if state != str(int(opcache)):
+            self.stop()
+            sys.exit(f"FAIL  opcache must be {'on' if opcache else 'off'}, but the page says {state!r}")
 
     def wait(self):
         for _ in range(100):

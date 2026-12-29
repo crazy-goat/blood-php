@@ -58,8 +58,20 @@ jobs:
       - if: failure()
         run: tail -n 50 out/*/log.txt
 
-  # The matrix has no PHP-FPM and no documentation tests. This job uses the PHP of the runner image.
+  # The matrix has no PHP-FPM and no documentation tests. These jobs use the PHP of the runner image.
+  # Each part is a job of its own, so that the jobs run at the same time.
   fpm-docs:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: fpm
+            command: tests/run.sh "$(ls /usr/sbin/php-fpm*)"
+          - part: docs
+            command: python3 tests/docs.py
+          - part: project
+            command: python3 tests/project.py && python3 tests/project.py --docker
+    name: fpm-docs (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -73,13 +85,10 @@ jobs:
           curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/blood.sh" https://blood-lang.org/install.sh
           sh "$RUNNER_TEMP/blood.sh" --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - run: tests/run.sh "$(ls /usr/sbin/php-fpm*)"
-      - run: python3 tests/docs.py
-      - run: python3 tests/project.py
-      - run: python3 tests/project.py --docker
+      - run: ${{ matrix.command }}
         env:
           IMAGES: 8.4-cli 8.2-fpm 8.6-nts 8.6-zts
-      - if: failure()
+      - if: failure() && matrix.part == 'fpm'
         run: tail -n 50 out/test/*.txt
 
   ci-ok:

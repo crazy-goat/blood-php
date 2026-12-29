@@ -10,6 +10,9 @@
 
 - `!` on an object with operators in a constant expression, such as a default value of a parameter, does not crash PHP.
 - A trap in Blood code does not crash PHP if a different fiber waits in a call to the extension.
+- `tests/run.sh` stops if a test of `blood test` fails.
+- The PHP-FPM tests with opcache load opcache on PHP 8.2 to 8.4, and stop if opcache is not on.
+- Two builds at the same time give the correct extensions: the second build waits for the first one.
 
 ## [0.1.1] - 2026-12-29
 
