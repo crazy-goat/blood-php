@@ -57,4 +57,12 @@ header 1
 build
 [ "$status" != 0 ] && grep -q "debug builds of PHP are not supported" "$dir/log" || fail "a debug build of PHP"
 
+header 0
+BROKEN=1 LTO=off build
+[ "$status" != 0 ] && [ "$(cat "$dir/log")" = "true error" ] && [ "$(wc -l < "$dir/links")" -eq 1 ] ||
+    fail "a failed link with LTO=off"
+BROKEN=1 LTO=full build
+[ "$status" != 0 ] && [ "$(wc -l < "$dir/links")" -eq 2 ] &&
+    grep -qx "build.sh: the link failed; trying again without link-time optimization" "$dir/log" ||
+    fail "a failed link with link-time optimization"
 echo "ok    build.sh"

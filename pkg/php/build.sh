@@ -81,12 +81,14 @@ trap 'exit 130' HUP INT TERM
 cat "$lib/versions/$php.blood.in" "$lib/threads/$threads.blood.in" > "$lib/php_version.blood"
 if [ -z "$target" ]; then
     blood build "$package" --emit staticlib --lto "$lto" -o "$out/lib$package.a"
-    if ! link || ! exports; then
-        echo "build.sh: the linker cannot use the link-time optimization of this Clang; building without it" >&2
+    if [ "$lto" = off ]; then
+        link
+    elif ! link || ! exports; then
+        echo "build.sh: the link failed; trying again without link-time optimization" >&2
         blood build "$package" --emit staticlib -o "$out/lib$package.a"
         link
-        exports || fail "$out/$package.so has no function get_module"
     fi
+    exports || fail "$out/$package.so has no function get_module"
 else
     blood build "$package" --emit staticlib --lto "$lto" --target "$target" -o "$out/lib$package.a"
 fi
