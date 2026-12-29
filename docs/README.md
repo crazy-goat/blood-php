@@ -27,8 +27,9 @@ Start with [Your first extension](first-extension.md).
 | [Build](build.md) | Build for your machine and for a different machine |
 | [Your own project](own-project.md) | Use the package outside of this repository, Docker, GitHub Actions |
 | [PHP versions](php-versions.md) | Supported versions, NTS and ZTS, how to add a version |
+| [Stable parts and version numbers](stability.md) | What can change in a new version |
 | [Tests](testing.md) | Run the tests of this project |
 | [Workflow](workflow.md), [Release](release-workflow.md) | How we develop and release this project |
 | [Limits](limits.md) | What does not work, and speed |
 
-The [roadmap](../ROADMAP.md) shows the features that come next.
+The [roadmap](../ROADMAP.md) shows the steps of this project.

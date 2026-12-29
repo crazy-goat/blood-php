@@ -1,6 +1,6 @@
 # blood-php
 
-A Blood package for PHP extensions with no C source. Read `ROADMAP.md` for the next step and `docs/` for the behaviour.
+A Blood package for PHP extensions with no C source. Read the issues on GitHub for the next step and `docs/` for the behaviour. `ROADMAP.md` shows the steps that are done.
 
 ## Commands
 
@@ -19,7 +19,7 @@ bin/lint.sh                      # blood lint, shellcheck, ruff, php -l
 
 ## Rules
 
-- Do one roadmap step in one change: code, tests, documentation, `CHANGELOG.md`, `ROADMAP.md`.
+- Do one issue in one change: code, tests, documentation, `CHANGELOG.md`.
 - Everything must work on all supported PHP versions, NTS and ZTS. Run `tests/matrix.sh`.
 - Do not edit `pkg/php/versions/*`. Change `tools/abi/version.c` and run `tools/abi/generate.sh`.
 - Each fixed position in `zend.blood` needs a `SAME` check in `tools/abi/version.c`.

@@ -30,6 +30,6 @@ The steps go from the easiest to the most difficult. Each step is one change. A 
 | 18 | Attributes | done |
 | 19 | Resources | done |
 | 20 | Streams | done |
-| 21 | Release: packages, long tests, version 1.0 | |
+| 21 | Long tests, rules for new versions, documentation for the first release | done |
 
-The [examples](docs/examples.md) show functions, a class and a practical extension.
+The [issues](https://github.com/crazy-goat/blood-php/issues) show the work that comes next. The [examples](docs/examples.md) show functions, a class and a practical extension.

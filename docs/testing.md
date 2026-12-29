@@ -10,6 +10,19 @@
 
 In a new clone, `blood lint` and `blood test` need the file `pkg/php/php_version.blood`. `pkg/php/build.sh` makes it.
 
+## A long test
+
+Before a release, run a long test with PHP-FPM. It checks each answer, that no worker stops, and that the memory does not grow by 1 MB or more:
+
+```bash
+tests/run.sh
+python3 tests/fpm/run.py /path/to/php-fpm out/long load-opcache 2000000
+```
+
+The last number is the number of requests. The test first sends a quarter of this number to warm up.
+
+On 28 December 2026, this test passed on Linux x86-64 with PHP 8.2 NTS, 8.4 NTS and 8.6 ZTS. Each run had 2.5 million requests and 4 workers. No answer was wrong, no worker stopped, and the memory of the workers did not grow.
+
 ## What the tests compare
 
 - `tests/oracle` is the same extension in C, with the macros of PHP. `arguments`, `types`, `settings` and `operators` must give the same output in Blood and in C.
