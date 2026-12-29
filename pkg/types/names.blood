@@ -11,6 +11,23 @@ fn names(mut m: php.Module) {
 
     m.class("Types\\Labeled") { c =>
         c.method("level(): int") { _this, _args => .Int(1) }
+        c.constant_of("Types\\Level DEFAULT_LEVEL", "\\Types\\Level::Low")
+        c.constant_of("protected HIDDEN_LEVEL", "Types\\Level::High")
+        c.constant_of("BIGGEST", "PHP_INT_MAX")
+        c.constant_of("SAME_LEVEL", "self::DEFAULT_LEVEL")
+    }
+    m.interface("Types\\HasLevel") { c => c.constant_of("LEVEL", "Types\\Level::High") }
+    m.class("Types\\LabeledChild") { c =>
+        c.extends("Types\\Labeled")
+        c.implements("Types\\HasLevel")
+    }
+    m.class("Types\\WrongLevel") { c =>
+        c.constant_of("NO_CASE", "Types\\Level::Missing")
+        c.constant_of("int WRONG_TYPE", "Types\\Level::Low")
+    }
+    m.add_enum("Types\\Size") { c =>
+        c.add_case("Small")
+        c.constant_of("DEFAULT", "self::Small")
     }
     m.class("Types\\Faulty") { c =>
         c.extends("Exception")

@@ -59,7 +59,18 @@ m.function("demo_other_suit(\\Demo\\Suit suit): \\Demo\\Suit", other_suit)
 - To compare two cases of the same enum, compare their names.
 - If the enum or the case does not exist, or the name is a different constant, `php.enum_case` gives `.None` and PHP has an exception. Then return `.Thrown`.
 
+## A case as a class constant
+
+`c.constant_of` gives a constant the value of a case:
+
+```blood
+fn job(mut c: php.Class) {
+    c.constant_of("Demo\\Suit DEFAULT_SUIT", "Demo\\Suit::Hearts")
+}
+```
+
+Then `Demo\Job::DEFAULT_SUIT === Demo\Suit::Hearts` is true, also in a child class. See [constants of a class](classes.md#a-constant-with-the-value-of-a-different-constant).
+
 ## Limits
 
-- The value of a constant cannot be a case.
 - PHP 8.3 can clone a case of an enum from an extension, and the copy is not `===` to the case. This is an error in PHP 8.3 and also occurs with `Random\IntervalBoundary`. The other versions throw an `Error`.

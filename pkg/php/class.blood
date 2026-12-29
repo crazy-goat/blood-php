@@ -29,7 +29,8 @@ pub enum ClassKind { Class, Exception, Interface, Enum }
 
 pub struct Property { param: Param, access: u32 }
 
-pub struct ClassConstant { name: str, access: u32, value: Data, attributes: Vec<Attribute>, type_: Types }
+/// With an `expression`, PHP finds the value at the first use, and `value` is not in use.
+pub struct ClassConstant { name: str, access: u32, value: Data, expression: str, attributes: Vec<Attribute>, type_: Types }
 
 fn new_class(name: str, access: u32, move task: Task) -> Class {
     Class {
@@ -109,7 +110,7 @@ pub fn Class.add_case_value(mut c: Class, name: str, move value: Data) {
     match read_name(name, false, 0u32) {
         .Ok(read) => {
             c.check_constant(name, read.name)
-            c.cases.push(ClassConstant { name: read.name, access: ACC_PUBLIC | constant_flags(read.attributes), value, attributes: read.attributes, type_: Types { bits: 0, classes: "", iterable: false } })
+            c.cases.push(ClassConstant { name: read.name, access: ACC_PUBLIC | constant_flags(read.attributes), value, expression: "", attributes: read.attributes, type_: Types { bits: 0, classes: "", iterable: false } })
         }
         .Err(problem) => c.fail(name, problem),
     }
@@ -144,6 +145,20 @@ fn is_constant(value: Data) -> bool {
 pub fn Class.constant(mut c: Class, signature: str, move value: Data) {
     if c.task.running { return }
     if !is_constant(value) { c.fail(signature, "a constant must be null, a bool, a number, a string or an array of them") }
+    c.add_constant(signature, value, "")
+}
+
+/// Adds a constant with the value of a different constant or of a case of an enum, for example
+/// `c.constant_of("Demo\\Level DEFAULT", "Demo\\Level::Low")`. PHP finds the value at the first use in each request.
+pub fn Class.constant_of(mut c: Class, signature: str, name: str) {
+    if c.task.running { return }
+    match read_constant_reference(name) {
+        .Ok(text) => c.add_constant(signature, .Null, text),
+        .Err(problem) => c.fail(signature, problem),
+    }
+}
+
+priv fn Class.add_constant(mut c: Class, signature: str, move value: Data, expression: str) {
     match read_class_constant(signature) {
         .Ok(read) => {
             if c.kind == .Interface && read.access & (ACC_PROTECTED | ACC_PRIVATE) != 0 { c.fail(signature, "a constant of an interface must be public") }
@@ -152,8 +167,8 @@ pub fn Class.constant(mut c: Class, signature: str, move value: Data) {
             let bits = read.type_.bits
             // PHP also changes an int to a float here.
             if value is .Int(n) && bits & (MAY_BE_LONG | MAY_BE_DOUBLE) == MAY_BE_DOUBLE { value = .Float(n.to_f64()) }
-            if (bits != 0u32 || read.type_.classes != "") && value_mask_of(value) & bits == 0 { c.fail(signature, "the value has a different type") }
-            c.constants.push(ClassConstant { name: read.name, access: visible(read.access) | constant_flags(read.attributes), value, attributes: read.attributes, type_: read.type_ })
+            if expression == "" && (bits != 0u32 || read.type_.classes != "") && value_mask_of(value) & bits == 0 { c.fail(signature, "the value has a different type") }
+            c.constants.push(ClassConstant { name: read.name, access: visible(read.access) | constant_flags(read.attributes), value, expression: expression.clone(), attributes: read.attributes, type_: read.type_ })
         }
         .Err(problem) => c.fail(signature, problem),
     }

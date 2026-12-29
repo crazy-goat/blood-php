@@ -73,6 +73,7 @@ const IS_DOUBLE: u8 = 5u8
 const IS_STRING: u8 = 6u8
 const IS_ARRAY: u8 = 7u8
 const IS_OBJECT: u8 = 8u8
+const IS_CONSTANT_AST: u8 = 11u8
 const IS_REFERENCE: u8 = 10u8
 /// In the type of a zval: the value has a reference count.
 const TYPE_REFCOUNTED: u32 = 256u32
@@ -184,7 +185,9 @@ const E_CORE_WARNING: i32 = 32
 /// Before the zend_function_entry table: for a class, its Property records, their number and their
 /// Default records, and the position of the class. For the module, its Class records and their number, then its Constant records
 /// and their number.
-const HEADER_SIZE: u64 = 104
+const HEADER_SIZE: u64 = 112
+/// Only in the header of the module, NTS: the constants from `later_constants`, or 0.
+const HEADER_LATER: u64 = 104
 /// Only in the header of the module: "alias|name" for each class alias, with "|" between them.
 const HEADER_ALIASES: u64 = 96
 const HEADER_SHARED: u64 = 80
@@ -295,6 +298,21 @@ const ELEMENT_KEY: u64 = 24
 /// sizeof(zend_array), and GC_IMMUTABLE: PHP makes a copy before a change.
 const HASH_SIZE: u64 = 56
 const GC_IMMUTABLE: u32 = 64u32
+/// zend_ast_ref, then a zend_ast_zval with the kind ZEND_AST_CONSTANT.
+const AST_REF_SIZE: u64 = 8
+const AST_ZVAL_SIZE: u64 = 24
+const AST_ZVAL_VALUE: u64 = 8
+const AST_CONSTANT: u32 = 65u32
+/// IS_CONSTANT_AST, GC_IMMUTABLE and GC_PERSISTENT.
+const GC_AST: u32 = 203u32
+/// The class has a constant that PHP did not evaluate.
+const ACC_HAS_AST_CONSTANTS: u32 = 16777216u32
+const ACC_IMMUTABLE: u32 = 128u32
+/// PHP runs the file in opcache.preload.
+const COMPILE_PRELOAD: u32 = 32768u32
+const MODULE_TYPE: u64 = 140
+/// `dl` loaded the module.
+const MODULE_TEMPORARY: u8 = 2u8
 
 @repr(C) @derive(Copy)
 struct Zval { value: u64, type_: u32, extra: u32 }
@@ -465,6 +483,12 @@ pub extern service Runtime {
     fn unblock_fibers() = "zend_fiber_switch_unblock";
     @c_symbol("php_ext_startup")
     fn startup() -> std.ffi.CFn<fn(i32, i32) -> i32>;
+    @c_symbol("php_ext_class_linked")
+    fn class_linked() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>) -> ()>;
+    /// Calls `callback` for each class in PHP code that has a name.
+    fn on_class(callback: std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>) -> ()>) = "zend_observer_class_linked_register";
+    /// A place for an address that is different in each request and each thread.
+    fn new_map_slot() -> u64 = "zend_map_ptr_new";
     /// Returns 1, or 0 after a trap.
     fn register(number: i32) -> i32 = "php_ext_register";
     fn trap_code() -> i32 = "blood_last_trap_code";
@@ -1421,7 +1445,13 @@ priv fn class_constants(constants: Vec<ClassConstant>) -> u64 needs { Runtime, s
         let at = out + i * CLASS_CONSTANT_SIZE
         set_u64(at, 0, permanent_text(constants[i].name))
         set_u64(at, CONSTANT_LEN, constants[i].name.len())
-        put_data(at + CONSTANT_VALUE, constants[i].value)
+        if constants[i].expression != "" {
+            set_u32(at + CONSTANT_VALUE, 0, IS_CONSTANT_AST.to_u32())
+            set_u64(at + CONSTANT_VALUE, DEFAULT_VALUE, permanent_text(constants[i].expression))
+            set_u64(at + CONSTANT_VALUE, DEFAULT_LEN, constants[i].expression.len())
+        } else {
+            put_data(at + CONSTANT_VALUE, constants[i].value)
+        }
         set_u32(at, CLASS_CONSTANT_ACCESS, constants[i].access)
         let classes = constants[i].type_.classes
         set_u32(at, CLASS_CONSTANT_MASK, type_flags(constants[i].type_.bits, classes, constants[i].type_.iterable))
@@ -1487,6 +1517,12 @@ fn register_entry(number: i32) -> i32 {
         let module = module_with_number(number)
         if refuse_conflict(module) { return 1 }
         let header = get_u64(module, MODULE_FUNCTIONS) - HEADER_SIZE
+        let later = has_expression(get_u64(header, 0), get_u64(header, HEADER_COUNT))
+        // PHP has no function that removes the callback `class_linked`, so the extension must stay until the process ends.
+        if later && get_u8(module, MODULE_TYPE) == MODULE_TEMPORARY {
+            report_start(E_CORE_WARNING, "an extension with Class.constant_of cannot start with dl(); load it in php.ini")
+            return 2
+        }
         if get_u64(header, HEADER_SETTING_COUNT) > 0 {
             connect_settings(get_u64(header, HEADER_SETTINGS), get_u64(header, HEADER_SETTING_COUNT), module)
             if Runtime.add_settings(std.ffi.Ptr.from_raw<u8>(get_u64(header, HEADER_SETTINGS)), number) != 0 {
@@ -1508,6 +1544,10 @@ fn register_entry(number: i32) -> i32 {
                     let _ = refuse_class(record, problem)
                     return 2
                 }
+            }
+            if later {
+                Runtime.on_class(Runtime.class_linked())
+                if !ZTS { set_u64(header, HEADER_LATER, later_constants(get_u64(header, 0), get_u64(header, HEADER_COUNT))) }
             }
             if !register_class_aliases(c_text(get_u64(header, HEADER_ALIASES))) { return 2 }
             for i in 0..get_u64(header, HEADER_CONSTANT_COUNT) {
@@ -1760,7 +1800,79 @@ priv fn register_class(record: u64) -> bool needs { Runtime, Version, Pointers, 
     }
     if !register_native(record, class.raw()) || !declare_properties(record, class) { return false }
     add_class_attributes(record, class.raw())
+    // A class can also get such a constant from a parent or an interface. With this, each request and each thread
+    // has its own values.
+    if get_u32(class.raw(), CLASS_FLAGS) & ACC_HAS_AST_CONSTANTS != 0 && get_u64(class.raw(), CLASS_MUTABLE) == 0 {
+        set_u64(class.raw(), CLASS_MUTABLE, Runtime.new_map_slot())
+    }
     true
+}
+
+/// Whether PHP finds the value of a constant of one of the classes at `records` later.
+priv fn has_expression(records: u64, count: u64) -> bool needs { std.Unsafe } {
+    for i in 0..count {
+        let record = records + i * CLASS_RECORD_SIZE
+        for k in 0..get_u64(record, CLASS_RECORD_CONSTANT_COUNT) {
+            if get_u8(get_u64(record, CLASS_RECORD_CONSTANTS) + k * CLASS_CONSTANT_SIZE + CONSTANT_VALUE, 0) == IS_CONSTANT_AST { return true }
+        }
+    }
+    false
+}
+
+/// Each zend_class_constant of the classes at `records` with an expression, and the address of the expression. A 0 ends the list.
+priv fn later_constants(records: u64, count: u64) -> u64 needs { Runtime, Threads, std.Unsafe } {
+    let found = Vec.new<u64>()
+    for i in 0..count {
+        let table = started_class(c_text(get_u64(records + i * CLASS_RECORD_SIZE, 0))) + CLASS_CONSTANTS
+        for k in 0..get_u32(table, ARRAY_USED).to_u64() {
+            let bucket = get_u64(table, ARRAY_DATA) + k * BUCKET_SIZE
+            if get_u8(bucket, ZVAL_TYPE) != 0u8 && get_u8(get_u64(bucket, 0), ZVAL_TYPE) == IS_CONSTANT_AST { found.push(get_u64(bucket, 0)) }
+        }
+    }
+    let out = permanent((found.len() * 2 + 1) * 8)
+    for i in 0..found.len() {
+        set_u64(out, i * 16, found[i])
+        set_u64(out, i * 16 + 8, get_u64(found[i], 0))
+    }
+    out
+}
+
+/// PHP does not call `class_linked` for an anonymous class, so PHP can write an object of the request into a
+/// permanent constant. This puts the expressions back at the start and the end of each request. With ZTS, a
+/// different thread can use the constant at the same time, so there this is not possible.
+fn restore_constants(header: u64) needs { std.Unsafe } {
+    let at = get_u64(header, HEADER_LATER)
+    if at == 0 { return }
+    while get_u64(at, 0) != 0 {
+        set_u64(get_u64(at, 0), 0, get_u64(at, 8))
+        set_u32(get_u64(at, 0), ZVAL_TYPE, IS_CONSTANT_AST.to_u32())
+        at += 16
+    }
+}
+
+/// PHP calls this for each class in PHP code when the class is complete, but not for an anonymous class. Without opcache, the class has the same
+/// zend_class_constant as its internal parent, and PHP writes an object of the request into it. So the class gets
+/// its own copy for the time of the request. opcache does not call this while it compiles a file for its cache,
+/// and PHP keeps the values of a class from the cache (ACC_IMMUTABLE) in a separate table. A class from
+/// opcache.preload goes to the cache later, so it must not have memory of a request.
+@c_fn("php_ext_class_linked")
+fn class_linked_entry(class: std.ffi.Ptr<u8>, _name: std.ffi.Ptr<u8>) {
+    provide { Runtime, Threads, std.Unsafe } {
+        if get_u32(compiler_globals(), GLOBALS_COMPILER_OPTIONS) & COMPILE_PRELOAD != 0 { return }
+        if get_u32(class.raw(), CLASS_FLAGS) & (ACC_HAS_AST_CONSTANTS | ACC_IMMUTABLE) != ACC_HAS_AST_CONSTANTS { return }
+        let table = class.raw() + CLASS_CONSTANTS
+        let data = get_u64(table, ARRAY_DATA)
+        for i in 0..get_u32(table, ARRAY_USED).to_u64() {
+            let bucket = data + i * BUCKET_SIZE
+            if get_u8(bucket, ZVAL_TYPE) == 0u8 { continue }
+            let constant = get_u64(bucket, 0)
+            if get_u8(constant, ZVAL_TYPE) != IS_CONSTANT_AST || get_u8(get_u64(constant, CONSTANT_INFO_CLASS), 0) != INTERNAL_CLASS { continue }
+            // PHP frees the memory at the end of the request.
+            let copy = Runtime.emalloc(std.ffi.CSize.from_u64(CONSTANT_INFO_SIZE)).raw()
+            for at in 0..CONSTANT_INFO_SIZE / 8 { set_u64(copy, at * 8, get_u64(constant, at * 8)) }
+            set_u64(bucket, 0, copy)
+        }
+    }
 }
 
 /// Gives false after a message about a problem.
@@ -1979,7 +2091,21 @@ fn default_zval(at: u64) -> Zval needs { Runtime, Pointers, std.Unsafe } {
     let t = get_u8(at, 0)
     if t == IS_STRING { return Zval { value: interned_string(get_u64(at, DEFAULT_VALUE), get_u64(at, DEFAULT_LEN)), type_: IS_STRING.to_u32(), extra: 0 } }
     if t == IS_ARRAY { return Zval { value: constant_array(at), type_: IS_ARRAY.to_u32(), extra: 0 } }
+    // Without the flag for a reference count, PHP never changes or frees the expression during a request.
+    if t == IS_CONSTANT_AST { return Zval { value: constant_expression(at), type_: IS_CONSTANT_AST.to_u32(), extra: 0 } }
     Zval { value: get_u64(at, DEFAULT_VALUE), type_: t.to_u32(), extra: 0 }
+}
+
+/// A zend_ast_ref with the name of a constant. PHP frees it with `free` when the class ends.
+priv fn constant_expression(at: u64) -> u64 needs { Runtime, Pointers, std.Unsafe } {
+    let ref = permanent(AST_REF_SIZE + AST_ZVAL_SIZE)
+    set_u32(ref, 0, 1u32)
+    set_u32(ref, 4, GC_AST)
+    let ast = ref + AST_REF_SIZE
+    set_u32(ast, 0, AST_CONSTANT)
+    set_u64(ast, AST_ZVAL_VALUE, interned_string(get_u64(at, DEFAULT_VALUE), get_u64(at, DEFAULT_LEN)))
+    set_u32(ast, AST_ZVAL_VALUE + ZVAL_TYPE, IS_STRING.to_u32())
+    ref
 }
 
 /// The array of a Default record. It stays until the process ends. Threads share it, so it has no reference count.

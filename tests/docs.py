@@ -51,7 +51,10 @@ added = (
     + textwrap.indent(settings[0] + settings[1] + settings[3] + settings[4] + settings[5] + inherit[7], "    ")
     + textwrap.indent(state[1] + state[2] + state[4], "    ")
     + textwrap.indent(operators[1] + native[1] + native[3] + 'm.class("Demo\\\\Copies") { c =>\n' + native[4] + "}\n", "    ")
-    + textwrap.indent(enums[1] + enums[3] + attributes[0] + resources[1] + resources[2] + streams[1] + streams[3], "    ")
+    + textwrap.indent(
+        enums[1] + enums[3] + 'm.class("Demo\\\\Job", job)\n' + attributes[0] + resources[1] + resources[2] + streams[1] + streams[3],
+        "    ",
+    )
     + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3] + calls[6] + calls[8] + calls[10], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
     + '    m.class("Demo\\\\Ticket", ticket)\n'
@@ -86,6 +89,7 @@ parts = [
     inherit[4],
     enums[0],
     enums[2],
+    enums[4],
     settings[2],
     state[0],
     state[3],
@@ -460,7 +464,8 @@ want += "20200201Ada L13The balance is too low10JsonExceptionT-2gone4102onetwosh
 test += (
     "echo Demo\\Suit::from('H')->label(), demo_other_suit(Demo\\Suit::Hearts)->name, count(Demo\\Direction::cases()), Demo\\Suit::COUNT;"
 )
-want += "the suit HeartsSpades22"
+test += "echo (Demo\\Job::DEFAULT_SUIT)->name;"
+want += "the suit HeartsSpades22Hearts"
 test += "echo demo_greet('Ada'), ini_get('demo.limit'); ini_set('demo.limit', '2');"
 test += "try { demo_greet('Ada'); } catch (ValueError $e) { echo $e->getMessage(); }"
 want += "Hello Ada100demo_greet(): Argument #1 ($name) is too long"
