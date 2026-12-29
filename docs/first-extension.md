@@ -69,6 +69,14 @@ You need these programs:
 
    PHP prints `ababab`.
 
+6. Check all your code:
+
+   ```bash
+   blood lint
+   ```
+
+   `build.sh` checks only the code that the extension uses. So `blood lint` can find errors after a good build.
+
 ## What the code does
 
 - `get_module` and `entry` are the same in each extension. Copy them.

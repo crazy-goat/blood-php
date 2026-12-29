@@ -64,6 +64,16 @@ if (demo_repeat('ab', 3) !== 'ababab') { echo "demo_repeat is wrong\n"; exit(1);
 echo "OK\n";
 ```
 
+Check all your code, run your Blood tests and then run this test:
+
+```bash
+blood lint
+blood test
+php -d extension="$PWD/out/demo.so" tests/demo.php
+```
+
+`build.sh` checks only the code that the extension uses, so `blood lint` can find errors after a good build. `blood lint` and `blood test` need the file `pkg/php/php_version.blood`, which `build.sh` makes. So run `build.sh` first.
+
 ## Build for each PHP version in Docker
 
 Make the file `Dockerfile`:
@@ -83,6 +93,7 @@ COPY . .
 # The extension must also work on a processor without AVX2.
 ENV BLOOD_CPU=generic
 RUN sh pkg/php/build.sh demo \
+    && blood lint && blood test \
     && php -d extension=/src/out/demo.so tests/demo.php \
     && mkdir /files && cp out/demo.so /files/
 
@@ -111,7 +122,7 @@ docker run --rm my-php php -r 'echo demo_repeat("ab"), "\n";'
 ```
 
 - `PHP` is a tag of the [official PHP image](https://hub.docker.com/_/php), such as `8.3-fpm` or `8.5-zts`. Use a tag with Debian 13 (`trixie`), which is the default. The tags with `bookworm` have an older Clang. For the tags with `alpine`, use [the Dockerfile for Alpine](#alpine-linux).
-- The build stops if the test fails.
+- The build stops if `blood lint`, `blood test` or the test fails. So the GitHub Actions job below also runs them.
 - An extension works only with one PHP version, and only with NTS or ZTS. So build it for each image that you use. See [PHP versions](php-versions.md).
 
 To get only the file `demo.so`, use the stage `files`:
@@ -144,7 +155,8 @@ COPY --from=php /version /version
 # The extension must also work on a processor without AVX2.
 ENV BLOOD_CPU=generic
 RUN arch=$(uname -m | sed 's/aarch64/arm64/') \
-    && sh pkg/php/build.sh demo "$(cat /version)" "linux-musl-$arch"
+    && sh pkg/php/build.sh demo "$(cat /version)" "linux-musl-$arch" \
+    && blood lint && blood test
 
 FROM php:${PHP} AS build
 RUN apk add --no-cache gcc musl-dev

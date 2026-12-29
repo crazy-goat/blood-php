@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- A failed build of `build.sh` leaves no old `.so` file. The guides run `blood lint` and `blood test`.
 - If the link fails, `build.sh` does not name a cause that it does not know. With `LTO=off`, it links one time.
 - `build.sh` finds a debug build of PHP in each folder layout.
 - `build.sh` links on Linux if the path of `pkg/php` has a comma.

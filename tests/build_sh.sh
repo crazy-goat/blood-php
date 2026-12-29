@@ -54,8 +54,10 @@ build
 [ "$status" = 0 ] || fail "the link in a folder with a comma and a space"
 
 header 1
+: > "$dir/out/hello.so"
 build
 [ "$status" != 0 ] && grep -q "debug builds of PHP are not supported" "$dir/log" || fail "a debug build of PHP"
+[ ! -e "$dir/out/hello.so" ] || fail "a failed build leaves the old hello.so"
 
 header 0
 BROKEN=1 LTO=off build

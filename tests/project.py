@@ -55,11 +55,11 @@ write("Dockerfile.alpine", blocks(page, "dockerfile")[1])
 
 if sys.argv[1:] != ["--docker"]:
     run(shell[2], "abab\n")
-    run('php -d extension="$PWD/out/demo.so" tests/demo.php', "OK\n")
+    run(shell[3], "OK\n")
     print("ok    project")
     sys.exit()
 for image in os.environ.get("IMAGES", "8.4-cli").split():
-    build, files = [s.replace("8.4-cli", image).replace("my-php", "blood-php-project") for s in shell[3:5]]
+    build, files = [s.replace("8.4-cli", image).replace("my-php", "blood-php-project") for s in shell[4:6]]
     if "alpine" in image:
         build, files = [s.replace("docker build ", "docker build -f Dockerfile.alpine ") for s in (build, files)]
     run(build, "abab\n")
