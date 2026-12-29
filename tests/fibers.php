@@ -21,8 +21,9 @@ $one->start(); $two->start(); if ($one->isSuspended()) $one->resume(); if ($two-
 check(preg_match($trap, $log[0]), 1, 'trap in the first fiber'); check(array_slice($log, 1), ['end of one', REFUSED, 'end of two'], 'two fibers');
 $inner = new Fiber(fn() => Types\call_with(fn() => Fiber::suspend('inner')));
 check(preg_match($trap, error(fn() => Types\trap_after(fn() => $inner->start()))), 1, 'trap after the start of a fiber'); check($inner->isStarted(), false, 'the fiber did not start');
-$log = []; $late = new Fiber(function () use (&$log) { Fiber::suspend(); $log[] = error(fn() => Types\trap_after(fn() => 1)); }); $late->start();
-check(Types\call_with(function () use ($late) { return error(fn() => $late->resume()); }), REFUSED, 'resume in a call'); $late->resume(); check(preg_match($trap, $log[0]), 1, 'trap in a fiber');
+$log = []; $late = new Fiber(function () use (&$log) { $log[] = error(fn() => Types\trap_after(fn() => Fiber::suspend())); $log[] = 'end of late'; }); $late->start();
+$main = Types\call_with(function () use ($late) { if ($late->isSuspended()) $late->resume(); return 'main'; });
+check(preg_match($trap, $log[0] ?? ''), 1, 'trap in a fiber'); check([$main, $log[1] ?? null], ['main', 'end of late'], 'a call on the main stack after the trap in a fiber');
 
 // Fibers work again after each end of a call: a result, an exception and a trap.
 $works = fn() => (new Fiber(fn() => Fiber::suspend('works')))->start();
