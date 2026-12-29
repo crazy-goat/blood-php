@@ -248,7 +248,7 @@ priv fn Module.add_dependency(mut m: Module, what: str, extension: str, kind: u8
 }
 
 /// What `once` gives to its block.
-pub struct Once { module: Module }
+pub struct Once { priv module: Module }
 
 /// Runs `describe` only when PHP loads the extension, not for a call. Put values that need work here:
 /// `m.once { o => o.constant("NAME", value) }`.

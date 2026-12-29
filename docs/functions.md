@@ -151,3 +151,5 @@ m.class_alias("Demo\\OldName", "Demo\\NewName")
 ```
 
 The first name is the new alias. This is the other order than in `class_alias` of PHP. If your extension has a function with the name of the alias, or PHP has a class with it, PHP does not start. If PHP has a function with that name, PHP shows a warning and continues without your extension.
+
+A class of your extension cannot use an alias in `extends`. Use the first name.

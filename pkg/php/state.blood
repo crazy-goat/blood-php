@@ -15,7 +15,7 @@ pub fn Module.on_request_start(mut m: Module, run: () -> ()) { m.add_hook(HOOK_R
 pub fn Module.on_request_end(mut m: Module, run: () -> ()) { m.add_hook(HOOK_REQUEST_END, "on_request_end", run) }
 
 /// The rows that `on_info` adds.
-pub struct Info { rows: Vec<Row> }
+pub struct Info { priv rows: Vec<Row> }
 
 /// Adds a line to the section of the extension in `phpinfo()`.
 pub fn Info.row(mut i: Info, name: str, value: str) { i.rows.push(Row { name: name.clone(), value: value.clone() }) }
