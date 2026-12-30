@@ -12,8 +12,8 @@ fn entry(call: u64, ret: u64) -> u64 {
 
 fn types_module(mut m: php.Module) needs { php.Php } {
     m.extension("blood_types", "0.1.0")
-    resources(mut m)
-    streams(mut m)
+    m.group { m => resources(mut m) }
+    m.group { m => streams(mut m) }
     m.function("types_scalar(int i, float f, bool b, string s): string", describe)
     m.function("types_maybe(?int i, ?float f, ?bool b, ?string s): string", describe)
     m.function(
@@ -40,16 +40,7 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     m.function("Types\\words(BOOL a = TRUE, ?bool $$b = Null, string c = '', string d = 'a\\nb\\'\\\\', ): string", describe)
     m.function("Types\\escapes(string a = \"\\n\\t\\r\\v\\e\\f\\\\\\$$\\\"\", string b = \"\\101\\x41\\x4a!\\q\\60\", string c = \"żółć\"): string", describe)
     m.function("Types\\bytes(string a = \"\\xff\\x80\\377\\0\\X41\\$$\", float b = 9223372036854775808): string", same)
-    // tests/parameters.php has the same list.
-    let number: u64 = 0
-    for t in [
-        "int|string", "int|float", "float|string", "int|bool", "string|bool", "float|bool", "int|float|bool", "int|float|string|bool",
-        "int|false", "string|false", "true", "false", "null", "mixed", "array|string", "array|int|null", "int|string|null", "?float", "array|bool",
-    ] {
-        m.function("Types\\union$number($t v): mixed", same)
-        m.function("Types\\ref$number($t &v, mixed new): mixed", replace)
-        number += 1
-    }
+    m.group(unions)
     m.function("Types\\rest(string first, int ...rest): string", describe)
     m.function("Types\\rest_optional(string first = 'x', ?int second = 2, int|string ...rest): string", describe)
     m.function("Types\\rest_refs(mixed new, mixed &...vars): int", fill)
@@ -69,24 +60,24 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     m.function("Types\\stop(): never", nothing)
     m.function("Types\\is_even(int v): true|string", is_even)
     m.function("Types\\not_a_reference(int v): void", not_a_reference)
-    defaults(mut m)
-    calls(mut m)
-    refs(mut m)
-    objects(mut m)
-    exceptions(mut m)
-    members(mut m)
-    inherit(mut m)
-    enums(mut m)
-    names(mut m)
-    settings(mut m)
-    lifecycle(mut m)
-    shared_values(mut m)
+    m.group { m => defaults(mut m) }
+    m.group { m => calls(mut m) }
+    m.group { m => refs(mut m) }
+    m.group { m => objects(mut m) }
+    m.group { m => exceptions(mut m) }
+    m.group { m => members(mut m) }
+    m.group { m => inherit(mut m) }
+    m.group { m => enums(mut m) }
+    m.group { m => names(mut m) }
+    m.group { m => settings(mut m) }
+    m.group { m => lifecycle(mut m) }
+    m.group { m => shared_values(mut m) }
     m.stream_protocol("types-late", "Types\\Memory")
-    intersections(mut m)
-    modern(mut m)
-    native(mut m)
-    handlers(mut m)
-    attributes(mut m)
+    m.group { m => intersections(mut m) }
+    m.group { m => modern(mut m) }
+    m.group { m => native(mut m) }
+    m.group { m => handlers(mut m) }
+    m.group { m => attributes(mut m) }
     m.once { o =>
         o.constant("TYPES_INT", .Int(std.i64.MIN))
         o.constant("TYPES_FLOAT", .Float(-0.5))
@@ -100,6 +91,19 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     m.class("BloodBag", bag)
     m.class("BloodEnd", end)
     m.class("Types\\Mixer", mixer)
+}
+
+// tests/parameters.php has the same list.
+fn unions(mut m: php.Module) {
+    let number: u64 = 0
+    for t in [
+        "int|string", "int|float", "float|string", "int|bool", "string|bool", "float|bool", "int|float|bool", "int|float|string|bool",
+        "int|false", "string|false", "true", "false", "null", "mixed", "array|string", "array|int|null", "int|string|null", "?float", "array|bool",
+    ] {
+        m.function("Types\\union$number($t v): mixed", same)
+        m.function("Types\\ref$number($t &v, mixed new): mixed", replace)
+        number += 1
+    }
 }
 
 /// Default values that are not literals. tests/parameters.php has the same functions in PHP.

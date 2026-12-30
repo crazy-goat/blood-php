@@ -19,6 +19,8 @@ pub struct Class {
     methods: Vec<Function>
     /// Bits such as NATIVE.
     native: u64
+    /// From `Module.place`.
+    place: u64
     problem: Option<str>
     task: Task
 }
@@ -35,7 +37,7 @@ pub struct ClassConstant { name: str, access: u32, value: Data, expression: str,
 fn new_class(name: str, access: u32, move task: Task) -> Class {
     Class {
         name: name.clone(), access, attributes: Vec.new<Attribute>(), kind: .Class, parent: "", interfaces: Vec.new<str>(), backing: 0u32, cases: Vec.new<ClassConstant>(), constants: Vec.new<ClassConstant>(), properties: Vec.new<Property>(),
-        statics: Vec.new<Property>(), methods: Vec.new<Function>(), native: 0, problem: .None, task,
+        statics: Vec.new<Property>(), methods: Vec.new<Function>(), native: 0, place: 0, problem: .None, task,
     }
 }
 
@@ -356,7 +358,7 @@ priv fn Class.add(mut c: Class, signature: str, kind: Kind, direct: bool) {
             for other in c.methods {
                 if std.text.eq_ignore_ascii_case(other.name, s.name) { c.fail(signature, "the class already has this method") }
             }
-            c.methods.push(Function { name: s.name, params: s.params, result: s.result, kind, direct, access: visible(s.access) | function_flags(s.attributes), attributes: s.attributes })
+            c.methods.push(Function { name: s.name, params: s.params, result: s.result, kind, direct, access: visible(s.access) | function_flags(s.attributes), attributes: s.attributes, place: c.methods.len() })
         }
         .Err(problem) => c.fail(signature, problem),
     }

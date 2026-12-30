@@ -152,7 +152,7 @@ pub enum Value {
 pub enum Kind { Plain, Method, Static, Abstract }
 
 /// `result.bits` is 0 for no declared type. A direct function gets no copies.
-pub struct Function { name: str, params: Vec<Param>, result: Types, kind: Kind, direct: bool, access: u32, attributes: Vec<Attribute> }
+pub struct Function { name: str, params: Vec<Param>, result: Types, kind: Kind, direct: bool, access: u32, attributes: Vec<Attribute>, place: u64 }
 
 /// `target` is the position of the function with the first name.
 pub struct Alias { name: str, target: u64, attributes: Vec<Attribute> }
@@ -184,22 +184,34 @@ pub struct Module {
     shared_names: Vec<str>
     protocols: Vec<Protocol>
     problem: Option<str>
+    /// The number of `m.group` blocks, and the one that runs now, or 0.
+    groups: u64
+    group: u64
+    /// The functions and the classes until now, in this group or outside all groups.
+    group_functions: u64
+    group_classes: u64
     task: Task
 }
 
 /// One call. `class` is 0 for a function, or the position of the class plus 1. `left` is the number of
-/// functions, or of classes, before the one that PHP calls.
-struct Task { running: bool, class: u64, function: u64, left: u64, args: Args, object: Object, result: Option<Value> }
+/// functions, or of classes, before the one that PHP calls, in the same group. `group` is the number of groups until
+/// that one, and 0 in the group or for a function outside all groups.
+struct Task { running: bool, class: u64, function: u64, group: u64, left: u64, args: Args, object: Object, result: Option<Value> }
 
 fn no_task() -> Task {
-    Task { running: false, class: 0, function: 0, left: 0, args: args([]), object: object([]), result: .None }
+    Task { running: false, class: 0, function: 0, group: 0, left: 0, args: args([]), object: object([]), result: .None }
+}
+
+/// The task for a function or a class at `place`, which is from `Module.place`.
+fn task_at(place: u64, class: u64, function: u64, move args: Args, move object: Object) -> Task {
+    Task { running: true, class, function, group: place >> 32, left: place & 4294967295, args, object, result: .None }
 }
 
 fn new_module(move task: Task) -> Module {
     Module {
         name: "", version: "", functions: Vec.new<Function>(), aliases: Vec.new<Alias>(), class_aliases: Vec.new<str>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(), deps: Vec.new<Dependency>(),
         settings: Vec.new<Setting>(), rows: Vec.new<Row>(), changes: Vec.new<str>(), hooks: 0, resources: Vec.new<str>(), shared_names: Vec.new<str>(), protocols: Vec.new<Protocol>(),
-        problem: .None, task,
+        problem: .None, groups: 0, group: 0, group_functions: 0, group_classes: 0, task,
     }
 }
 
@@ -208,7 +220,7 @@ fn Task.in_class(t: Task) -> bool { t.class != 0 && t.class < RUNS_SHARED }
 
 /// Whether PHP calls the next function or class.
 fn Task.here(mut t: Task) -> bool {
-    if t.result.is_some() { return false }
+    if t.result.is_some() || t.group != 0 { return false }
     if t.left == 0 { return true }
     t.left -= 1
     false
@@ -259,6 +271,87 @@ pub fn Module.once(mut m: Module, describe: (mut Once) -> ()) {
     m = std.mem.replace(mut o.module, new_module(no_task()))
 }
 
+/// Adds functions and classes in a group. During a call, the block runs only if PHP calls a function or a class
+/// that it adds, so a call does not pay for the other groups: `m.group { m => m.function(...) }`. Use it in an
+/// extension with many functions. PHP does not see the groups. A group cannot be in a different group.
+pub fn Module.group(mut m: Module, describe: (mut Module) -> ()) {
+    if m.task.running {
+        // A setting, a hook, a resource or a shared value can be in each group.
+        if m.task.class >= RUNS_SHARED {
+            describe(mut m)
+            return
+        }
+        if m.task.group == 0 { return }
+        m.task.group -= 1
+        if m.task.group == 0 {
+            describe(mut m)
+            m.task.group = NO_GROUP
+        }
+        return
+    }
+    if m.group != 0 { m.fail("group", "a group cannot be in a different group") }
+    m.groups += 1
+    m.group = m.groups
+    let functions = std.mem.replace(mut m.group_functions, 0)
+    let classes = std.mem.replace(mut m.group_classes, 0)
+    describe(mut m)
+    m.group = 0
+    m.group_functions = functions
+    m.group_classes = classes
+}
+
+/// Functions and classes in and outside groups, for the test. A block that must not run traps.
+priv fn grouped(mut m: Module, wanted: u64) {
+    m.function("a(): int") { _args => .Int(1) }
+    m.group { m =>
+        assert !m.task.running || wanted == 1
+        m.function("b(): int") { _args => .Int(2) }
+        m.function("c(): int") { _args => .Int(3) }
+        m.exception("E", "Exception")
+        m.class("K") { c =>
+            c.method("one(): int") { _this, _args => .Int(4) }
+            c.method("two(): int") { _this, _args => .Int(5) }
+        }
+    }
+    m.class("L") { c => c.method("three(): int") { _this, _args => .Int(6) } }
+    m.group { m =>
+        assert !m.task.running || wanted == 2
+        m.function("d(): int") { _args => .Int(7) }
+    }
+    m.function("e(): int") { _args => .Int(8) }
+}
+
+priv fn grouped_result(place: u64, class: u64, function: u64, wanted: u64) -> i64 {
+    let m = new_module(task_at(place, class, function, args([]), object([])))
+    grouped(mut m, wanted)
+    if m.task.result is .Some(.Int(n)) { n } else { 0 }
+}
+
+test "a call runs only the group of its function" {
+    let m = new_module(no_task())
+    grouped(mut m, 0)
+    assert m.problem is .None
+    assert m.functions.len() == 5 && m.classes.len() == 3
+    let results: Vec<i64> = [1, 2, 3, 7, 8]
+    let groups: Vec<u64> = [0, 1, 1, 2, 0]
+    for i in 0..5 { assert grouped_result(m.functions[i].place, 0, i, groups[i]) == results[i] }
+    assert grouped_result(m.classes[1].place, 2, 0, 1) == 4
+    assert grouped_result(m.classes[1].place, 2, 1, 1) == 5
+    assert grouped_result(m.classes[2].place, 3, 0, 0) == 6
+}
+
+test "a group cannot be in a group" {
+    let m = new_module(no_task())
+    m.group { m => m.group { _m => } }
+    assert m.problem is .Some(_)
+}
+
+/// More than all groups: the group of the call is complete.
+const NO_GROUP: u64 = 18446744073709551615
+
+/// Where `describe` adds the next function or class: the group, and the position in it.
+priv fn Module.place(m: Module, position: u64) -> u64 { m.group << 32 | position }
+
 /// The same as `Module.constant`.
 pub fn Once.constant(mut o: Once, name: str, move value: Data) { o.module.constant(name, value) }
 
@@ -296,7 +389,8 @@ priv fn Module.add(mut m: Module, signature: str, direct: bool) {
             if function_problem(s.attributes, s.name, s.result) is .Some(problem) { m.fail(signature, problem) }
             // PHP does not load the extension for this, but continues.
             m.check_function(signature, s.name)
-            m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain, direct, access: function_flags(s.attributes), attributes: s.attributes })
+            m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain, direct, access: function_flags(s.attributes), attributes: s.attributes, place: m.place(m.group_functions) })
+            m.group_functions += 1
         }
         .Err(problem) => m.fail(signature, problem),
     }
@@ -417,6 +511,8 @@ priv fn Module.add_class(mut m: Module, name: str, kind: ClassKind, allowed: u32
                 let text = "class ${c.name}: $problem"
                 if m.problem is .None { m.problem = .Some(text) }
             }
+            c.place = m.place(m.group_classes)
+            m.group_classes += 1
             m.classes.push(c)
         }
         .Err(problem) => m.fail(name, problem),

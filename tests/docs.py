@@ -23,7 +23,7 @@ def blocks(page, language):
 if os.path.exists("pkg/demo"):
     sys.exit("pkg/demo exists; move it away first")
 
-package, extension = blocks("docs/first-extension.md", "blood")
+package, extension, groups = blocks("docs/first-extension.md", "blood")
 readme = blocks("README.md", "blood")[0]
 functions = blocks("docs/functions.md", "blood")
 calls = blocks("docs/calls.md", "blood")
@@ -43,6 +43,7 @@ resources = blocks("docs/resources.md", "blood")
 streams = blocks("docs/streams.md", "blood")
 head, tail = extension[:last], extension[last:]
 added = (
+    "    m.group(numbers)\n"
     '    m.function("demo_double(int n): int", double)\n'
     '    m.function("demo_squares(array a): array", squares)\n'
     '    m.function("demo_kind(int|string|null v): string", kind)\n'
@@ -67,6 +68,7 @@ parts = [
     added,
     tail,
     readme[readme.index("fn double") :],
+    groups[groups.index("fn numbers") :],
     functions[0],
     functions[1],
     functions[3],
@@ -438,7 +440,7 @@ broken_starts['m.function("bad_f(): int", double)\n    m.function("BAD_F(): int"
 )
 broken_starts['m.constant("Bad\\\\A", .Null)\n    m.constant("bad\\\\A", .Null)'] = '"bad\\A": the extension already has this constant'
 test = r"""
-echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), " ", json_encode(demo_squares([1, 2, 3])), " ";
+echo demo_repeat("ab", 3), demo_repeat("x"), " ", demo_double(21), demo_twice(4), " ", json_encode(demo_squares([1, 2, 3])), " ";
 $c = new Demo\Counter(5); $c->step = 2; echo $c->add(), " ";
 try { demo_repeat("a", -1); } catch (ValueError $e) { echo $e->getMessage(), " "; }
 """
@@ -457,7 +459,7 @@ test += "Demo\\Ticket::next(); echo Demo\\Ticket::PREFIX, Demo\\Ticket::next()->
 test += "$e = new Demo\\HttpError('gone', 410); echo $e->getMessage(), $e->status();"
 test += "$w = (new Demo\\WordList)->add('one')->add('two'); echo count($w); foreach ($w as $word) echo $word;"
 test += "$s = new Demo\\Square; $s->side = 3; echo $s->describe(), $s->area(), $s instanceof Demo\\HasArea, $s::UNIT;"
-want = "abababxx 42 [1,4,9] 7 demo_repeat(): Argument #2 ($times) must be greater than or equal to 0 100 1.2 nullstring2[65,66]6[10,20]A"
+want = "abababxx 428 [1,4,9] 7 demo_repeat(): Argument #2 ($times) must be greater than or equal to 0 100 1.2 nullstring2[65,66]6[10,20]A"
 want += "8z\nLabel"
 want += '6{"0":"a","1":0,"last":true}'
 want += "20200201Ada L13The balance is too low10JsonExceptionT-2gone4102onetwoshape has 5 letters91cm"

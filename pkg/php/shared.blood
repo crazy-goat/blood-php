@@ -170,7 +170,7 @@ fn run_shared(call: u64, slot: u64, describe: (mut Module) -> ()) needs { std.Un
     let this = object([])
     this.native = get_u64(slot, 0)
     let function = if call == CALL_SHARED { MAKES_SHARED } else { ENDS_SHARED }
-    let m = new_module(Task { running: true, class: RUNS_SHARED, function, left: get_u64(slot, SHARED_POSITION), args: args([]), object: this, result: .None })
+    let m = new_module(Task { running: true, class: RUNS_SHARED, function, group: 0, left: get_u64(slot, SHARED_POSITION), args: args([]), object: this, result: .None })
     describe(mut m)
     set_u64(slot, 0, m.task.object.native)
 }

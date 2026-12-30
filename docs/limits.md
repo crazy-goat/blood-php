@@ -19,19 +19,21 @@ A call to an extension in Blood costs more than a call to an extension in C, bec
 | --- | --- |
 | 1 function | about 115 ns |
 | 3 functions and an array constant with 1000 elements, in `m.once` | about 115 ns |
-| 100 functions and 50 string constants, in `m.once` | about 195 ns for the first function, 240 ns for the last one |
+| 100 functions and 50 string constants, in `m.once` | about 165 ns for the first function, 180 ns for the last one |
+| 100 functions in groups of 10 | about 125 ns for the first function, 140 ns for the last one |
+| 1000 functions in groups of 25 | about 165 ns for the first function, 175 ns for the last one |
 | 1 function and 100 string constants, outside `m.once` | about 1040 ns |
 | 1 function and an array constant with 1000 elements, outside `m.once` | about 6500 ns |
 
-Put [constants](constants.md) in a `m.once` block. Then they cost nothing during a call. A function that PHP does not call costs about 1 ns for each call, and a class costs less than 1 ns. A signature that you build with string interpolation costs much more, because `describe` builds it for each call:
+Put [constants](constants.md) in a `m.once` block. Then they cost nothing during a call. A function that PHP does not call costs about 1 ns for each call, and a class costs less than 1 ns. In an extension with many functions, put them in [groups](first-extension.md#many-functions). Then a call runs only the group of its function. A signature that you build with string interpolation costs much more, because `describe` builds it for each call:
 
 ```blood
 // Fast: a call only counts this function.
 m.function("twice(int value): int", twice)
-// Slow: each call of each function of the extension builds this text.
+// Slow: each call of a function in the same group builds this text.
 m.function("$prefix(int value): int", twice)
 ```
 
-An operator, a comparison, a cast and a request hook also run `describe`. In the test extension `types`, which has many functions, classes and built signatures, a call takes about 3.2 µs, a comparison about 3.1 µs, and an operator that makes a new object about 6.4 µs.
+An operator, a comparison and a cast also run only the group of their class. A request hook, a change of a setting, the end of a resource, and the start and the end of a shared value run all of `describe`. The test extension `types` has many functions, classes and built signatures. Without groups, a call took about 3.0 µs. With groups, a call takes about 0.15 µs, and a comparison of two objects takes about 0.37 µs. `sort()` of 20,000 objects takes about 110 ms.
 
 Use an extension for work that takes much longer than the call itself.
