@@ -26,7 +26,7 @@ pub fn Module.setting(mut m: Module, name: str, move default: Data) {
 /// PHP can run `check` before the first request, so it cannot call PHP.
 pub fn Module.checked_setting(mut m: Module, name: str, move default: Data, check: (Data) -> bool) {
     if m.task.running {
-        if m.task.class == CHECKS_SETTING && m.task.here() { m.task.result = .Some(.Bool(check(m.task.args.items[0]))) }
+        if m.task.class == CHECKS_SETTING && m.task.here() { m.task.result = .Some(.Bool(check(m.task.values[0].args.items[0]))) }
         return
     }
     if !check(default) { m.fail(name, "the check refuses the default value") }
@@ -39,22 +39,22 @@ pub fn Module.checked_setting(mut m: Module, name: str, move default: Data, chec
 pub fn Module.on_change(mut m: Module, name: str, run: (Data) -> ()) {
     if m.task.running {
         if m.task.class == CHANGES_SETTING && m.task.here() {
-            run(m.task.args.items[0])
+            run(m.task.values[0].args.items[0])
             m.task.result = .Some(.Null)
         }
         return
     }
     let found = false
-    for s in m.settings { if s.name == name { found = true } }
+    for s in m.parts[0].settings { if s.name == name { found = true } }
     if !found { m.fail(name, "on_change needs a setting that the extension added before") }
-    for other in m.changes { if other == name { m.fail(name, "the setting already has on_change") } }
-    m.changes.push(name.clone())
+    for other in m.parts[0].changes { if other == name { m.fail(name, "the setting already has on_change") } }
+    m.parts[0].changes.push(name.clone())
 }
 
 /// Adds a line to the section of the extension in `phpinfo()`.
 pub fn Module.info(mut m: Module, name: str, value: str) {
     if m.task.running { return }
-    m.rows.push(Row { name: name.clone(), value: value.clone() })
+    m.parts[0].rows.push(Row { name: name.clone(), value: value.clone() })
 }
 
 pub struct Row { name: str, value: str }
@@ -72,7 +72,7 @@ priv fn Module.add_setting(mut m: Module, text: str, move default: Data, checked
         let right = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8 || b == 46u8 || b == 45u8
         if !right { m.fail(text, "the name of a setting has only letters, digits and the characters _ . -") }
     }
-    for other in m.settings {
+    for other in m.parts[0].settings {
         if other.name == name { m.fail(text, "the extension already has this setting") }
     }
     let (kind, value) = match default {
@@ -89,7 +89,7 @@ priv fn Module.add_setting(mut m: Module, text: str, move default: Data, checked
         }
     }
     let bytes = if default is .Str(b) { b.clone() } else { std.bytes.of_str(value) }
-    m.settings.push(Setting { name: name.clone(), access, kind, bytes, checked })
+    m.parts[0].settings.push(Setting { name: name.clone(), access, kind, bytes, checked })
 }
 
 /// The value of a setting of PHP or of an extension. An `int` can have the letters K, M and G, as in php.ini.
@@ -237,7 +237,7 @@ priv fn enter_without_php(call: u64, ret: u64, stage: i32) -> bool needs { Runti
 /// Runs the check at the address `at`.
 fn run_check(at: u64, describe: (mut Module) -> ()) needs { Runtime, std.Unsafe } {
     let value = setting_data(get_u64(at, CHECK_VALUE), get_u64(at, CHECK_KIND).to_u8())
-    let m = new_module(Task { running: true, class: CHECKS_SETTING, function: 0, group: 0, left: get_u64(at, 0), args: args([value]), object: object([]), result: .None })
+    let m = new_module(Task { running: true, class: CHECKS_SETTING, function: 0, group: 0, left: get_u64(at, 0), values: [CallValues { args: args([value]), object: object([]), code: 0, left: .Null, right: .Null }], result: .None })
     describe(mut m)
     if m.task.result is .Some(.Bool(right)) {
         if right { set_u64(at, CHECK_ANSWER, 1) }
@@ -247,7 +247,7 @@ fn run_check(at: u64, describe: (mut Module) -> ()) needs { Runtime, std.Unsafe 
 /// Runs `on_change` for the Check record at `at`.
 fn run_change(at: u64, describe: (mut Module) -> ()) needs { Runtime, std.Unsafe } {
     let value = setting_data(get_u64(at, CHECK_VALUE), get_u64(at, CHECK_KIND).to_u8())
-    let m = new_module(Task { running: true, class: CHANGES_SETTING, function: 0, group: 0, left: get_u64(at, 0), args: args([value]), object: object([]), result: .None })
+    let m = new_module(Task { running: true, class: CHANGES_SETTING, function: 0, group: 0, left: get_u64(at, 0), values: [CallValues { args: args([value]), object: object([]), code: 0, left: .Null, right: .Null }], result: .None })
     describe(mut m)
 }
 

@@ -18,7 +18,7 @@ pub enum Cast { Int, Float, Bool, String, Number }
 /// right side is `.Null`. PHP limits the types of the result, and an object must be new. With `.None`, PHP does the same as without your code, usually a `TypeError`.
 pub fn Class.operators(mut c: Class, run: (Operator, Data, Data) -> Option<Value>) {
     if c.task.running {
-        if c.task.function == RUNS_OPERATOR && operator_of(c.task.args.int(0)) is .Some(operator) { c.task.result = run(operator, c.task.args.items[1], c.task.args.items[2]) }
+        if c.task.function == RUNS_OPERATOR && operator_of(c.task.values[0].code) is .Some(operator) { c.task.result = run(operator, c.task.values[0].left, c.task.values[0].right) }
         return
     }
     c.add_handler(HAS_OPERATORS, "operators")
@@ -29,7 +29,7 @@ pub fn Class.operators(mut c: Class, run: (Operator, Data, Data) -> Option<Value
 pub fn Class.compare(mut c: Class, run: (Data, Data) -> Order) {
     if c.task.running {
         if c.task.function == RUNS_COMPARE {
-            let order = run(c.task.args.items[1], c.task.args.items[2])
+            let order = run(c.task.values[0].left, c.task.values[0].right)
             // PHP has the same number for `Greater` and for `Unordered`. It writes `a > b` as `b < a`.
             c.task.result = match order {
                 .Less => .Some(.Int(-1)),
@@ -50,7 +50,7 @@ pub fn Class.compare(mut c: Class, run: (Data, Data) -> Order) {
 /// the type in `Cast`. With `.None`, PHP does the same as without your code: `String` calls `__toString`.
 pub fn Class.casts(mut c: Class, run: (Ref, Cast) -> Option<Value>) {
     if c.task.running {
-        if c.task.function == RUNS_CAST { c.task.result = run(c.task.args.ref(1), cast_of(c.task.args.int(0))) }
+        if c.task.function == RUNS_CAST { c.task.result = run(c.task.values[0].left.ref(), cast_of(c.task.values[0].code)) }
         return
     }
     c.add_handler(HAS_CASTS, "casts")
@@ -126,25 +126,25 @@ fn handler_functions(class: u64) -> u64 needs { Runtime, Pointers, std.Unsafe } 
     out
 }
 
+/// The value of the operand at `side` of the block. Gives `.None` after an error.
+priv fn operand(block: u64, side: u64) -> Option<Data> needs { Runtime, Threads, std.Unsafe } {
+    let at = get_u64(block, side)
+    if at == 0 { return .Some(.Null) }
+    // `keep_operands` already keeps the operand until the end.
+    let out = read_data(block, at, false, 0)
+    if out is .None { throw_error("${function_name(block)}(): An operand $TOO_DEEP") }
+    out
+}
+
 fn run_handler(block: u64, describe: (mut Module) -> ()) needs { Runtime, Version, Threads, std.Unsafe } {
     let code = get_u64(block, BLOCK_CODE).to_i64()
     let function = get_u64(block, BLOCK_FUNCTION)
-    let items = Vec.new<Data>()
-    items.push(.Int(code))
-    for side in [BLOCK_LEFT, BLOCK_RIGHT] {
-        let at = get_u64(block, side)
-        if at == 0 {
-            items.push(.Null)
-            continue
-        }
-        let .Some(value) = read_data(block, at, true, 0) else {
-            throw_error("${function_name(block)}(): An operand $TOO_DEEP")
-            return
-        }
-        items.push(value)
-    }
+    let .Some(left) = operand(block, BLOCK_LEFT) else { return }
+    let .Some(right) = operand(block, BLOCK_RIGHT) else { return }
     let header = get_u64(get_u64(block, BLOCK_RECORD), CLASS_RECORD_FUNCTIONS) - HEADER_SIZE
-    let m = new_module(task_at(get_u64(header, HEADER_PLACE), get_u64(header, HEADER_CLASS) + 1, function, args(items), object([])))
+    let place = get_u64(header, HEADER_PLACE)
+    let values = CallValues { args: args([]), object: object([]), code, left, right }
+    let m = new_module(Task { running: true, class: get_u64(header, HEADER_CLASS) + 1, function, group: place >> 32, left: place & 4294967295, values: [values], result: .None })
     describe(mut m)
     // The exception from a call to PHP goes to the caller.
     if has_exception() { return }
@@ -179,10 +179,11 @@ priv fn cast_mask(code: i64) -> u32 {
 }
 
 /// Runs the code of the class at `record`. The type of the result is 0 after an exception, or if the code gives
-/// no result. `mask` has the types that the result can have.
+/// no result. `mask` has the types that the result can have. `left` is the address from `keep_operands`.
 priv fn call_handler(record: u64, function: u64, code: i64, left: u64, right: u64, mask: u32) -> Zval needs { Runtime, Threads, std.Unsafe } {
     let globals = executor_globals()
-    let block = Runtime.emalloc(std.ffi.CSize.from_u64(BLOCK_SIZE)).raw()
+    // `keep_operands` made the space after the two operands. A block of a different call is not in use now.
+    let block = left + 2 * ZVAL_SIZE
     for i in 0..BLOCK_SIZE / 8 { set_u64(block, i * 8, 0) }
     set_u64(block, CALL_FUNC, get_u64(record, CLASS_RECORD_CALLS) + (RUNS_OPERATOR - function) * FUNCTION_SPACE)
     let before = get_u64(globals, GLOBALS_CALL)
@@ -209,7 +210,6 @@ priv fn call_handler(record: u64, function: u64, code: i64, left: u64, right: u6
         if get_u32(out.value, 0) != 1u32 { throw_error("${function_name(block)}(): The result must be a new object") }
     }
     set_u64(globals, GLOBALS_CALL, before)
-    Runtime.efree(std.ffi.Ptr.from_raw<u8>(block))
     if has_exception() {
         Runtime.release(mut out)
         out = Zval { value: 0, type_: 0, extra: 0 }
@@ -227,9 +227,9 @@ priv fn operand_record(at: u64, bit: u64) -> u64 needs { Runtime, std.Unsafe } {
 }
 
 /// Keeps the operands while the code of the class runs, because that code can call PHP, and PHP can change the
-/// variables. Gives the address of two zvals. `right` can be 0.
+/// variables. Gives the address of two zvals, with space for the block of a call after them. `right` can be 0.
 priv fn keep_operands(left: u64, right: u64) -> u64 needs { Runtime, std.Unsafe } {
-    let out = Runtime.emalloc(std.ffi.CSize.from_u64(2 * ZVAL_SIZE)).raw()
+    let out = Runtime.emalloc(std.ffi.CSize.from_u64(2 * ZVAL_SIZE + BLOCK_SIZE)).raw()
     set_u64(out, ZVAL_SIZE, 0)
     set_u64(out, ZVAL_SIZE + ZVAL_TYPE, 0)
     for i in 0..2 {

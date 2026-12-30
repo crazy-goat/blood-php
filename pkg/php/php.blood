@@ -164,6 +164,21 @@ pub struct Constant { name: str, value: Data, attributes: Vec<Attribute> }
 /// The description of an extension. PHP runs it once at the start and then for each call, when only the
 /// function that PHP calls runs.
 pub struct Module {
+    /// The description. It is empty during a call, because then nothing reads it: 14 lists cost much time in each call.
+    parts: Vec<ModuleParts>
+    /// Bits such as HOOK_START.
+    hooks: u64
+    problem: Option<str>
+    /// The number of `m.group` blocks, and the one that runs now, or 0.
+    groups: u64
+    group: u64
+    /// The functions and the classes until now, in this group or outside all groups.
+    group_functions: u64
+    group_classes: u64
+    task: Task
+}
+
+struct ModuleParts {
     name: str
     version: str
     functions: Vec<Function>
@@ -179,41 +194,42 @@ pub struct Module {
     rows: Vec<Row>
     /// The settings with `on_change`, in the order of the calls.
     changes: Vec<str>
-    /// Bits such as HOOK_START.
-    hooks: u64
     /// The names of the resource types.
     resources: Vec<str>
     shared_names: Vec<str>
     protocols: Vec<Protocol>
-    problem: Option<str>
-    /// The number of `m.group` blocks, and the one that runs now, or 0.
-    groups: u64
-    group: u64
-    /// The functions and the classes until now, in this group or outside all groups.
-    group_functions: u64
-    group_classes: u64
-    task: Task
 }
 
 /// One call. `class` is 0 for a function, or the position of the class plus 1. `left` is the number of
 /// functions, or of classes, before the one that PHP calls, in the same group. `group` is the number of groups until
 /// that one, and 0 in the group or for a function outside all groups.
-struct Task { running: bool, class: u64, function: u64, group: u64, left: u64, args: Args, object: Object, result: Option<Value> }
+struct Task { running: bool, class: u64, function: u64, group: u64, left: u64, values: Vec<CallValues>, result: Option<Value> }
+
+/// The values of a call. A Task has one, or none if it does not run. They have a place of their own, because a Task
+/// moves from the module to the class and back in each call of a method.
+/// `code`, `left` and `right` are for an operator, a comparison or a cast. They need no list, and a sort is faster.
+struct CallValues { args: Args, object: Object, code: i64, left: Data, right: Data }
 
 fn no_task() -> Task {
-    Task { running: false, class: 0, function: 0, group: 0, left: 0, args: args([]), object: object([]), result: .None }
+    Task { running: false, class: 0, function: 0, group: 0, left: 0, values: Vec.new<CallValues>(), result: .None }
 }
 
 /// The task for a function or a class at `place`, which is from `Module.place`.
 fn task_at(place: u64, class: u64, function: u64, move args: Args, move object: Object) -> Task {
-    Task { running: true, class, function, group: place >> 32, left: place & 4294967295, args, object, result: .None }
+    Task { running: true, class, function, group: place >> 32, left: place & 4294967295, values: [CallValues { args, object, code: 0, left: .Null, right: .Null }], result: .None }
 }
 
 fn new_module(move task: Task) -> Module {
-    Module {
+    let parts = Vec.new<ModuleParts>()
+    if !task.running { parts.push(no_parts()) }
+    Module { parts, hooks: 0, problem: .None, groups: 0, group: 0, group_functions: 0, group_classes: 0, task }
+}
+
+@cold
+fn no_parts() -> ModuleParts {
+    ModuleParts {
         name: "", version: "", functions: Vec.new<Function>(), aliases: Vec.new<Alias>(), class_aliases: Vec.new<str>(), classes: Vec.new<Class>(), constants: Vec.new<Constant>(), deps: Vec.new<Dependency>(),
-        settings: Vec.new<Setting>(), rows: Vec.new<Row>(), changes: Vec.new<str>(), hooks: 0, resources: Vec.new<str>(), shared_names: Vec.new<str>(), protocols: Vec.new<Protocol>(),
-        problem: .None, groups: 0, group: 0, group_functions: 0, group_classes: 0, task,
+        settings: Vec.new<Setting>(), rows: Vec.new<Row>(), changes: Vec.new<str>(), resources: Vec.new<str>(), shared_names: Vec.new<str>(), protocols: Vec.new<Protocol>(),
     }
 }
 
@@ -231,8 +247,8 @@ fn Task.here(mut t: Task) -> bool {
 /// Sets the name and the version of the extension.
 pub fn Module.extension(mut m: Module, name: str, version: str) {
     if m.task.running { return }
-    m.name = name.clone()
-    m.version = version.clone()
+    m.parts[0].name = name.clone()
+    m.parts[0].version = version.clone()
 }
 
 /// This extension uses the classes of a different extension, for example "dom". PHP starts that one first.
@@ -258,7 +274,7 @@ struct Dependency { name: str, kind: u8 }
 
 priv fn Module.add_dependency(mut m: Module, what: str, extension: str, kind: u8) {
     if extension == "" { m.fail(what, "the name of the extension is missing") }
-    m.deps.push(Dependency { name: extension.clone(), kind })
+    m.parts[0].deps.push(Dependency { name: extension.clone(), kind })
 }
 
 /// What `once` gives to its block.
@@ -277,6 +293,16 @@ pub fn Module.once(mut m: Module, describe: (mut Once) -> ()) {
 /// that it adds, so a call does not pay for the other groups: `m.group { m => m.function(...) }`. Use it in an
 /// extension with many functions. PHP does not see the groups. A group cannot be in a different group.
 pub fn Module.group(mut m: Module, describe: (mut Module) -> ()) {
+    // Most groups of a call stop here, so this part must be small.
+    if m.task.running && m.task.group > 1 && m.task.class < RUNS_SHARED {
+        m.task.group -= 1
+        return
+    }
+    m.run_group(describe)
+}
+
+@cold
+priv fn Module.run_group(mut m: Module, describe: (mut Module) -> ()) {
     if m.task.running {
         // A setting, a hook, a resource or a shared value can be in each group.
         if m.task.class >= RUNS_SHARED {
@@ -284,11 +310,9 @@ pub fn Module.group(mut m: Module, describe: (mut Module) -> ()) {
             return
         }
         if m.task.group == 0 { return }
-        m.task.group -= 1
-        if m.task.group == 0 {
-            describe(mut m)
-            m.task.group = NO_GROUP
-        }
+        m.task.group = 0
+        describe(mut m)
+        m.task.group = NO_GROUP
         return
     }
     if m.group != 0 { m.fail("group", "a group cannot be in a different group") }
@@ -333,13 +357,13 @@ test "a call runs only the group of its function" {
     let m = new_module(no_task())
     grouped(mut m, 0)
     assert m.problem is .None
-    assert m.functions.len() == 5 && m.classes.len() == 3
+    assert m.parts[0].functions.len() == 5 && m.parts[0].classes.len() == 3
     let results: Vec<i64> = [1, 2, 3, 7, 8]
     let groups: Vec<u64> = [0, 1, 1, 2, 0]
-    for i in 0..5 { assert grouped_result(m.functions[i].place, 0, i, groups[i]) == results[i] }
-    assert grouped_result(m.classes[1].place, 2, 0, 1) == 4
-    assert grouped_result(m.classes[1].place, 2, 1, 1) == 5
-    assert grouped_result(m.classes[2].place, 3, 0, 0) == 6
+    for i in 0..5 { assert grouped_result(m.parts[0].functions[i].place, 0, i, groups[i]) == results[i] }
+    assert grouped_result(m.parts[0].classes[1].place, 2, 0, 1) == 4
+    assert grouped_result(m.parts[0].classes[1].place, 2, 1, 1) == 5
+    assert grouped_result(m.parts[0].classes[2].place, 3, 0, 0) == 6
 }
 
 test "a group cannot be in a group" {
@@ -369,7 +393,7 @@ pub fn Once.info(mut o: Once, name: str, value: str) { o.module.info(name, value
 /// start in a different function, else each call pays for its large stack frame.
 pub fn Module.function(mut m: Module, signature: str, run: (mut Args) -> Value) {
     if m.task.running {
-        if m.task.class == 0 && m.task.here() { m.task.result = .Some(run(mut m.task.args)) }
+        if m.task.class == 0 && m.task.here() { m.task.result = .Some(run(mut m.task.values[0].args)) }
         return
     }
     m.add(signature, false)
@@ -378,7 +402,7 @@ pub fn Module.function(mut m: Module, signature: str, run: (mut Args) -> Value) 
 /// The same, but strings and arrays stay in PHP: `run` gets a `Ref` for them. Use it for large values.
 pub fn Module.direct_function(mut m: Module, signature: str, run: (mut Args) -> Value) {
     if m.task.running {
-        if m.task.class == 0 && m.task.here() { m.task.result = .Some(run(mut m.task.args)) }
+        if m.task.class == 0 && m.task.here() { m.task.result = .Some(run(mut m.task.values[0].args)) }
         return
     }
     m.add(signature, true)
@@ -391,7 +415,7 @@ priv fn Module.add(mut m: Module, signature: str, direct: bool) {
             if function_problem(s.attributes, s.name, s.result) is .Some(problem) { m.fail(signature, problem) }
             // PHP does not load the extension for this, but continues.
             m.check_function(signature, s.name)
-            m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain, direct, by_ref: s.by_ref, access: function_flags(s.attributes), attributes: s.attributes, place: m.place(m.group_functions) })
+            m.parts[0].functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain, direct, by_ref: s.by_ref, access: function_flags(s.attributes), attributes: s.attributes, place: m.place(m.group_functions) })
             m.group_functions += 1
         }
         .Err(problem) => m.fail(signature, problem),
@@ -399,10 +423,10 @@ priv fn Module.add(mut m: Module, signature: str, direct: bool) {
 }
 
 priv fn Module.check_function(mut m: Module, signature: str, name: str) {
-    for other in m.functions {
+    for other in m.parts[0].functions {
         if std.text.eq_ignore_ascii_case(other.name, name) { m.fail(signature, "the extension already has this function") }
     }
-    for other in m.aliases {
+    for other in m.parts[0].aliases {
         if std.text.eq_ignore_ascii_case(other.name, name) { m.fail(signature, "the extension already has this function") }
     }
 }
@@ -414,10 +438,10 @@ pub fn Module.alias(mut m: Module, alias: str, name: str) {
     match read_name(alias, true, 0u32) {
         .Ok(read) => {
             m.check_function(alias, read.name)
-            for i in 0..m.functions.len() {
-                if !std.text.eq_ignore_ascii_case(m.functions[i].name, plain_name(name)) { continue }
-                if function_problem(read.attributes, read.name, m.functions[i].result) is .Some(problem) { m.fail(alias, problem) }
-                m.aliases.push(Alias { name: read.name, target: i, attributes: read.attributes })
+            for i in 0..m.parts[0].functions.len() {
+                if !std.text.eq_ignore_ascii_case(m.parts[0].functions[i].name, plain_name(name)) { continue }
+                if function_problem(read.attributes, read.name, m.parts[0].functions[i].result) is .Some(problem) { m.fail(alias, problem) }
+                m.parts[0].aliases.push(Alias { name: read.name, target: i, attributes: read.attributes })
                 return
             }
             m.fail(alias, "the extension has no function $name before this alias")
@@ -433,7 +457,7 @@ pub fn Module.class_alias(mut m: Module, alias: str, name: str) {
         .Ok(read) => {
             if is_reserved_class(read.name) { m.fail(alias, reserved(read.name)) }
             if read.attributes.len() > 0 { m.fail(alias, "a class alias cannot have attributes") }
-            m.class_aliases.push("${read.name}|${plain_name(name)}")
+            m.parts[0].class_aliases.push("${read.name}|${plain_name(name)}")
         }
         .Err(problem) => m.fail(alias, problem),
     }
@@ -506,16 +530,16 @@ priv fn Module.add_class(mut m: Module, name: str, kind: ClassKind, allowed: u32
             let c = new_class(read.name, read.access, no_task())
             c.kind = kind
             // The name of an enum comes here without its attributes.
-            c.attributes = if kind == .Enum { attributes } else { read.attributes }
+            c.parts[0].attributes = if kind == .Enum { attributes } else { read.attributes }
             describe(mut c)
             c.check()
             if c.problem is .Some(problem) {
-                let text = "class ${c.name}: $problem"
+                let text = "class ${c.parts[0].name}: $problem"
                 if m.problem is .None { m.problem = .Some(text) }
             }
             c.place = m.place(m.group_classes)
             m.group_classes += 1
-            m.classes.push(c)
+            m.parts[0].classes.push(c)
         }
         .Err(problem) => m.fail(name, problem),
     }
@@ -550,14 +574,14 @@ priv fn Module.add_constant(mut m: Module, name: str, move value: Data) {
 test "once runs its block only at the start" {
     let m = new_module(no_task())
     m.once { o => o.constant("A", .Int(1)) }
-    assert m.constants.len() == 1
+    assert m.parts[0].constants.len() == 1
     m.task.running = true
     m.once { _o => assert false }
 }
 
 priv fn Module.push_constant(mut m: Module, written: str, move constant: Constant) {
-    for other in m.constants {
+    for other in m.parts[0].constants {
         if same_constant(other.name, constant.name) { m.fail(written, "the extension already has this constant") }
     }
-    m.constants.push(constant)
+    m.parts[0].constants.push(constant)
 }

@@ -27,7 +27,7 @@ pub fn Module.on_info(mut m: Module, run: (mut Info) -> ()) {
         if m.task.class == RUNS_HOOK && m.task.left == HOOK_INFO {
             let info = Info { rows: Vec.new<Row>() }
             run(mut info)
-            m.rows = std.mem.replace(mut info.rows, Vec.new<Row>())
+            m.parts[0].rows = std.mem.replace(mut info.rows, Vec.new<Row>())
         }
         return
     }
@@ -36,9 +36,11 @@ pub fn Module.on_info(mut m: Module, run: (mut Info) -> ()) {
 }
 
 fn rows_of_now(describe: (mut Module) -> ()) -> Vec<Row> {
-    let m = new_module(Task { running: true, class: RUNS_HOOK, function: 0, group: 0, left: HOOK_INFO, args: args([]), object: object([]), result: .None })
+    let m = new_module(Task { running: true, class: RUNS_HOOK, function: 0, group: 0, left: HOOK_INFO, values: [CallValues { args: args([]), object: object([]), code: 0, left: .Null, right: .Null }], result: .None })
+    // `on_info` writes its rows there.
+    m.parts.push(no_parts())
     describe(mut m)
-    std.mem.replace(mut m.rows, Vec.new<Row>())
+    std.mem.replace(mut m.parts[0].rows, Vec.new<Row>())
 }
 
 /// The value that `set_state` kept in this request, or `.None`.
@@ -75,7 +77,7 @@ priv fn Module.add_hook(mut m: Module, hook: u64, name: str, run: () -> ()) {
 }
 
 fn run_hook(hook: u64, describe: (mut Module) -> ()) {
-    let m = new_module(Task { running: true, class: RUNS_HOOK, function: 0, group: 0, left: hook, args: args([]), object: object([]), result: .None })
+    let m = new_module(Task { running: true, class: RUNS_HOOK, function: 0, group: 0, left: hook, values: [CallValues { args: args([]), object: object([]), code: 0, left: .Null, right: .Null }], result: .None })
     describe(mut m)
 }
 

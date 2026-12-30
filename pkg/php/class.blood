@@ -3,26 +3,32 @@ namespace php
 /// A PHP class. It allows no dynamic properties. The state of an object is in its PHP properties, so
 /// `clone`, `serialize` and `var_dump` work. An object can also have a Blood value: see `native`.
 pub struct Class {
-    name: str
+    /// The description. It is empty during a call, as in a Module.
+    parts: Vec<ClassParts>
     access: u32
-    attributes: Vec<Attribute>
     kind: ClassKind
-    /// The name of the parent, or empty.
-    parent: str
-    interfaces: Vec<str>
-    /// For an enum: the type of the values, or 0, and the cases.
+    /// For an enum: the type of the values, or 0.
     backing: u32
-    cases: Vec<ClassConstant>
-    constants: Vec<ClassConstant>
-    properties: Vec<Property>
-    statics: Vec<Property>
-    methods: Vec<Function>
     /// Bits such as NATIVE.
     native: u64
     /// From `Module.place`.
     place: u64
     problem: Option<str>
     task: Task
+}
+
+struct ClassParts {
+    name: str
+    attributes: Vec<Attribute>
+    /// The name of the parent, or empty.
+    parent: str
+    interfaces: Vec<str>
+    /// For an enum.
+    cases: Vec<ClassConstant>
+    constants: Vec<ClassConstant>
+    properties: Vec<Property>
+    statics: Vec<Property>
+    methods: Vec<Function>
 }
 
 /// `Exception` is a class from `Module.exception`, with an exception class as its parent.
@@ -35,9 +41,16 @@ pub struct Property { param: Param, access: u32 }
 pub struct ClassConstant { name: str, access: u32, value: Data, expression: str, attributes: Vec<Attribute>, type_: Types }
 
 fn new_class(name: str, access: u32, move task: Task) -> Class {
-    Class {
-        name: name.clone(), access, attributes: Vec.new<Attribute>(), kind: .Class, parent: "", interfaces: Vec.new<str>(), backing: 0u32, cases: Vec.new<ClassConstant>(), constants: Vec.new<ClassConstant>(), properties: Vec.new<Property>(),
-        statics: Vec.new<Property>(), methods: Vec.new<Function>(), native: 0, place: 0, problem: .None, task,
+    let parts = Vec.new<ClassParts>()
+    if !task.running { parts.push(no_class_parts(name)) }
+    Class { parts, access, kind: .Class, backing: 0u32, native: 0, place: 0, problem: .None, task }
+}
+
+@cold
+priv fn no_class_parts(name: str) -> ClassParts {
+    ClassParts {
+        name: name.clone(), attributes: Vec.new<Attribute>(), parent: "", interfaces: Vec.new<str>(), cases: Vec.new<ClassConstant>(), constants: Vec.new<ClassConstant>(), properties: Vec.new<Property>(),
+        statics: Vec.new<Property>(), methods: Vec.new<Function>(),
     }
 }
 
@@ -51,8 +64,8 @@ pub fn Class.extends(mut c: Class, parent: str) {
         c.add_interface(parent)
         return
     }
-    if c.parent != "" { c.fail(parent, "a class can extend only one class") }
-    c.parent = parent.clone()
+    if c.parts[0].parent != "" { c.fail(parent, "a class can extend only one class") }
+    c.parts[0].parent = parent.clone()
 }
 
 /// The class implements an interface of PHP, such as "Countable", or one that the extension added before.
@@ -81,10 +94,10 @@ fn plain_name(name: str) -> str {
 }
 
 priv fn Class.add_interface(mut c: Class, name: str) {
-    for other in c.interfaces {
+    for other in c.parts[0].interfaces {
         if same_class(name, other) { c.fail(name, "the class already has this interface") }
     }
-    c.interfaces.push(name.clone())
+    c.parts[0].interfaces.push(name.clone())
 }
 
 /// Adds a case without a value to an enum.
@@ -101,7 +114,7 @@ pub fn Class.add_case_value(mut c: Class, name: str, move value: Data) {
         _ => false,
     }
     if !right { c.fail(name, "the value of the case does not have the type of the enum") }
-    for other in c.cases {
+    for other in c.parts[0].cases {
         if other.value is .Int(n) && value is .Int(_) {
             if value.int() == n { c.fail(name, "the case ${other.name} has the same value") }
         }
@@ -112,7 +125,7 @@ pub fn Class.add_case_value(mut c: Class, name: str, move value: Data) {
     match read_name(name, false, 0u32) {
         .Ok(read) => {
             c.check_constant(name, read.name)
-            c.cases.push(ClassConstant { name: read.name, access: ACC_PUBLIC | constant_flags(read.attributes), value, expression: "", attributes: read.attributes, type_: Types { bits: 0, classes: "", iterable: false } })
+            c.parts[0].cases.push(ClassConstant { name: read.name, access: ACC_PUBLIC | constant_flags(read.attributes), value, expression: "", attributes: read.attributes, type_: Types { bits: 0, classes: "", iterable: false } })
         }
         .Err(problem) => c.fail(name, problem),
     }
@@ -121,10 +134,10 @@ pub fn Class.add_case_value(mut c: Class, name: str, move value: Data) {
 /// A constant and a case cannot have the same name.
 priv fn Class.check_constant(mut c: Class, signature: str, name: str) {
     if is_name(name, "class") { c.fail(signature, "a constant cannot have the name class") }
-    for other in c.constants {
+    for other in c.parts[0].constants {
         if other.name == name { c.fail(signature, "the class already has this constant") }
     }
-    for other in c.cases {
+    for other in c.parts[0].cases {
         if other.name == name { c.fail(signature, "the enum already has this case") }
     }
 }
@@ -170,7 +183,7 @@ priv fn Class.add_constant(mut c: Class, signature: str, move value: Data, expre
             // PHP also changes an int to a float here.
             if value is .Int(n) && bits & (MAY_BE_LONG | MAY_BE_DOUBLE) == MAY_BE_DOUBLE { value = .Float(n.to_f64()) }
             if expression == "" && (bits != 0u32 || read.type_.classes != "") && value_mask_of(value) & bits == 0 { c.fail(signature, "the value has a different type") }
-            c.constants.push(ClassConstant { name: read.name, access: visible(read.access) | constant_flags(read.attributes), value, expression: expression.clone(), attributes: read.attributes, type_: read.type_ })
+            c.parts[0].constants.push(ClassConstant { name: read.name, access: visible(read.access) | constant_flags(read.attributes), value, expression: expression.clone(), attributes: read.attributes, type_: read.type_ })
         }
         .Err(problem) => c.fail(signature, problem),
     }
@@ -184,7 +197,7 @@ pub fn Class.property(mut c: Class, signature: str) {
         .Ok(p) => {
             if access_problem(p.access, PHP_VERSION) is .Some(problem) { c.fail(signature, problem) }
             c.check_property(signature, p.param.name)
-            c.properties.push(Property { param: p.param, access: visible(p.access) })
+            c.parts[0].properties.push(Property { param: p.param, access: visible(p.access) })
         }
         .Err(problem) => c.fail(signature, problem),
     }
@@ -198,7 +211,7 @@ pub fn Class.static_property(mut c: Class, signature: str) {
         .Ok(p) => {
             if access_problem(p.access | ACC_STATIC, PHP_VERSION) is .Some(problem) { c.fail(signature, problem) }
             c.check_property(signature, p.param.name)
-            c.statics.push(Property { param: p.param, access: visible(p.access) | ACC_STATIC })
+            c.parts[0].statics.push(Property { param: p.param, access: visible(p.access) | ACC_STATIC })
         }
         .Err(problem) => c.fail(signature, problem),
     }
@@ -218,10 +231,10 @@ priv fn access_problem(access: u32, version: u32) -> Option<str> {
 priv fn Class.check_property(mut c: Class, signature: str, name: str) {
     if c.kind == .Interface { c.fail(signature, "an interface cannot have a property") }
     if c.kind == .Enum { c.fail(signature, "an enum cannot have a property") }
-    for p in c.properties {
+    for p in c.parts[0].properties {
         if p.param.name == name { c.fail(signature, "the class already has this property") }
     }
-    for p in c.statics {
+    for p in c.parts[0].statics {
         if p.param.name == name { c.fail(signature, "the class already has this property") }
     }
 }
@@ -241,23 +254,23 @@ priv fn visible(access: u32) -> u32 { if access & VISIBILITY == 0 { access | ACC
 /// Whether the class has its own code for `serialize`. PHP cannot copy a native value.
 fn Class.can_serialize(c: Class) -> bool {
     let found: u64 = 0
-    for m in c.methods { if is_name(m.name, "__serialize") || is_name(m.name, "__unserialize") { found += 1 } }
+    for m in c.parts[0].methods { if is_name(m.name, "__serialize") || is_name(m.name, "__unserialize") { found += 1 } }
     found == 2
 }
 
 /// Looks for problems of the complete class.
 fn Class.check(mut c: Class) {
-    if c.attribute_problem() is .Some(problem) { c.fail(c.name, problem) }
-    for i in 0..c.methods.len() {
-        let name = c.methods[i].name.clone()
-        for k in 0..c.methods[i].params.len() { c.methods[i].params[k].classes = c.check_type(name, c.methods[i].params[k].classes) }
-        c.methods[i].result.classes = c.check_type(name, c.methods[i].result.classes)
+    if c.attribute_problem() is .Some(problem) { c.fail(c.parts[0].name, problem) }
+    for i in 0..c.parts[0].methods.len() {
+        let name = c.parts[0].methods[i].name.clone()
+        for k in 0..c.parts[0].methods[i].params.len() { c.parts[0].methods[i].params[k].classes = c.check_type(name, c.parts[0].methods[i].params[k].classes) }
+        c.parts[0].methods[i].result.classes = c.check_type(name, c.parts[0].methods[i].result.classes)
     }
-    for i in 0..c.constants.len() { c.constants[i].type_.classes = c.check_type(c.constants[i].name.clone(), c.constants[i].type_.classes) }
-    for i in 0..c.properties.len() { c.properties[i].param.classes = c.check_type(c.properties[i].param.name.clone(), c.properties[i].param.classes) }
-    for i in 0..c.statics.len() { c.statics[i].param.classes = c.check_type(c.statics[i].param.name.clone(), c.statics[i].param.classes) }
+    for i in 0..c.parts[0].constants.len() { c.parts[0].constants[i].type_.classes = c.check_type(c.parts[0].constants[i].name.clone(), c.parts[0].constants[i].type_.classes) }
+    for i in 0..c.parts[0].properties.len() { c.parts[0].properties[i].param.classes = c.check_type(c.parts[0].properties[i].param.name.clone(), c.parts[0].properties[i].param.classes) }
+    for i in 0..c.parts[0].statics.len() { c.parts[0].statics[i].param.classes = c.check_type(c.parts[0].statics[i].param.name.clone(), c.parts[0].statics[i].param.classes) }
     if c.access & ACC_ABSTRACT != 0 || c.kind == .Interface { return }
-    for m in c.methods {
+    for m in c.parts[0].methods {
         if m.kind == .Abstract { c.fail(m.name, "a class with an abstract method must be abstract") }
     }
 }
@@ -271,10 +284,10 @@ priv fn Class.check_type(mut c: Class, member: str, classes: str) -> str {
     for i in 0..types.len() {
         let names = std.text.split(types[i], "&")
         for k in 0..names.len() {
-            if is_name(names[k], "self") { names[k] = c.name.clone() }
+            if is_name(names[k], "self") { names[k] = c.parts[0].name.clone() }
             if is_name(names[k], "parent") {
-                if c.parent == "" { c.fail(member, "the class has no parent") }
-                names[k] = plain_name(c.parent)
+                if c.parts[0].parent == "" { c.fail(member, "the class has no parent") }
+                names[k] = plain_name(c.parts[0].parent)
             }
         }
         // For example `self&Name` in the class Name.
@@ -293,7 +306,7 @@ priv fn Class.check_type(mut c: Class, member: str, classes: str) -> str {
 /// `run` of a constructor returns `.Null`, or an error.
 pub fn Class.method(mut c: Class, signature: str, run: (mut Object, mut Args) -> Value) {
     if c.task.running {
-        if c.task.here() { c.task.result = .Some(run(mut c.task.object, mut c.task.args)) }
+        if c.task.here() { c.task.result = .Some(run(mut c.task.values[0].object, mut c.task.values[0].args)) }
         return
     }
     c.add(signature, .Method, false)
@@ -302,7 +315,7 @@ pub fn Class.method(mut c: Class, signature: str, run: (mut Object, mut Args) ->
 /// The same, but strings and arrays stay in PHP, also in the properties of the object: `run` gets a `Ref` for them.
 pub fn Class.direct_method(mut c: Class, signature: str, run: (mut Object, mut Args) -> Value) {
     if c.task.running {
-        if c.task.here() { c.task.result = .Some(run(mut c.task.object, mut c.task.args)) }
+        if c.task.here() { c.task.result = .Some(run(mut c.task.values[0].object, mut c.task.values[0].args)) }
         return
     }
     c.add(signature, .Method, true)
@@ -311,7 +324,7 @@ pub fn Class.direct_method(mut c: Class, signature: str, run: (mut Object, mut A
 /// Adds a method without an object. Do not write `static`.
 pub fn Class.static_method(mut c: Class, signature: str, run: (mut Args) -> Value) {
     if c.task.running {
-        if c.task.here() { c.task.result = .Some(run(mut c.task.args)) }
+        if c.task.here() { c.task.result = .Some(run(mut c.task.values[0].args)) }
         return
     }
     c.add(signature, .Static, false)
@@ -320,7 +333,7 @@ pub fn Class.static_method(mut c: Class, signature: str, run: (mut Args) -> Valu
 /// The same, but strings and arrays stay in PHP: `run` gets a `Ref` for them.
 pub fn Class.direct_static_method(mut c: Class, signature: str, run: (mut Args) -> Value) {
     if c.task.running {
-        if c.task.here() { c.task.result = .Some(run(mut c.task.args)) }
+        if c.task.here() { c.task.result = .Some(run(mut c.task.values[0].args)) }
         return
     }
     c.add(signature, .Static, true)
@@ -355,10 +368,10 @@ priv fn Class.add(mut c: Class, signature: str, kind: Kind, direct: bool) {
             if c.kind == .Enum && !enum_method(s.name, c.backing != 0u32) { c.fail(signature, "an enum cannot have the method ${s.name}") }
             if function_problem(s.attributes, s.name, s.result) is .Some(problem) { c.fail(signature, problem) }
             // PHP removes all methods of the class for this.
-            for other in c.methods {
+            for other in c.parts[0].methods {
                 if std.text.eq_ignore_ascii_case(other.name, s.name) { c.fail(signature, "the class already has this method") }
             }
-            c.methods.push(Function { name: s.name, params: s.params, result: s.result, kind, direct, by_ref: s.by_ref, access: visible(s.access) | function_flags(s.attributes), attributes: s.attributes, place: c.methods.len() })
+            c.parts[0].methods.push(Function { name: s.name, params: s.params, result: s.result, kind, direct, by_ref: s.by_ref, access: visible(s.access) | function_flags(s.attributes), attributes: s.attributes, place: c.parts[0].methods.len() })
         }
         .Err(problem) => c.fail(signature, problem),
     }

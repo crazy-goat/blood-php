@@ -290,6 +290,12 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
     fn property(object: Ref, name: str, direct: bool) -> Option<Data> {
         if has_exception() { return .None }
         let frame = current_call()
+        let place = plain_property(object, name)
+        if place != 0 {
+            let out: Option<Data> = if direct { .Some(ref_data(frame, place, true)) } else { read_data(frame, place, true, 0) }
+            if out is .None { throw_error("${class_name(get_u64(object.value, OBJECT_CLASS))}::$$$name $TOO_DEEP") }
+            return out
+        }
         let .Some(value) = object_property(object, name) else { return .None }
         let out: Option<Data> = if direct { .Some(ref_data(frame, value.at, true)) } else { read_data(frame, value.at, true, 0) }
         if out is .None { throw_error("${class_name(get_u64(object.value, OBJECT_CLASS))}::$$$name $TOO_DEEP") }
@@ -334,6 +340,8 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
 
     fn is_a(object: Ref, class: str) -> bool {
         if !object.is_object() { return false }
+        // Usually the object has this class. Then PHP does not look for the class.
+        if has_name(get_u64(object.value, OBJECT_CLASS), class) { return true }
         let target = find_class(std.bytes.of_str(class).view_of(), NO_AUTOLOAD)
         target != 0 && is_a(get_u64(object.value, OBJECT_CLASS), target)
     }
@@ -829,6 +837,25 @@ fn with_nul(name: str) -> Vec<u8> {
 /// A property at `at`. `space` is for a value that `__get` made.
 @derive(Copy)
 priv struct PropertyValue { at: u64, space: u64 }
+
+/// Address of a property that PHP reads without other code, or 0: no hook, no `__get`, and no handler of the class.
+/// This makes no string of PHP and does not change the scope, so it is much faster.
+priv fn plain_property(object: Ref, name: str) -> u64 needs { Runtime, Threads, std.Unsafe } {
+    assert object.is_object() // php: the value is not an object
+    let handlers = get_u64(object.value, OBJECT_HANDLERS)
+    if get_u64(handlers, HANDLERS_READ_PROPERTY) != get_u64(Runtime.object_handlers().raw(), HANDLERS_READ_PROPERTY) { return 0 }
+    let found = find_name(get_u64(object.value, OBJECT_CLASS) + CLASS_PROPERTIES, name)
+    if found == 0 { return 0 }
+    let info = get_u64(found, 0)
+    let flags = get_u32(info, PROPERTY_INFO_FLAGS)
+    // With ACC_CHANGED, a parent has a private property with the same name.
+    if flags & (ACC_STATIC | ACC_CHANGED | ACC_VIRTUAL) != 0 { return 0 }
+    if flags & ACC_PUBLIC == 0 && get_u64(info, PROPERTY_INFO_CLASS) != visible_from() { return 0 }
+    if PROPERTY_INFO_HOOKS != 0 { if get_u64(info, PROPERTY_INFO_HOOKS) != 0 { return 0 } }
+    let at = object.value + get_u32(info, 0).to_u64()
+    // Without a value, PHP calls `__get`, starts a lazy object or gives an error.
+    if get_u8(at, ZVAL_TYPE) == 0u8 { 0 } else { at }
+}
 
 priv fn object_property(object: Ref, name: str) -> Option<PropertyValue> needs { Runtime, Threads, std.Unsafe } {
     assert object.is_object() // php: the value is not an object
