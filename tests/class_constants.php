@@ -9,15 +9,22 @@ require __DIR__ . '/class_constants_page.php';
 
 $server = function (array $flags) {
     $out = tempnam(sys_get_temp_dir(), 'blood');
-    $port = random_int(20000, 60000);
-    $command = [PHP_BINARY, '-n', ...$flags, '-d', 'extension=' . getenv('TYPES_EXTENSION'), '-S', "127.0.0.1:$port", __DIR__ . '/class_constants_page.php'];
-    $process = proc_open($command, [1 => ['file', $out, 'w'], 2 => ['file', $out, 'a']], $pipes);
-    $answers = [];
-    for ($i = 0; $i < 100 && count($answers) < 20; $i++) {
-        $answer = @file_get_contents("http://127.0.0.1:$port/");
-        if ($answer === false && !$answers) { usleep(50000); continue; }
-        $answers[] = $answer;
-    }
+    $try = 0;
+    do {
+        // A free port. A different process can take it before the server, so this can need a second try.
+        $socket = stream_socket_server('tcp://127.0.0.1:0');
+        $address = stream_socket_get_name($socket, false);
+        fclose($socket);
+        $command = [PHP_BINARY, '-n', ...$flags, '-d', 'extension=' . getenv('TYPES_EXTENSION'), '-S', $address, __DIR__ . '/class_constants_page.php'];
+        $process = proc_open($command, [1 => ['file', $out, 'w'], 2 => ['file', $out, 'a']], $pipes);
+        $answers = [];
+        // At most 30 seconds for the start.
+        for ($i = 0; $i < 600 && count($answers) < 20 && proc_get_status($process)['running']; $i++) {
+            $answer = @file_get_contents("http://$address/");
+            if ($answer === false && !$answers) { usleep(50000); continue; }
+            $answers[] = $answer;
+        }
+    } while (++$try < 5 && !$answers && str_contains(file_get_contents($out), 'Failed to listen') && proc_close($process) !== null);
     $running = proc_get_status($process)['running'];
     proc_terminate($process);
     proc_close($process);

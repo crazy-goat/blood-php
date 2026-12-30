@@ -9,10 +9,7 @@ $cases = [
 ];
 foreach ($cases as $name => $run) {
     for ($i = 0; $i < 5000; $i++) $run($i);
-    // `rss` comes first, because its first call also uses PHP memory.
-    $rss = rss(); $memory = memory_get_usage();
-    for ($i = 0; $i < 100000; $i++) $run($i);
-    $memory = memory_get_usage() - $memory; $rss = rss() - $rss;
+    [$memory, $rss] = growth(function () use ($run) { for ($i = 0; $i < 100000; $i++) $run($i); }, 1024);
     // 1024 KB for 100,000 calls is about 10 bytes for each call.
     if ($memory > 100 || $rss > 1024) { echo "FAIL $name: $memory bytes, RSS $rss KB\n"; exit(1); }
 }

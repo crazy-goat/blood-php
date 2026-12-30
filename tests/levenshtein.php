@@ -32,5 +32,5 @@ $time('blood_levenshtein', 5);
 printf("1040 x 1040 characters: Blood %.3f ms, PHP %.3f ms\n", $time('blood_levenshtein', 100), $time('lev', 5));
 printf("built-in levenshtein() on ASCII (bytes): %.3f ms\n", $time(fn($a, $b) => levenshtein($b, strrev($b)), 100));
 printf("Blood, same ASCII input: %.3f ms\n", $time(fn($a, $b) => blood_levenshtein($b, strrev($b)), 100));
-$r = rss(); for ($i = 0; $i < 300000; $i++) blood_levenshtein('zażółć', 'zazolc'); for ($i = 0; $i < 300; $i++) blood_levenshtein($a, $b);
-$growth = rss() - $r; printf("RSS growth after 300300 calls: %d KB\n", $growth); if ($growth > 1024) { echo "FAIL memory\n"; exit(1); }
+[, $growth] = growth(function () use ($a, $b) { for ($i = 0; $i < 300000; $i++) blood_levenshtein('zażółć', 'zazolc'); for ($i = 0; $i < 300; $i++) blood_levenshtein($a, $b); }, 1024);
+printf("RSS growth after 300300 calls: %d KB\n", $growth); if ($growth > 1024) { echo "FAIL memory\n"; exit(1); }
