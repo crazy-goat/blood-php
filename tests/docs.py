@@ -53,10 +53,18 @@ added = (
     + textwrap.indent(state[1] + state[2] + state[4], "    ")
     + textwrap.indent(operators[1] + native[1] + native[3] + 'm.class("Demo\\\\Copies") { c =>\n' + native[4] + "}\n", "    ")
     + textwrap.indent(
-        enums[1] + enums[3] + 'm.class("Demo\\\\Job", job)\n' + attributes[0] + resources[1] + resources[2] + streams[1] + streams[3],
+        enums[1]
+        + enums[3]
+        + 'm.class("Demo\\\\Job", job)\n'
+        + attributes[0]
+        + resources[1]
+        + resources[2]
+        + streams[1]
+        + streams[3]
+        + streams[5],
         "    ",
     )
-    + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3] + calls[6] + calls[8] + calls[10], "    ")
+    + textwrap.indent(functions[2] + functions[4] + functions[9] + calls[1] + calls[3] + calls[6] + calls[8] + calls[10], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
     + '    m.class("Demo\\\\Ticket", ticket)\n'
     + '    m.class("final Demo\\\\HttpError", http_error)\n'
@@ -72,6 +80,7 @@ parts = [
     functions[0],
     functions[1],
     functions[3],
+    functions[8],
     calls[0],
     calls[2],
     calls[4],
@@ -101,6 +110,7 @@ parts = [
     resources[0],
     streams[0],
     streams[2],
+    streams[4],
     *blocks("docs/arrays.md", "blood"),
     *blocks("docs/classes.md", "blood"),
     *blocks("docs/php-versions.md", "blood"),
@@ -490,6 +500,8 @@ test += blocks("docs/resources.md", "php")[0]
 want += "2 demo note\nUnknown\n"
 test += blocks("docs/streams.md", "php")[0]
 want += "line 1\nline 2\nline 3\nline 1,line 2,"
+test += blocks("docs/streams.md", "php")[1] + "fclose($file);" + blocks("docs/functions.md", "php")[-1]
+want += "HELLOTEXTred1"
 test += "echo demo_first_line(fopen('demo-count://9', 'r'));"
 want += "line 1\n"
 os.makedirs("pkg/demo")

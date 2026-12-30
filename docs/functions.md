@@ -153,3 +153,48 @@ m.class_alias("Demo\\OldName", "Demo\\NewName")
 The first name is the new alias. This is the other order than in `class_alias` of PHP. If your extension has a function with the name of the alias, or PHP has a class with it, PHP does not start. If PHP has a function with that name, PHP shows a warning and continues without your extension.
 
 A class of your extension cannot use an alias in `extends`. Use the first name.
+
+## Functions that return a reference
+
+Write `&` before the name of a function or a method. It can then return a variable of PHP, and the caller can change this variable:
+
+```blood
+fn settings(mut c: php.Class) needs { php.Php } {
+    c.property("private array values = []")
+    c.method("&item(string key): mixed") { this, args =>
+        let .Some(values) = this.object().property_reference("values") else { return .Thrown }
+        let .Some(item) = values.element(std.text.from_utf8_lossy(args.bytes(0))) else { return .Thrown }
+        .Reference(item)
+    }
+}
+```
+
+```blood
+m.class("Demo\\Settings", settings)
+```
+
+```php
+$settings = new Demo\Settings();
+$color = &$settings->item('color');
+$color = 'red';
+$settings->item('sizes')[] = 10;
+echo $settings->item('color'), count($settings->item('sizes')); // red1
+```
+
+These functions give a `php.Reference`:
+
+| Function | The same in PHP |
+| --- | --- |
+| `object.property_reference("name")` | `&$object->name` |
+| `php.static_property_reference("Demo\\Settings", "count")` | `&Demo\Settings::$count` |
+| `args.reference(0)` | the variable of the caller, for a parameter with `&` |
+| `reference.element("key")`, `reference.element_int(5)` | `&$array['key']`, `&$array[5]` |
+| `php.new_reference(value)` | a new variable |
+
+- `reference.get()` reads the variable, and `reference.set(value)` changes it at once. For a large value, `reference.get_direct()` gives a [`php.Ref`](large-values.md).
+- A missing element becomes `null`, and `null` becomes an array, as in PHP.
+- A property with a type accepts only its types. PHP checks this for each change of the reference.
+- A `readonly` property, and a property with a hook or from `__get`, has no reference. The function then gives `.None` after an `Error`.
+- `property_reference` changes the property in PHP and not the copy in `this`. Do not use `this.set` for the same property.
+- Do not use `args.set` and `args.reference` for the same argument.
+- A reference is valid until your function ends. Do not keep it.

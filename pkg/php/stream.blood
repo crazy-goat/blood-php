@@ -1,33 +1,71 @@
 namespace php
 
-// Protocols for streams. PHP itself makes a stream from an object of the class, so this needs no C structures of streams.
+// Protocols and filters for streams. PHP itself makes a stream or a filter from an object of the class, so this needs
+// no C structures of streams.
 
 /// Connects a protocol with a class of this extension: `m.stream_protocol("demo", "Demo\\Memory")` makes `demo://` work
 /// in `fopen`, `file_get_contents`, `include` and similar functions. The class has the methods of streamWrapper, such as `stream_open`.
-pub fn Module.stream_protocol(mut m: Module, name: str, class: str) needs { Php } { m.add_protocol(name, class, 0) }
+pub fn Module.stream_protocol(mut m: Module, name: str, class: str) needs { Php } { m.add_protocol(name, class, 0, false) }
 
 /// The same for data from a different machine. PHP then uses the settings `allow_url_fopen` and `allow_url_include`.
-pub fn Module.remote_stream_protocol(mut m: Module, name: str, class: str) needs { Php } { m.add_protocol(name, class, 1) }
+pub fn Module.remote_stream_protocol(mut m: Module, name: str, class: str) needs { Php } { m.add_protocol(name, class, 1, false) }
 
-/// A protocol and the name of its class.
-struct Protocol { name: str, class: str }
+/// Connects a filter with a class of this extension, for `stream_filter_append` and `php://filter`. The class extends
+/// `php_user_filter` and has the method `filter`. With "demo.*", PHP uses the class for all names with this start.
+pub fn Module.stream_filter(mut m: Module, name: str, class: str) needs { Php } { m.add_protocol(name, class, 0, true) }
 
-/// `flags` is 0 or STREAM_IS_URL. PHP forgets the protocol at the end of each request.
-priv fn Module.add_protocol(mut m: Module, name: str, class: str, flags: i64) needs { Php } {
+/// The work of the method `filter` of a stream filter: runs `change` with the bytes of each part of the data. The result of
+/// `change` goes to the next filter or to the stream. Give the result of this function back to PHP.
+pub fn filter_parts(mut args: Args, change: ([u8]) -> Vec<u8>) -> Value needs { Php } {
+    let used = if args.items[2] is .Int(n) { n } else { 0 }
+    let sent = false
+    while true {
+        let .Some(part) = call("stream_bucket_make_writeable", [args.items[0].clone()]) else { return .Thrown }
+        // Null after the last part.
+        let .Ref(bucket) = part else { break }
+        let .Some(data) = bucket.property("data") else { return .Thrown }
+        used += data.bytes().len().to_i64()
+        let made = change(data.bytes())
+        if made.len() == 0 { continue }
+        if !bucket.set_property("data", .Str(made)) { return .Thrown }
+        if call("stream_bucket_append", [args.items[1].clone(), .Ref(bucket)]) is .None { return .Thrown }
+        sent = true
+    }
+    args.set(2, .Int(used))
+    .Int(if sent { FILTER_PASS_ON } else { FILTER_FEED_ME })
+}
+
+/// PSFS_FEED_ME and PSFS_PASS_ON
+const FILTER_FEED_ME: i64 = 1
+const FILTER_PASS_ON: i64 = 2
+
+/// A protocol or a filter, and the name of its class.
+struct Protocol { name: str, class: str, filter: bool }
+
+/// `flags` is 0 or STREAM_IS_URL. PHP forgets protocols and filters at the end of each request.
+priv fn Module.add_protocol(mut m: Module, name: str, class: str, flags: i64, filter: bool) needs { Php } {
     if m.task.running {
         if m.task.class != RUNS_HOOK || m.task.left != HOOK_REQUEST_START { return }
         // With an exception, the next calls do nothing. It can come from `on_request_start` or from this call.
         Php.show_exception()
-        // PHP shows a warning if the protocol exists.
-        let _ = call("stream_wrapper_register", [.Str(std.bytes.of_str(name)), .Str(std.bytes.of_str(plain_name(class))), .Int(flags)])
+        let names: Vec<Data> = [.Str(std.bytes.of_str(name)), .Str(std.bytes.of_str(plain_name(class)))]
+        // PHP shows a warning if the protocol exists. For a filter, it only gives false.
+        if filter {
+            if call("stream_filter_register", names) is .Some(.Bool(false)) { let _ = warning("the stream filter $name already exists") }
+        } else {
+            names.push(.Int(flags))
+            let _ = call("stream_wrapper_register", names)
+        }
         Php.show_exception()
         return
     }
-    if !is_protocol(name) { m.fail(name, "a protocol has two or more characters: small letters, digits, +, - and .") }
+    if filter {
+        if name == "" || std.bytes.of_str(name).contains(0u8) { m.fail(name, "the name of the stream filter is not correct") }
+    } else if !is_protocol(name) { m.fail(name, "a protocol has two or more characters: small letters, digits, +, - and .") }
     for p in m.protocols {
-        if p.name == name { m.fail(name, "the extension already has this protocol") }
+        if p.name == name && p.filter == filter { m.fail(name, "the extension already has this ${if filter { "stream filter" } else { "protocol" }}") }
     }
-    m.protocols.push(Protocol { name: name.clone(), class: plain_name(class).clone() })
+    m.protocols.push(Protocol { name: name.clone(), class: plain_name(class).clone(), filter })
 }
 
 /// PHP accepts more names, but does not find them: one letter is a disk of Windows, and PHP looks for the name in small letters.
@@ -52,5 +90,19 @@ fn Module.check_protocols(mut m: Module) {
             if m.classes[j].kind == .Interface || m.classes[j].kind == .Enum || m.classes[j].access & ACC_ABSTRACT != 0 { m.fail(name, "PHP cannot make an object of $class") }
         }
         if !found { m.fail(name, "the extension has no class $class") }
+        if m.protocols[i].filter && !m.is_filter(class) { m.fail(name, "the class $class must extend php_user_filter") }
     }
+}
+
+/// Whether the class, or a parent of it in this module, extends the class of PHP for filters.
+priv fn Module.is_filter(m: Module, class: str) -> bool {
+    let name = class.clone()
+    // A class cannot be its own parent, so the number of the steps has a limit.
+    for _ in 0..m.classes.len() {
+        let parent = ""
+        for c in m.classes { if same_class(c.name, name) { parent = c.parent.clone() } }
+        if same_class(parent, "php_user_filter") { return true }
+        name = parent
+    }
+    false
 }

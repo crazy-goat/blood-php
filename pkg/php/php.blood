@@ -142,6 +142,8 @@ pub enum Value {
     Error(str)
     Callable(Callable)
     Ref(Ref)
+    /// For a function with `&` before its name: the caller gets the variable, and not a copy.
+    Reference(Reference)
     /// Throws the object, which must be an exception. Also use it to throw an exception from `caught` again.
     Throw(Ref)
     /// The caller gets the exception that a call to PHP left. Use it after a call that gave `.None`.
@@ -152,7 +154,7 @@ pub enum Value {
 pub enum Kind { Plain, Method, Static, Abstract }
 
 /// `result.bits` is 0 for no declared type. A direct function gets no copies.
-pub struct Function { name: str, params: Vec<Param>, result: Types, kind: Kind, direct: bool, access: u32, attributes: Vec<Attribute>, place: u64 }
+pub struct Function { name: str, params: Vec<Param>, result: Types, kind: Kind, direct: bool, by_ref: bool, access: u32, attributes: Vec<Attribute>, place: u64 }
 
 /// `target` is the position of the function with the first name.
 pub struct Alias { name: str, target: u64, attributes: Vec<Attribute> }
@@ -389,7 +391,7 @@ priv fn Module.add(mut m: Module, signature: str, direct: bool) {
             if function_problem(s.attributes, s.name, s.result) is .Some(problem) { m.fail(signature, problem) }
             // PHP does not load the extension for this, but continues.
             m.check_function(signature, s.name)
-            m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain, direct, access: function_flags(s.attributes), attributes: s.attributes, place: m.place(m.group_functions) })
+            m.functions.push(Function { name: s.name, params: s.params, result: s.result, kind: .Plain, direct, by_ref: s.by_ref, access: function_flags(s.attributes), attributes: s.attributes, place: m.place(m.group_functions) })
             m.group_functions += 1
         }
         .Err(problem) => m.fail(signature, problem),

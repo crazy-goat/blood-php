@@ -105,7 +105,11 @@ SAME(offsetof(zend_class_entry, name), 8);
 SAME(offsetof(zend_class_entry, parent), 16);
 SAME(offsetof(zend_property_info, offset), 0);
 SAME(offsetof(zend_property_info, flags), 4);
+SAME(offsetof(zend_property_info, name), 8);
 SAME(offsetof(zend_property_info, ce), 32);
+SAME(_IS_ERROR, 15);
+SAME(offsetof(zend_reference, sources), 24);
+SAME(_ZEND_ARG_INFO_FLAGS(1, 0, 0), 33554432);
 SAME(offsetof(zend_property_info, type), 40);
 SAME(_ZEND_TYPE_LIST_BIT, 4194304);
 #ifdef ZEND_ACC_VIRTUAL
@@ -310,6 +314,8 @@ int main(void)
     U64("GLOBALS_EXCEPTION", offsetof(zend_executor_globals, exception));
     printf("/// zend_object_handlers.has_property\n");
     U64("HANDLERS_HAS_PROPERTY", offsetof(zend_object_handlers, has_property));
+    printf("/// zend_object_handlers.get_property_ptr_ptr\n");
+    U64("HANDLERS_PROPERTY", offsetof(zend_object_handlers, get_property_ptr_ptr));
     printf("/// zend_object_handlers.get_constructor\n");
     U64("HANDLERS_CONSTRUCTOR", offsetof(zend_object_handlers, get_constructor));
     printf("/// zend_object_handlers.cast_object, do_operation and compare\n");
@@ -386,12 +392,20 @@ int main(void)
     );
     printf("    /// Calls a zend_function. Before PHP 8.6, the C function does not have `used`, and ignores it.\n");
     printf("    fn call_known(function: std.ffi.Ptr<u8>, object: Option<std.ffi.Ptr<u8>>, class: std.ffi.Ptr<u8>, result: std.ffi.MutPtr<u8>, "
-           "count: u32, params: std.ffi.Ptr<u8>, named: Option<std.ffi.Ptr<u8>>, used: u32) = \"%s\";\n}\n",
+           "count: u32, params: std.ffi.Ptr<u8>, named: Option<std.ffi.Ptr<u8>>, used: u32) = \"%s\";\n",
 #if PHP_VERSION_ID >= 80600
         "zend_call_known_function_ex"
 #else
         "zend_call_known_function"
 #endif
     );
+    /* PHP 8.6 can keep a result in a place that must not have a reference. */
+#if PHP_VERSION_ID >= 80600
+    printf("    fn unwrap(call: std.ffi.Ptr<u8>, result: std.ffi.Ptr<u8>) = \"zend_return_unwrap_ref\";\n}\n");
+    printf("\n/// Removes the reference from the result if the caller cannot have one.\n"
+           "fn unwrap_result(call: u64, ret: u64) needs { Version, std.Unsafe } { Version.unwrap(std.ffi.Ptr.from_raw<u8>(call), std.ffi.Ptr.from_raw<u8>(ret)) }\n");
+#else
+    printf("}\n\n/// Only PHP 8.6 has callers that cannot have a reference.\nfn unwrap_result(_call: u64, _ret: u64) {}\n");
+#endif
     return 0;
 }

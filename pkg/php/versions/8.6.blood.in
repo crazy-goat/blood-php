@@ -36,6 +36,8 @@ const TYPE_CLASS_TEXT: u32 = 8388608u32
 const GLOBALS_EXCEPTION: u64 = 1008
 /// zend_object_handlers.has_property
 const HANDLERS_HAS_PROPERTY: u64 = 80
+/// zend_object_handlers.get_property_ptr_ptr
+const HANDLERS_PROPERTY: u64 = 72
 /// zend_object_handlers.get_constructor
 const HANDLERS_CONSTRUCTOR: u64 = 128
 /// zend_object_handlers.cast_object, do_operation and compare
@@ -87,4 +89,8 @@ extern service Version {
     fn declare_constant(class: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mut value: Zval, access: i32, doc: Option<std.ffi.Ptr<u8>>, move type_: ZendType) -> std.ffi.Ptr<u8> = "zend_declare_typed_class_constant";
     /// Calls a zend_function. Before PHP 8.6, the C function does not have `used`, and ignores it.
     fn call_known(function: std.ffi.Ptr<u8>, object: Option<std.ffi.Ptr<u8>>, class: std.ffi.Ptr<u8>, result: std.ffi.MutPtr<u8>, count: u32, params: std.ffi.Ptr<u8>, named: Option<std.ffi.Ptr<u8>>, used: u32) = "zend_call_known_function_ex";
+    fn unwrap(call: std.ffi.Ptr<u8>, result: std.ffi.Ptr<u8>) = "zend_return_unwrap_ref";
 }
+
+/// Removes the reference from the result if the caller cannot have one.
+fn unwrap_result(call: u64, ret: u64) needs { Version, std.Unsafe } { Version.unwrap(std.ffi.Ptr.from_raw<u8>(call), std.ffi.Ptr.from_raw<u8>(ret)) }

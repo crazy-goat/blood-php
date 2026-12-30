@@ -63,6 +63,7 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     m.group { m => defaults(mut m) }
     m.group { m => calls(mut m) }
     m.group { m => refs(mut m) }
+    m.group { m => references(mut m) }
     m.group { m => objects(mut m) }
     m.group { m => exceptions(mut m) }
     m.group { m => members(mut m) }

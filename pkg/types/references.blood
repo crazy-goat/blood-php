@@ -1,0 +1,83 @@
+namespace types
+
+/// Results by reference and stream filters, for tests/references.php and tests/filters.php.
+fn references(mut m: php.Module) needs { php.Php } {
+    m.interface("Types\\GivesReference") { c => c.abstract_method("&item(string key): mixed") }
+    m.class("Types\\Shelf") { c =>
+        c.implements("Types\\GivesReference")
+        c.property("public array items = []")
+        c.property("public ?array maybe = null")
+        c.property("private int count = 1")
+        c.property("public int empty")
+        c.property("public readonly int fixed")
+        c.property("public any = 5")
+        c.static_property("public int total = 0")
+        c.static_property("public list = []")
+        c.method("&item(string key): mixed") { this, args =>
+            let .Some(items) = this.object().property_reference("items") else { return .Thrown }
+            reference(items.element(std.text.from_utf8_lossy(args.bytes(0))))
+        }
+        c.method("&property(string name): mixed") { this, args => reference(this.object().property_reference(std.text.from_utf8_lossy(args.bytes(0)))) }
+        c.method("&maybe_item(int key): mixed") { this, args =>
+            let .Some(items) = this.object().property_reference("maybe") else { return .Thrown }
+            reference(items.element_int(args.int(0)))
+        }
+        c.method("&count(): int") { this, _args => reference(this.object().property_reference("count")) }
+        c.method("&wrong(): string") { this, _args => reference(this.object().property_reference("count")) }
+        c.method("not_reference(): mixed") { this, _args => reference(this.object().property_reference("any")) }
+        c.static_method("&total(): int") { _args => reference(php.static_property_reference("Types\\Shelf", "total")) }
+        c.static_method("&list(string class, string name): mixed") { args =>
+            reference(php.static_property_reference(std.text.from_utf8_lossy(args.bytes(0)), std.text.from_utf8_lossy(args.bytes(1))))
+        }
+        c.static_method("&plain(): int") { _args => .Int(3) }
+    }
+    m.function("&Types\\pick(array &list, string key): mixed") { args =>
+        let .Some(list) = args.reference(0) else { return .Str(std.bytes.of_str("no variable")) }
+        reference(list.element(std.text.from_utf8_lossy(args.bytes(1))))
+    }
+    m.direct_function("&Types\\pick_direct(mixed &value, string key): mixed") { args =>
+        let .Some(value) = args.reference(0) else { return .Null }
+        reference(value.element(std.text.from_utf8_lossy(args.ref(1).bytes().view_of())))
+    }
+    m.function("&Types\\fresh(mixed value): mixed") { args =>
+        let made = php.new_reference(copy(args.items[0]))
+        let .Some(old) = made.get() else { return .Thrown }
+        let list = php.Array.new()
+        list.push(old)
+        if !made.set(.Array(list)) { return .Thrown }
+        .Reference(made)
+    }
+    m.function("Types\\write_property(object o, string name, mixed value): mixed") { args =>
+        let .Some(place) = args.ref(0).property_reference(std.text.from_utf8_lossy(args.bytes(1))) else { return .Thrown }
+        if !place.set(copy(args.items[2])) { return .Thrown }
+        result(place.get())
+    }
+    m.class("Types\\UpperFilter") { c =>
+        c.extends("php_user_filter")
+        c.method("filter(in, out, &consumed, bool closing): int") { _this, args =>
+            php.filter_parts(mut args) { bytes => std.bytes.of_str(std.text.ascii_upper_str(std.text.from_utf8_lossy(bytes))) }
+        }
+    }
+    m.class("Types\\DropFilter") { c =>
+        c.extends("Types\\UpperFilter")
+        c.property("private int seen = 0")
+        c.method("onCreate(): bool") { this, _args =>
+            let .Some(params) = this.object().property("params") else { return .Thrown }
+            .Bool(!(params is .Bool(false)))
+        }
+        c.method("filter(in, out, &consumed, bool closing): int") { _this, args =>
+            php.filter_parts(mut args) { bytes =>
+                let out = Vec.new<u8>()
+                for b in bytes {
+                    assert b != 33u8
+                    if b != 120u8 { out.push(b) }
+                }
+                out
+            }
+        }
+    }
+    m.stream_filter("types.upper", "Types\\UpperFilter")
+    m.stream_filter("types.drop.*", "Types\\DropFilter")
+}
+
+fn reference(r: Option<php.Reference>) -> php.Value { if r is .Some(made) { .Reference(made) } else { .Thrown } }

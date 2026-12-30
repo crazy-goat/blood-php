@@ -59,7 +59,7 @@ all() {
     compare resources types &
     for t in hello hello_world levenshtein; do check $t hello & done
     for t in money search; do check $t $t & done
-    for t in types_errors arrays classes constants signatures intersections modern parameters calls refs objects exceptions members inherit enums state native resource_values streams handlers fibers attributes array_memory shared names class_constants dependencies changes; do check $t types & done
+    for t in types_errors arrays classes constants signatures intersections modern parameters calls refs objects exceptions members inherit enums state native resource_values streams filters references handlers fibers attributes array_memory shared names class_constants dependencies changes; do check $t types & done
     wait
 }
 
