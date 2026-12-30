@@ -50,6 +50,7 @@ const CALL_PREVIOUS: u64 = 48
 const CLASS_NAME: u64 = 8
 const CLASS_PARENT: u64 = 16
 const PROPERTY_INFO_FLAGS: u64 = 4
+const PROPERTY_INFO_NAME: u64 = 8
 const PROPERTY_INFO_CLASS: u64 = 32
 const PROPERTY_INFO_TYPE: u64 = 40
 /// The mask in a zend_type.
@@ -368,6 +369,8 @@ pub extern service Runtime {
     fn string_constant(name: std.ffi.Ptr<u8>, len: std.ffi.CSize, value: std.ffi.Ptr<u8>, value_len: std.ffi.CSize, flags: i32, module: i32) = "zend_register_stringl_constant";
     /// Gives the class, or 0. Without NO_AUTOLOAD, it can run PHP code.
     fn find_class(name: std.ffi.Ptr<u8>, lower: Option<std.ffi.Ptr<u8>>, flags: u32) -> Option<std.ffi.Ptr<u8>> = "zend_lookup_class_ex";
+    /// The zend_property_info, 0 for a dynamic property, or WRONG_PROPERTY.
+    fn property_info(class: u64, name: std.ffi.Ptr<u8>, silent: i32) -> u64 = "zend_get_property_info";
     fn is_subclass(class: std.ffi.Ptr<u8>, parent: std.ffi.Ptr<u8>) -> bool = "instanceof_function_slow";
     fn init_object(mut out: Zval, class: std.ffi.Ptr<u8>) -> i32 = "object_init_ex";
     fn read_property(scope_: std.ffi.Ptr<u8>, object: std.ffi.Ptr<u8>, @ptr name: [u8], len: std.ffi.CSize, silent: bool, space: std.ffi.MutPtr<u8>) -> std.ffi.Ptr<u8> = "zend_read_property";
@@ -511,6 +514,8 @@ extern service Pointers {
     @indirect fn constructor(function: u64, object: std.ffi.Ptr<u8>) -> Option<std.ffi.Ptr<u8>>;
     /// With `mode` 0, whether the property exists and is not null.
     @indirect fn has_property(function: u64, object: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mode: i32, cache: Option<std.ffi.Ptr<u8>>) -> i32;
+    /// Address of the zval of a property for a change, or 0 if PHP must read and write it in a different way.
+    @indirect fn property(function: u64, object: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, access: i32, cache: Option<std.ffi.Ptr<u8>>) -> Option<std.ffi.Ptr<u8>>;
 }
 
 fn set_u64(base: u64, offset: u64, value: u64) needs { std.Unsafe } {
@@ -669,11 +674,28 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     if has_exception() { return 1 }
     // A constructor has no declared result type.
     let info = get_u64(entry, 16)
+    let reference: Option<Reference> = .None
+    if value is .Reference(r) {
+        if get_u32(info, ARG_MASK) & ARG_BY_REF == 0 {
+            throw_error("${function_name(ex)}(): The extension returned a reference, but the signature has no & before the name")
+            return 1
+        }
+        reference = .Some(r)
+        value = referred_value(ex, r)
+    }
     let declared = type_mask(info)
     let classes = get_u64(info, ARG_CLASSES)
     let mask = if declared == 0 && classes == 0 { MAY_BE_VOID } else { declared }
     // As in PHP, an int is also a float.
-    if value is .Int(n) && mask & (MAY_BE_LONG | MAY_BE_DOUBLE) == MAY_BE_DOUBLE { value = .Float(n.to_f64()) }
+    if value is .Int(n) && mask & (MAY_BE_LONG | MAY_BE_DOUBLE) == MAY_BE_DOUBLE {
+        if reference is .Some(r) {
+            // As in PHP, the variable also becomes a float, but not if a property with a type uses it.
+            if get_u64(r.at, REFERENCE_SOURCES) == 0 {
+                put_zval(r.at + REFERENCE_VAL, new_zval(.Float(n.to_f64())))
+                value = .Float(n.to_f64())
+            }
+        } else { value = .Float(n.to_f64()) }
+    }
     let fits = value_mask(value) & mask != 0
     if value is .Ref(r) {
         if r.is_object() && !fits { fits = object_fits(ex, r.value, mask, classes) }
@@ -686,6 +708,11 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     if fits {
         if method && !write_object(ex, class, this, header, m.task.object) { return 1 }
         if !write_refs(ex, m.task.args) { return 1 }
+    }
+    if reference is .Some(r) && fits {
+        give_reference(ret, r)
+        unwrap_result(ex, ret)
+        return 1
     }
     give_back(ex, ret, fits, value)
     1
@@ -1524,7 +1551,7 @@ priv fn function_table(functions: Vec<Function>, aliases: Vec<Alias>) -> u64 nee
                 set_u32(at, FUNCTION_FLAGS, access | ACC_ABSTRACT)
             }
         }
-        set_u64(at, 16, arg_table(functions[target].params, functions[target].result))
+        set_u64(at, 16, arg_table(functions[target].params, functions[target].result, functions[target].by_ref))
         set_u64(handler, HANDLER_DEFAULTS, default_table(functions[target].params))
         let attributes = if i < own { attribute_table(functions[i].attributes, functions[i].params) } else { attribute_table(aliases[i - own].attributes, functions[target].params) }
         set_u64(handler, HANDLER_ATTRIBUTES, attributes)
@@ -2188,16 +2215,17 @@ priv fn set_type(info: u64, mask: u32, classes: str, result: bool) needs { Runti
 }
 
 /// A zend_internal_arg_info table. Entry 0 holds the number of required arguments and the result type.
-priv fn arg_table(params: Vec<Param>, result: Types) -> u64 needs { Runtime, std.Unsafe } {
+priv fn arg_table(params: Vec<Param>, result: Types, by_ref: bool) -> u64 needs { Runtime, std.Unsafe } {
     let table = permanent((params.len() + 1) * ARG_SIZE)
     set_u64(table, 0, required_count(params))
-    set_type(table, result.bits, result.classes, true)
+    // PHP reads the & of the function here.
+    set_type(table, result.bits | if by_ref { ARG_BY_REF } else { 0u32 }, result.classes, true)
     for i in 0..params.len() {
         let at = table + (i + 1) * ARG_SIZE
         set_u64(at, 0, permanent_text(params[i].name))
-        let by_ref = if params[i].by_ref { ARG_BY_REF } else { 0u32 }
+        let reference = if params[i].by_ref { ARG_BY_REF } else { 0u32 }
         let variadic = if params[i].variadic { ARG_VARIADIC } else { 0u32 }
-        set_type(at, params[i].types | by_ref | variadic, params[i].classes, false)
+        set_type(at, params[i].types | reference | variadic, params[i].classes, false)
         if params[i].default is .Some(v) {
             let text = if params[i].expression != "" { params[i].expression.clone() } else { php_literal(v) }
             set_u64(at, ARG_DEFAULT, permanent_text(text))

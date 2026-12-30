@@ -6,6 +6,8 @@
 
 - `c.constant_of` gives a class constant the value of a case of an enum or of a different constant.
 - `m.group` adds functions and classes in a block that runs only for their calls. In an extension with many functions, a call is faster: with 1000 functions, it takes about 165 ns on an Apple silicon Mac.
+- A function or a method with `&` before its name, such as `&item(string key): mixed`, returns a reference. `property_reference`, `static_property_reference`, `args.reference`, `element` and `new_reference` give a `php.Reference`.
+- `m.stream_filter` adds a stream filter, and `php.filter_parts` changes its data.
 
 ### Changed
 

@@ -1,0 +1,177 @@
+namespace php
+
+// References of PHP, as `&` makes them: a variable, a property or an element of an array that PHP code can change later.
+
+/// A reference to a variable of PHP. Return it as `.Reference` from a function with `&` before its name:
+/// "&demo_item(string name): mixed". It is valid until your function ends.
+@derive(Copy)
+pub struct Reference {
+    /// Address of the zend_reference.
+    priv at: u64
+}
+
+/// A new variable with `value`.
+pub fn new_reference(move value: Data) -> Reference needs { Php } { Php.new_reference(value) }
+
+/// The property, as `&$$object->name` in PHP. Gives `.None` after an exception. A readonly property, and one with
+/// a hook or from `__get`, has no reference.
+pub fn Ref.property_reference(r: Ref, name: str) -> Option<Reference> needs { Php } { Php.property_reference(r, name) }
+
+/// The static property, as `&Name::$$count` in PHP. Gives `.None` after an exception.
+pub fn static_property_reference(class: str, name: str) -> Option<Reference> needs { Php } { Php.static_property_reference(class, name) }
+
+/// The variable of the caller for a parameter by reference. `.None` if the caller gave no variable.
+/// Do not use `Args.set` for the same argument.
+pub fn Args.reference(_a: Args, i: u64) -> Option<Reference> needs { Php } { Php.argument_reference(i) }
+
+/// The element of the array in this variable, as `&$$array["key"]` in PHP. A missing element becomes null, and null
+/// becomes an array. Gives `.None` after an exception, if the variable has a different value.
+pub fn Reference.element(r: Reference, key: str) -> Option<Reference> needs { Php } { Php.element_reference(r, text_key(key)) }
+
+pub fn Reference.element_int(r: Reference, key: i64) -> Option<Reference> needs { Php } { Php.element_reference(r, .Int(key)) }
+
+/// The value now. Gives `.None` after an exception, if an array has too many levels.
+pub fn Reference.get(r: Reference) -> Option<Data> needs { Php } { Php.read_reference(r, false) }
+
+/// The same, but a string or an array stays in PHP, as a `Ref`.
+pub fn Reference.get_direct(r: Reference) -> Option<Data> needs { Php } { Php.read_reference(r, true) }
+
+/// Changes the variable at once. Gives false after an exception: a property with a type accepts only its types.
+pub fn Reference.set(r: Reference, move value: Data) -> bool needs { Php } { Php.write_reference(r, value) }
+
+/// Changes the zval at `at` to a reference, if it is not one. `info` is the zend_property_info, or 0. The reference
+/// stays until the running call ends. Gives `.None` after an exception.
+priv fn refer(at: u64, info: u64) -> Option<Reference> needs { Runtime, Threads, std.Unsafe } {
+    if get_u8(at, ZVAL_TYPE) != IS_REFERENCE {
+        let types = if info == 0 { 0u32 } else { get_u32(info, PROPERTY_INFO_TYPE + TYPE_MASK) }
+        let value = get_zval(at)
+        // A property without a value.
+        if value.type_ % 256 == 0 {
+            if types != 0u32 && types & MAY_BE_NULL == 0 {
+                throw_error("Cannot access uninitialized non-nullable property ${class_name(get_u64(info, PROPERTY_INFO_CLASS))}::$$${property_text(info)} by reference")
+                return .None
+            }
+            value = Zval { value: 0, type_: IS_NULL.to_u32(), extra: 0 }
+        }
+        let made = new_reference_zval(value)
+        // PHP checks the type of the property for each change of the reference.
+        if types != 0u32 { set_u64(made.value, REFERENCE_SOURCES, info) }
+        set_u64(at, 0, made.value)
+        // The last four bytes belong to the array or the object.
+        set_u32(at, ZVAL_TYPE, made.type_)
+    }
+    .Some(keep_reference(get_u64(at, 0)))
+}
+
+priv fn keep_reference(at: u64) -> Reference needs { Runtime, Threads, std.Unsafe } {
+    let zval = Zval { value: at, type_: IS_REFERENCE_EX, extra: 0 }
+    add_owner(zval)
+    hold(current_call(), zval)
+    Reference { at }
+}
+
+/// The name of the property. For a private or protected one, PHP writes the class before it, between two zero bytes.
+priv fn property_text(info: u64) -> str needs { Runtime, std.Unsafe } {
+    let all = string_bytes(get_u64(info, PROPERTY_INFO_NAME))
+    let from: u64 = 0
+    for i in 0..all.len() { if all[i] == 0u8 { from = i + 1 } }
+    std.text.from_utf8_lossy(all.view_of()[from..all.len()])
+}
+
+fn refer_property(object: Ref, name: str) -> Option<Reference> needs { Runtime, Threads, Pointers, std.Unsafe } {
+    if has_exception() { return .None }
+    assert object.is_object() // php: the value is not an object
+    let _ = current_call()
+    let class = get_u64(object.value, OBJECT_CLASS)
+    let text = Zval { value: new_string(std.bytes.of_str(name).view_of()), type_: IS_STRING_EX, extra: 0 }
+    let before = set_scope(visible_from())
+    let found = Pointers.property(get_u64(get_u64(object.value, OBJECT_HANDLERS), HANDLERS_PROPERTY), std.ffi.Ptr.from_raw<u8>(object.value), std.ffi.Ptr.from_raw<u8>(text.value), FOR_WRITE, .None)
+    // Without an exception: 0 for a dynamic property.
+    let info = if has_exception() { 0 } else { Runtime.property_info(class, std.ffi.Ptr.from_raw<u8>(text.value), 1) }
+    let _ = set_scope(before)
+    Runtime.release(mut text)
+    if has_exception() { return .None }
+    if found is .Some(at) {
+        if get_u8(at.raw(), ZVAL_TYPE) != IS_ERROR && info != WRONG_PROPERTY { return refer(at.raw(), info) }
+    }
+    throw_error("Cannot take a reference to ${class_name(class)}::$$$name")
+    .None
+}
+
+fn refer_static_property(class: str, name: str) -> Option<Reference> needs { Runtime, Threads, std.Unsafe } {
+    let .Some(place) = static_place(class, name, FOR_WRITE) else { return .None }
+    if !can_write(place.info, name) { return .None }
+    refer(place.at, place.info)
+}
+
+fn refer_argument(i: u64) -> Option<Reference> needs { Runtime, Threads, std.Unsafe } {
+    let frame = current_call()
+    if i >= get_u32(frame, NUM_ARGS).to_u64() { return .None }
+    let slot = frame + FIRST_ARG + i * ZVAL_SIZE
+    if get_u8(slot, ZVAL_TYPE) != IS_REFERENCE { return .None }
+    .Some(keep_reference(get_u64(slot, 0)))
+}
+
+fn refer_element(r: Reference, key: Key) -> Option<Reference> needs { Runtime, Threads, std.Unsafe } {
+    if has_exception() { return .None }
+    let at = r.at + REFERENCE_VAL
+    if get_u8(at, ZVAL_TYPE) <= IS_NULL {
+        // PHP checks the type of a property here.
+        let empty = Zval { value: Runtime.new_array(0).raw(), type_: IS_ARRAY_EX, extra: 0 }
+        let _ = Runtime.assign(std.ffi.Ptr.from_raw<u8>(r.at), mut empty)
+        if has_exception() { return .None }
+    }
+    if get_u8(at, ZVAL_TYPE) != IS_ARRAY {
+        throw_error("Cannot take a reference to an element: the value is not an array")
+        return .None
+    }
+    let old = get_zval(at)
+    // A constant array has no reference count, and a different variable can have the same array.
+    if old.type_ & TYPE_REFCOUNTED == 0 || get_u32(old.value, 0) > 1 {
+        put_zval(at, Zval { value: Runtime.copy_array(std.ffi.Ptr.from_raw<u8>(old.value)).raw(), type_: IS_ARRAY_EX, extra: 0 })
+        Runtime.release(mut old)
+    }
+    let table = get_u64(at, 0)
+    let null = Zval { value: 0, type_: IS_NULL.to_u32(), extra: 0 }
+    let place = match key {
+        .Int(n) => match Runtime.find_int(std.ffi.Ptr.from_raw<u8>(table), n) {
+            .Some(found) => found.raw(),
+            .None => Runtime.set_int(std.ffi.MutPtr.from_raw<u8>(table), n, mut null).raw(),
+        },
+        .Str(text) => {
+            // C must get an address also for an empty key.
+            let name = text.clone()
+            name.push(0u8)
+            let len = std.ffi.CSize.from_u64(text.len())
+            match Runtime.find_string(std.ffi.Ptr.from_raw<u8>(table), name.view_of(), len) {
+                .Some(found) => found.raw(),
+                .None => Runtime.update(std.ffi.Ptr.from_raw<u8>(table), name.view_of(), len, mut null).raw(),
+            }
+        }
+    }
+    refer(place, 0)
+}
+
+/// The value in the reference, for the check of the result type. It does not copy a string or an array.
+fn referred_value(frame: u64, r: Reference) -> Value needs { Runtime, std.Unsafe } {
+    match ref_data(frame, r.at + REFERENCE_VAL, false) {
+        .Int(n) => .Int(n),
+        .Float(n) => .Float(n),
+        .Bool(b) => .Bool(b),
+        .Ref(value) => .Ref(value),
+        _ => .Null,
+    }
+}
+
+/// Writes the reference to the result zval.
+fn give_reference(ret: u64, r: Reference) needs { std.Unsafe } {
+    let zval = Zval { value: r.at, type_: IS_REFERENCE_EX, extra: 0 }
+    add_owner(zval)
+    set_u64(ret, 0, zval.value)
+    set_u32(ret, ZVAL_TYPE, zval.type_)
+}
+
+/// PHP gives this address for a property that the running code cannot see.
+const WRONG_PROPERTY: u64 = 18446744073709551615
+/// The type of the zval that PHP gives after a problem.
+const IS_ERROR: u8 = 15u8

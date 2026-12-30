@@ -53,10 +53,18 @@ added = (
     + textwrap.indent(state[1] + state[2] + state[4], "    ")
     + textwrap.indent(operators[1] + native[1] + native[3] + 'm.class("Demo\\\\Copies") { c =>\n' + native[4] + "}\n", "    ")
     + textwrap.indent(
-        enums[1] + enums[3] + 'm.class("Demo\\\\Job", job)\n' + attributes[0] + resources[1] + resources[2] + streams[1] + streams[3],
+        enums[1]
+        + enums[3]
+        + 'm.class("Demo\\\\Job", job)\n'
+        + attributes[0]
+        + resources[1]
+        + resources[2]
+        + streams[1]
+        + streams[3]
+        + streams[5],
         "    ",
     )
-    + textwrap.indent(functions[2] + functions[4] + calls[1] + calls[3] + calls[6] + calls[8] + calls[10], "    ")
+    + textwrap.indent(functions[2] + functions[4] + functions[9] + calls[1] + calls[3] + calls[6] + calls[8] + calls[10], "    ")
     + '    m.class("Demo\\\\Counter", counter)\n'
     + '    m.class("Demo\\\\Ticket", ticket)\n'
     + '    m.class("final Demo\\\\HttpError", http_error)\n'
@@ -72,6 +80,7 @@ parts = [
     functions[0],
     functions[1],
     functions[3],
+    functions[8],
     calls[0],
     calls[2],
     calls[4],
@@ -101,6 +110,7 @@ parts = [
     resources[0],
     streams[0],
     streams[2],
+    streams[4],
     *blocks("docs/arrays.md", "blood"),
     *blocks("docs/classes.md", "blood"),
     *blocks("docs/php-versions.md", "blood"),
@@ -325,6 +335,9 @@ for line, cause in (
     ('m.stream_protocol("d", "Demo\\\\Dictionary")', '"d": a protocol has two or more characters: small letters, digits, +, - and .'),
     ('m.stream_protocol("Demo", "Demo\\\\Dictionary")', '"Demo": a protocol has two or more characters: small letters, digits, +, - and .'),
     ('m.stream_protocol("demo-count", "Demo\\\\Dictionary")', '"demo-count": the extension already has this protocol'),
+    ('m.stream_filter("", "Demo\\\\Upper")', '"": the name of the stream filter is not correct'),
+    ('m.stream_filter("demo.upper", "Demo\\\\Upper")', '"demo.upper": the extension already has this stream filter'),
+    ('m.stream_filter("bad", "Demo\\\\Dictionary")', '"bad": the class Demo\\Dictionary must extend php_user_filter'),
     ('m.stream_protocol("bad", "Demo\\\\No")', '"bad": the extension has no class Demo\\No'),
     ('m.remote_stream_protocol("bad", "Demo\\\\Suit")', '"bad": PHP cannot make an object of Demo\\Suit'),
     ('m.resource<i64>("")', '"resource": the name of the resource type is missing'),
@@ -490,6 +503,8 @@ test += blocks("docs/resources.md", "php")[0]
 want += "2 demo note\nUnknown\n"
 test += blocks("docs/streams.md", "php")[0]
 want += "line 1\nline 2\nline 3\nline 1,line 2,"
+test += blocks("docs/streams.md", "php")[1] + "fclose($file);" + blocks("docs/functions.md", "php")[-1]
+want += "HELLOTEXTred1"
 test += "echo demo_first_line(fopen('demo-count://9', 'r'));"
 want += "line 1\n"
 os.makedirs("pkg/demo")

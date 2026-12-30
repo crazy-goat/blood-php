@@ -36,6 +36,8 @@ const TYPE_CLASS_TEXT: u32 = 8388608u32
 const GLOBALS_EXCEPTION: u64 = 936
 /// zend_object_handlers.has_property
 const HANDLERS_HAS_PROPERTY: u64 = 72
+/// zend_object_handlers.get_property_ptr_ptr
+const HANDLERS_PROPERTY: u64 = 64
 /// zend_object_handlers.get_constructor
 const HANDLERS_CONSTRUCTOR: u64 = 120
 /// zend_object_handlers.cast_object, do_operation and compare
@@ -88,3 +90,6 @@ extern service Version {
     /// Calls a zend_function. Before PHP 8.6, the C function does not have `used`, and ignores it.
     fn call_known(function: std.ffi.Ptr<u8>, object: Option<std.ffi.Ptr<u8>>, class: std.ffi.Ptr<u8>, result: std.ffi.MutPtr<u8>, count: u32, params: std.ffi.Ptr<u8>, named: Option<std.ffi.Ptr<u8>>, used: u32) = "zend_call_known_function";
 }
+
+/// Only PHP 8.6 has callers that cannot have a reference.
+fn unwrap_result(_call: u64, _ret: u64) {}

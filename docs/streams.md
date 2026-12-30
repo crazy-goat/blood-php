@@ -73,10 +73,40 @@ m.function("demo_first_line(resource stream): string|false", first_line)
 
 A function can also open a stream with `php.call("fopen", ...)` and return it with the result type `resource|false`.
 
+## Filters
+
+A stream filter changes the data that goes through a stream. The class extends [`php_user_filter`](https://www.php.net/manual/en/class.php-user-filter.php) and has the method `filter`. `php.filter_parts` runs your block for each part of the data:
+
+```blood
+fn upper_filter(mut c: php.Class) needs { php.Php } {
+    c.extends("php_user_filter")
+    c.method("filter(in, out, &consumed, bool closing): int") { _this, args =>
+        php.filter_parts(mut args) { bytes => std.bytes.of_str(std.text.ascii_upper_str(std.text.from_utf8_lossy(bytes))) }
+    }
+}
+```
+
+```blood
+m.class("Demo\\Upper", upper_filter)
+m.stream_filter("demo.upper", "Demo\\Upper")
+```
+
+```php
+echo file_get_contents('php://filter/read=demo.upper/resource=data:,hello'); // HELLO
+$file = fopen('php://output', 'w');
+stream_filter_append($file, 'demo.upper');
+fwrite($file, 'text'); // TEXT
+```
+
+- PHP divides the data at any byte. A word or a UTF-8 character can start in one part and end in the next one. If this is important, keep the last bytes in a [Blood value](native-data.md).
+- `php.filter_parts` cannot add bytes after the last part. For this, call `stream_bucket_new` and `stream_bucket_append` with `php.call` when `closing` is true.
+- With a name such as `demo.*`, PHP uses the class for all names that start with `demo.`. The property `filtername` has the full name, and `params` has the last argument of `stream_filter_append`.
+- The methods `onCreate(): bool` and `onClose(): void` are optional.
+
 ## Limits
 
-- PHP forgets the protocols at the end of a request, so the package registers them at the start of each request. If `disable_functions` has `stream_wrapper_register`, this fails, and PHP shows a warning in each request. The other code of the extension continues.
-- If a different extension or PHP already has the protocol, PHP keeps the old one and shows a warning.
-- `on_request_start` and PHP code can use a protocol only after its registration. So put `m.stream_protocol` before `m.on_request_start`.
+- PHP forgets the protocols and the filters at the end of a request, so the package registers them at the start of each request. If `disable_functions` has `stream_wrapper_register` or `stream_filter_register`, this fails, and PHP shows a warning in each request. The other code of the extension continues.
+- If a different extension or PHP already has the protocol or the filter, PHP keeps the old one and shows a warning.
+- `on_request_start` and PHP code can use a protocol or a filter only after its registration. So put `m.stream_protocol` and `m.stream_filter` before `m.on_request_start`.
 - As for a class in PHP code, `stream_select` and `proc_open` need the method `stream_cast`, which must give a real stream.
-- Stream filters and transports, such as `ssl://`, are not possible in Blood. PHP code can register a class of the extension as a filter with `stream_filter_register`, if it extends `php_user_filter`.
+- Transports for sockets, such as `ssl://`, are [not possible](limits.md).

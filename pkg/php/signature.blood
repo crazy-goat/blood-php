@@ -7,7 +7,8 @@ namespace php
 /// between them. An intersection type is one of them, with "&" between its names.
 pub struct Param { name: str, types: u32, classes: str, default: Option<Data>, expression: str, by_ref: bool, variadic: bool, attributes: Vec<Attribute>, iterable: bool }
 
-struct Signature { attributes: Vec<Attribute>, access: u32, name: str, params: Vec<Param>, result: Types }
+/// `by_ref`: the result is a reference.
+struct Signature { attributes: Vec<Attribute>, access: u32, by_ref: bool, name: str, params: Vec<Param>, result: Types }
 
 struct Types { bits: u32, classes: str, iterable: bool }
 
@@ -66,9 +67,10 @@ fn read_signature(text: str, namespaces: bool, allowed: u32) -> Result<Signature
     let r = reader(text, !namespaces)
     let attributes = r.attributes()
     let access = r.modifiers(allowed, true)
+    let by_ref = r.take(38u8)
     let name = r.word()
     if name == "" { r.fail("the name is missing") } else { r.check_name(name, namespaces) }
-    let out = Signature { attributes, access, name, params: Vec.new<Param>(), result: Types { bits: 0, classes: "", iterable: false } }
+    let out = Signature { attributes, access, by_ref, name, params: Vec.new<Param>(), result: Types { bits: 0, classes: "", iterable: false } }
     r.expect(40u8, "\"(\" is missing after the name")
     while r.problem is .None && !r.take(41u8) {
         let p = r.param()
@@ -96,6 +98,7 @@ fn read_signature(text: str, namespaces: bool, allowed: u32) -> Result<Signature
     } else if !magic {
         r.fail("the result type is missing; write \": void\" for no result")
     }
+    if by_ref && (magic || out.result.bits & (MAY_BE_VOID | MAY_BE_NEVER) != 0) { r.fail("a function without a result cannot return a reference") }
     if r.end() is .Some(problem) { return .Err(problem) }
     .Ok(out)
 }
@@ -813,6 +816,21 @@ test "a signature has a name, parameters and a result" {
     assert s.params[1].types == MAY_BE_LONG | MAY_BE_NULL
     assert s.params[1].default is .Some(.Int(-2))
     assert s.result.bits == MAY_BE_STRING | MAY_BE_NULL
+}
+
+test "a result by reference has & before the name" {
+    let .Ok(s) = read_signature("static & item(int &a): ?int", false, ACC_STATIC) else {
+        assert false
+        return
+    }
+    assert s.by_ref && s.name == "item" && s.params[0].by_ref
+    let .Ok(plain) = read_signature("item(int &a): ?int", false, 0u32) else {
+        assert false
+        return
+    }
+    assert !plain.by_ref
+    assert problem_of("&f(): void") == "a function without a result cannot return a reference"
+    assert read_signature("&__construct()", false, 0u32) is .Err(_)
 }
 
 test "a wrong signature gives a problem" {

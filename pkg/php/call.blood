@@ -129,6 +129,34 @@ pub service Php {
         let _ = no_php()
         ""
     }
+    fn new_reference(move _value: Data) -> Reference {
+        let _ = no_php()
+        Reference { at: 0 }
+    }
+    fn property_reference(_object: Ref, _name: str) -> Option<Reference> {
+        let _ = no_php()
+        .None
+    }
+    fn static_property_reference(_class: str, _name: str) -> Option<Reference> {
+        let _ = no_php()
+        .None
+    }
+    fn argument_reference(_i: u64) -> Option<Reference> {
+        let _ = no_php()
+        .None
+    }
+    fn element_reference(_r: Reference, _key: Key) -> Option<Reference> {
+        let _ = no_php()
+        .None
+    }
+    fn read_reference(_r: Reference, _direct: bool) -> Option<Data> {
+        let _ = no_php()
+        .None
+    }
+    fn write_reference(_r: Reference, move _value: Data) -> bool {
+        let _ = no_php()
+        false
+    }
     fn new_ref() -> Ref {
         let _ = no_php()
         Ref { value: 0, type_: 0, own: false }
@@ -355,7 +383,8 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
     }
 
     fn static_property(class: str, name: str, direct: bool) -> Option<Data> {
-        let .Some(at) = static_place(class, name, FOR_READ) else { return .None }
+        let .Some(place) = static_place(class, name, FOR_READ) else { return .None }
+        let at = if get_u8(place.at, ZVAL_TYPE) == IS_REFERENCE { get_u64(place.at, 0) + REFERENCE_VAL } else { place.at }
         let frame = current_call()
         let out: Option<Data> = if direct { .Some(ref_data(frame, at, true)) } else { read_data(frame, at, true, 0) }
         if out is .None { throw_error("$class::$$$name $TOO_DEEP") }
@@ -392,6 +421,35 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
     }
 
     fn throw_error(message: str) { throw_error(message) }
+
+    fn new_reference(move value: Data) -> Reference {
+        let made = new_reference_zval(new_zval(value))
+        hold(current_call(), made)
+        Reference { at: made.value }
+    }
+
+    fn property_reference(object: Ref, name: str) -> Option<Reference> { refer_property(object, name) }
+
+    fn static_property_reference(class: str, name: str) -> Option<Reference> { refer_static_property(class, name) }
+
+    fn argument_reference(i: u64) -> Option<Reference> { refer_argument(i) }
+
+    fn element_reference(r: Reference, key: Key) -> Option<Reference> { refer_element(r, key) }
+
+    fn read_reference(r: Reference, direct: bool) -> Option<Data> {
+        if has_exception() { return .None }
+        if direct { return .Some(ref_data(current_call(), r.at + REFERENCE_VAL, true)) }
+        let out = read_data(current_call(), r.at + REFERENCE_VAL, true, 0)
+        if out is .None { throw_error("The value $TOO_DEEP") }
+        out
+    }
+
+    fn write_reference(r: Reference, move value: Data) -> bool {
+        if has_exception() { return false }
+        let zval = new_zval(value)
+        let _ = Runtime.assign(std.ffi.Ptr.from_raw<u8>(r.at), mut zval)
+        !has_exception()
+    }
 
     fn state(name: str, direct: bool) -> Option<Data> {
         let frame = current_call()
@@ -552,8 +610,12 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
     }
 }
 
-/// Address of the value of a static property, without a reference. Gives `.None` after an exception.
-priv fn static_place(class: str, name: str, access: i32) -> Option<u64> needs { Runtime, Threads, std.Unsafe } {
+/// The zval of a static property, and its zend_property_info.
+@derive(Copy)
+priv struct StaticPlace { at: u64, info: u64 }
+
+/// Gives `.None` after an exception.
+priv fn static_place(class: str, name: str, access: i32) -> Option<StaticPlace> needs { Runtime, Threads, std.Unsafe } {
     // Before `find_class`: it can load a class, and that is not possible without a running function.
     let _ = current_call()
     if has_exception() { return .None }
@@ -569,7 +631,9 @@ priv fn static_place(class: str, name: str, access: i32) -> Option<u64> needs { 
     Runtime.release(mut text)
     if has_exception() { return .None }
     let .Some(value) = at else { return .None }
-    .Some(if get_u8(value.raw(), ZVAL_TYPE) == IS_REFERENCE { get_u64(value.raw(), 0) + REFERENCE_VAL } else { value.raw() })
+    let key = with_nul(name)
+    let .Some(info) = Runtime.find_string(std.ffi.Ptr.from_raw<u8>(found + CLASS_PROPERTIES), key.view_of(), std.ffi.CSize.from_u64(name.len())) else { return .None }
+    .Some(StaticPlace { at: value.raw(), info: get_u64(info.raw(), 0) })
 }
 
 /// Checks `private(set)` and `protected(set)` of a static property for the running method. PHP checks them only in PHP
@@ -688,7 +752,7 @@ priv fn run_call(target: Callable, known: u64, mut args: Vec<Data>, named: Array
             add_owner(value)
             before.push(value)
         }
-        put_zval(params + i * ZVAL_SIZE, if refs { new_reference(value) } else { value })
+        put_zval(params + i * ZVAL_SIZE, if refs { new_reference_zval(value) } else { value })
     }
     let function = target.zval()
     let table = if named.len() == 0 { Zval { value: 0, type_: 0, extra: 0 } } else { new_array(named) }
@@ -817,7 +881,7 @@ fn add_owner(value: Zval) needs { std.Unsafe } {
 priv fn same_zval(a: Zval, b: Zval) -> bool { a.type_ == b.type_ && a.value == b.value }
 
 /// A zend_reference that owns `value`.
-priv fn new_reference(value: Zval) -> Zval needs { Runtime, std.Unsafe } {
+priv fn new_reference_zval(value: Zval) -> Zval needs { Runtime, std.Unsafe } {
     let at = Runtime.emalloc(std.ffi.CSize.from_u64(REFERENCE_SIZE)).raw()
     set_u32(at, 0, 1u32)
     set_u32(at, 4, GC_REFERENCE)
