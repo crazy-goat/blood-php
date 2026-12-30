@@ -18,6 +18,7 @@
 ### Fixed
 
 - A result, an argument or a property that is much larger than `memory_limit` does not stop the PHP process with status 137. PHP gives its usual fatal error and runs the shutdown functions.
+- With ZTS on Linux, a server that runs PHP in threads, such as FrankenPHP, does not stop with a segmentation fault at its end. The fault occurred after the end of the last request.
 
 ## [0.2.0] - 2026-12-29
 

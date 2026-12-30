@@ -7,9 +7,25 @@
 | `tests/matrix.sh` | Runs the tests on all PHP versions, NTS and ZTS. It needs Docker. |
 | `tests/matrix.sh 8.3-nts` | The same for one version |
 | `tests/matrix.sh 8.4-nts-alpine` | The same on Alpine Linux (musl) |
+| `tests/matrix.sh 8.4-zts` | The same with ZTS. It also runs the tests with threads. |
 | `tools/abi/generate.sh --check` | Compares the version files with the header files of PHP. It needs Docker. |
 
 In a new clone, `blood lint` and `blood test` need the file `pkg/php/php_version.blood`. `pkg/php/build.sh` makes it.
+
+## Tests with threads
+
+For each ZTS version, `tests/matrix.sh` also starts `tests/threads/run.php` in the image of [FrankenPHP](https://frankenphp.dev/), a web server that runs PHP in threads. The server has 8 threads:
+
+- The requests of one test wait for each other, so all 8 threads run at the same time. Each thread checks that its state, shared values, native values, resources and settings do not change.
+- All threads run the other tests at the same time. Each answer must be the same as the output of the command line. Tests that start a process or measure the memory of the process are not in this list.
+- The server runs without opcache, with opcache and the JIT compiler, and with worker threads.
+- At the end, the server must stop with status 0.
+
+If the extensions for a version are in `out/8.4-zts`, this command runs only these tests. The last number is the number of rounds for each thread:
+
+```bash
+docker run --rm -e OUT=out/8.4-zts -v "$PWD:/src" -w /src dunglas/frankenphp:1-php8.4 php tests/threads/run.php 2000
+```
 
 ## A long test
 
