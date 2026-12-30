@@ -23,7 +23,9 @@ link() {
     if [ "$(uname)" = Darwin ]; then
         clang -bundle -undefined dynamic_lookup -Wl,-u,_get_module -Wl,-exported_symbol,_get_module "$out/lib$package.a" -o "$out/$package.so"
     else
-        cc -shared -Wl,-u,get_module -Xlinker --version-script -Xlinker "$lib/exports.map" "$out/lib$package.a" -lm -o "$out/$package.so"
+        # nodelete: the library stays in memory until the process ends. Blood has a function that runs at the end of each
+        # thread, and with ZTS a thread can end after PHP closed the extension.
+        cc -shared -Wl,-u,get_module -Wl,-z,nodelete -Xlinker --version-script -Xlinker "$lib/exports.map" "$out/lib$package.a" -lm -o "$out/$package.so"
     fi
 }
 
