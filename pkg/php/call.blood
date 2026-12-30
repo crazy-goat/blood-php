@@ -575,6 +575,8 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
         // There is no output without a request.
         let _ = current_call()
         if has_exception() { return false }
+        // `ob_start` keeps the output in PHP memory.
+        if Runtime.output_level() > 0 && !has_room(bytes.len()) { return false }
         if bytes.len() > 0 { let _ = Runtime.write_output(bytes, std.ffi.CSize.from_u64(bytes.len())) }
         !has_exception()
     }
@@ -751,7 +753,7 @@ priv fn run_call(target: Callable, known: u64, mut args: Vec<Data>, named: Array
     // PHP does not run a function while an exception waits.
     if has_exception() { return .None }
     let count = args.len()
-    let size = count * ZVAL_SIZE + array_size(named)
+    let size = count * (ZVAL_SIZE + if refs { REFERENCE_SIZE } else { 0 }) + array_size(named)
     for i in 0..count { size += data_size(args[i]) }
     if !has_room(size) { return .None }
     let params = Runtime.emalloc(std.ffi.CSize.from_u64((count + 1) * ZVAL_SIZE)).raw()
@@ -885,6 +887,12 @@ priv fn Callable.text(c: Callable) -> str { if c.name is .Some(name) { name.clon
 fn Callable.mask(c: Callable) -> u32 {
     if c.name is .Some(_) { return MAY_BE_CALLABLE | if c.type_ == 0 { MAY_BE_STRING } else { MAY_BE_ARRAY } }
     MAY_BE_CALLABLE | (1u32 << (c.type_ % 256))
+}
+
+/// The bytes that `zval` needs.
+fn Callable.size(c: Callable) -> u64 {
+    let .Some(name) = c.name else { return 0 }
+    string_size(name.len()) + if c.type_ != 0 { HASH_SIZE + 8 * ZVAL_SIZE } else { 0 }
 }
 
 /// A zval that owns the callable.

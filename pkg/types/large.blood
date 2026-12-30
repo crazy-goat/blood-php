@@ -22,7 +22,15 @@ fn give_large(mut args: php.Args) -> php.Value needs { php.Php } {
         php.set_state("large", .Str(Vec.filled<u8>(size, 65u8)))
         return .Null
     }
+    if how == "write" { return if php.write(Vec.filled<u8>(size, 65u8).view_of()) { .Null } else { .Thrown } }
+    if how == "call_refs" {
+        let list = Vec.new<php.Data>()
+        for _ in 0..size / 48 { list.push(.Int(1)) }
+        return result(args.callable(2).call_refs(mut list))
+    }
     let list = php.Array.new()
+    if how == "reversed" { for i in 0..size / 16 { list.items.push(php.Entry { key: .Int((size / 16 - i).to_i64()), value: .Null }) } }
+    if how == "callables" { for _ in 0..size / 240 { list.push(.Callable(args.ref(3).method("getMessage"))) } }
     if how == "ints" { for i in 0..size / 16 { list.push(.Int(i.to_i64())) } }
     if how == "strings" { for _ in 0..size / 116 { list.push(.Str(Vec.filled<u8>(75, 65u8))) } }
     let long = text_of(Vec.filled<u8>(10000, 65u8).view_of())
