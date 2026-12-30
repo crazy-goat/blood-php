@@ -12,7 +12,7 @@
 ### Changed
 
 - The time to find the function of a call does not depend on the number of functions.
-- A comparison, an operator and a cast of an object are faster. `sort()` of 20,000 objects takes about half of the time.
+- A comparison, an operator and a cast of an object are faster. `sort()` of 20,000 objects takes less than half of the time: 43 ms on an Apple silicon Mac in an extension with one class.
 - `property` and `is_a` of a `php.Ref` are faster for a property without a hook and for the exact name of the class.
 
 ### Fixed

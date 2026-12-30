@@ -130,6 +130,8 @@ fn handler_functions(class: u64) -> u64 needs { Runtime, Pointers, std.Unsafe } 
 priv fn operand(block: u64, side: u64) -> Option<Data> needs { Runtime, Threads, std.Unsafe } {
     let at = get_u64(block, side)
     if at == 0 { return .Some(.Null) }
+    // The usual operand. This is not only `read_data`, because `sort` comes here two times for each comparison.
+    if get_u8(at, ZVAL_TYPE) == IS_OBJECT { return .Some(.Ref(Ref { value: get_u64(at, 0), type_: IS_OBJECT_EX, own: false })) }
     // `keep_operands` already keeps the operand until the end.
     let out = read_data(block, at, false, 0)
     if out is .None { throw_error("${function_name(block)}(): An operand $TOO_DEEP") }

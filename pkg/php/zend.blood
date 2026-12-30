@@ -1127,8 +1127,24 @@ fn find_name(table: u64, name: str) -> u64 needs { std.Unsafe } {
 priv fn is_text(text: u64, name: str) -> bool needs { std.Unsafe } {
     let len = name.len()
     if get_u64(text, STRING_LEN) != len { return false }
-    for i in 0..len { if get_u8(text, STRING_VAL + i) != std.text.byte(name, i) { return false } }
+    // Eight bytes at a time, because each comparison of two objects looks at names.
+    let i: u64 = 0
+    while i + 8 <= len {
+        if get_u64(text, STRING_VAL + i) != word_at(name, i) { return false }
+        i += 8
+    }
+    while i < len {
+        if get_u8(text, STRING_VAL + i) != std.text.byte(name, i) { return false }
+        i += 1
+    }
     true
+}
+
+/// The 8 bytes of `text` from `i`, as `get_u64` reads them.
+@inline(always)
+priv fn word_at(text: str, i: u64) -> u64 {
+    std.text.byte(text, i).to_u64() | std.text.byte(text, i + 1).to_u64() << 8 | std.text.byte(text, i + 2).to_u64() << 16 | std.text.byte(text, i + 3).to_u64() << 24
+        | std.text.byte(text, i + 4).to_u64() << 32 | std.text.byte(text, i + 5).to_u64() << 40 | std.text.byte(text, i + 6).to_u64() << 48 | std.text.byte(text, i + 7).to_u64() << 56
 }
 
 /// The class with this name, or 0.
@@ -1216,6 +1232,8 @@ fn read_array(frame: u64, from: u64, keep: bool, depth: u32) -> Option<Array> ne
 /// or a resource stays in PHP; `keep` holds it until the call `frame` ends. Gives `.None` for too many levels.
 fn read_data(frame: u64, zval: u64, keep: bool, depth: u32) -> Option<Data> needs { Runtime, std.Unsafe } {
     let t = get_u8(zval, ZVAL_TYPE)
+    // Null, bool, int and float.
+    if t < IS_STRING || t == IS_OBJECT { return .Some(ref_data(frame, zval, keep)) }
     if t == IS_REFERENCE { return read_data(frame, get_u64(zval, 0) + REFERENCE_VAL, true, depth) }
     if t == IS_STRING { return .Some(.Str(string_bytes(get_u64(zval, 0)))) }
     if t != IS_ARRAY { return .Some(ref_data(frame, zval, keep)) }

@@ -191,6 +191,13 @@ $run = function () use (&$loaded) {
     }
     $loaded = []; gc_collect_cycles();
 };
+// The extension compares a name 8 bytes at a time. Each byte of the name must count, for each length.
+foreach ([1, 7, 8, 9, 15, 16, 17, 24, 29] as $length) {
+    $name = substr('Q_name_of_a_class_with_29_byte', 0, $length); eval("class $name { public \$$name = $length; }"); $o = new $name;
+    same("name of $length bytes", [Types\is($o, $name), Types\get($o, $name)], [true, $length]);
+    for ($i = 0; $i < $length; $i++) { $other = $name; $other[$i] = 'z'; same("byte $i of $length", Types\is($o, $other), false); }
+    same("other length than $length", [Types\is($o, $name . 'x'), Types\is($o, substr($name, 1))], [false, false]);
+}
 $run(); $before = memory_get_usage(); $run();
 if (memory_get_usage() - $before > 1000) fail('memory', memory_get_usage() - $before, 0);
 echo "objects OK\n";
