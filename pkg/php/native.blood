@@ -192,7 +192,6 @@ fn record_with(class: u64, bits: u64) -> u64 needs { Runtime, std.Unsafe } {
     0
 }
 
-/// The position of the class of the record.
 /// Whether a method can run although the object has no value. For `run`.
 fn needs_no_native(name: str) -> bool { is_name(name, "__construct") || is_name(name, "__unserialize") }
 

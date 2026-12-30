@@ -119,7 +119,7 @@ fn twice(mut args: php.Args) -> php.Value { .Int(args.int(0) * 2) }
 A call of `demo_repeat` does not run `numbers`. PHP does not see the groups: they do not change the names.
 
 - Put about 10 to 25 functions in each group. Then a call takes almost the same time in a small and in a large extension.
-- A group can have classes, and also constants, settings and hooks. A setting or a hook runs all the groups.
+- A group can have classes, and also constants, settings and hooks. A change of a setting, a hook, the end of a resource, and the start and the end of a shared value run all the groups.
 - A group cannot be in a different group.
 - A block that calls PHP needs `needs { php.Php }`, as other functions. Write it as `m.group { m => texts(mut m) }`.
 
