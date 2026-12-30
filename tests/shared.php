@@ -49,14 +49,8 @@ check(error(fn() => shared_wrong(2)), 'The extension has no shared value none', 
 check([shared_add('g'), shared_number()], ['new c e f g', 14], 'the values stay after type errors');
 
 // Requests in one process.
-$socket = stream_socket_server('tcp://127.0.0.1:0');
-$address = stream_socket_get_name($socket, false);
-fclose($socket);
-$server = proc_open([PHP_BINARY, '-n', ...preg_split('/\s+/', getenv('PHP_FLAGS') ?: '', -1, PREG_SPLIT_NO_EMPTY), '-d', 'extension=' . getenv('EXTENSION'), '-d', 'display_errors=1', '-d', 'html_errors=0', '-S', $address, __FILE__],
-    [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
-for ($i = 0; $i < 500 && !($up = @fsockopen('tcp://' . $address)); $i++) usleep(20000);
-check((bool) $up, true, 'the server starts');
-fclose($up);
+require __DIR__ . '/server.php';
+[$server, $address, $out] = server([...preg_split('/\s+/', getenv('PHP_FLAGS') ?: '', -1, PREG_SPLIT_NO_EMPTY), '-d', 'extension=' . getenv('EXTENSION'), '-d', 'display_errors=1', '-d', 'html_errors=0'], __FILE__);
 $get = fn(string $query): string => (string) file_get_contents("http://$address/?$query");
 check($get('do=add&fail=throw'), 'Exception: no start', 'an exception in make');
 check(str_starts_with($get('do=add&fail=trap'), 'Error: The shared value table: Blood trap: assertion_failed'), true, 'a trap in make');
@@ -69,4 +63,5 @@ check(str_contains($get('do=fatal'), 'Fatal error'), true, 'fatal error in a use
 check([$get('do=add&item=f'), $get('do=number')], ['new f', '10'], 'made again after a fatal error');
 proc_terminate($server);
 proc_close($server);
+unlink($out);
 echo "shared OK\n";
