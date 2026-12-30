@@ -38,6 +38,6 @@ m.function("twice(int value): int", twice)
 m.function("$prefix(int value): int", twice)
 ```
 
-An operator, a comparison and a cast also run only the group of their class. A request hook, a change of a setting, the end of a resource, and the start and the end of a shared value run all of `describe`. The test extension `types` has many functions, classes and built signatures. Without groups, a call took about 3.0 µs. With groups, a call takes about 0.15 µs, and a comparison of two objects takes about 0.37 µs. `sort()` of 20,000 objects takes about 110 ms.
+An operator, a comparison and a cast also run only the group of their class. A request hook, a change of a setting, the end of a resource, and the start and the end of a shared value run all of `describe`. The test extension `types` has many functions, classes and built signatures. Without groups, a call took about 3.0 µs. With groups, a call takes about 0.17 µs, and a comparison of two objects takes about 0.19 µs. `sort()` of 20,000 objects takes about 60 ms. In an extension with one class and one function, it takes about 52 ms.
 
 Use an extension for work that takes much longer than the call itself.

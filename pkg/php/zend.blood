@@ -65,6 +65,15 @@ const FUNC_NAME: u64 = 8
 const FUNC_SCOPE: u64 = 16
 const FUNC_FLAGS: u64 = 4
 const STRING_LEN: u64 = 16
+/// HashTable and Bucket
+const HASH_MASK: u64 = 12
+const HASH_BUCKETS: u64 = 16
+const HASH_BUCKET_SIZE: u64 = 32
+const HASH_BUCKET_NEXT: u64 = 12
+const HASH_BUCKET_HASH: u64 = 16
+const HASH_BUCKET_KEY: u64 = 24
+/// HT_INVALID_IDX
+const HASH_END: u32 = 4294967295u32
 const STRING_VAL: u64 = 24
 const IS_NULL: u8 = 1u8
 const IS_FALSE: u8 = 2u8
@@ -586,7 +595,7 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
         let m = new_module(no_task())
         describe(mut m)
         m.check_protocols()
-        if m.name == "" { m.fail("extension", "the name of the extension is missing") }
+        if m.parts[0].name == "" { m.fail("extension", "the name of the extension is missing") }
         if m.problem is .Some(text) {
             set_u64(ret, 0, permanent_text(text))
             return 0
@@ -648,20 +657,21 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     let .Some(args) = read_args(ex, entry, get_u64(handler, HANDLER_DEFAULTS), direct) else { return 1 }
     let method = get_u64(handler, HANDLER_METHOD) != 0
     let this = if method { get_u64(ex, CALL_THIS) } else { 0 }
-    let object = object([])
+    // Only a method has an object.
+    let object = Vec.new<Object>()
     if method {
         let .Some(o) = read_object(ex, this, header, direct) else { return 1 }
-        object = o
         let slot = native_slot(this)
         if slot != 0 {
-            object.native = get_u64(slot, 0)
+            o.native = get_u64(slot, 0)
             let name = c_text(get_u64(entry, 0))
-            if object.native == 0 && !needs_no_native(name) {
+            if o.native == 0 && !needs_no_native(name) {
                 // As in PHP, an incomplete object has nothing to clean.
                 if !is_name(name, "__destruct") { throw_error("${function_name(ex)}(): The object has no native value, because no constructor set it") }
                 return 1
             }
         }
+        object = one(o)
     }
     let place = if class == 0 { get_u64(handler, HANDLER_PLACE) } else { get_u64(header, HEADER_PLACE) }
     let m = new_module(task_at(place, if class == 0 { 0 } else { get_u64(header, HEADER_CLASS) + 1 }, i, args, object))
@@ -706,8 +716,8 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
         if has_exception() { return 1 }
     }
     if fits {
-        if method && !write_object(ex, class, this, header, m.task.object) { return 1 }
-        if !write_refs(ex, m.task.args) { return 1 }
+        if method && !write_object(ex, class, this, header, m.task.object[0]) { return 1 }
+        if !write_refs(ex, m.task.args[0]) { return 1 }
     }
     if reference is .Some(r) && fits {
         give_reference(ret, r)
@@ -1085,6 +1095,36 @@ fn is_a(class: u64, parent: u64) -> bool needs { Runtime, std.Unsafe } {
     class == parent || Runtime.is_subclass(std.ffi.Ptr.from_raw<u8>(class), std.ffi.Ptr.from_raw<u8>(parent))
 }
 
+/// Whether the class has exactly this name. A different case gives false.
+fn has_name(class: u64, name: str) -> bool needs { std.Unsafe } { is_text(get_u64(class, CLASS_NAME), name) }
+
+/// Address of the zval with the key `name` in the HashTable at `table`, or 0. The table must have string keys.
+/// It is `zend_hash_str_find` without a copy of the name.
+fn find_name(table: u64, name: str) -> u64 needs { std.Unsafe } {
+    // zend_inline_hash_func
+    let hash: u64 = 5381
+    for i in 0..name.len() { hash = hash.wrapping_mul(33).wrapping_add(std.text.byte(name, i).to_u64()) }
+    hash |= 9223372036854775808
+    let buckets = get_u64(table, HASH_BUCKETS)
+    // The positions are before the buckets. The mask is a negative number of 32 bits.
+    let slot = 4294967296 - ((hash | get_u32(table, HASH_MASK).to_u64()) & 4294967295)
+    let i = get_u32(buckets - slot * 4, 0)
+    while i != HASH_END {
+        let at = buckets + i.to_u64() * HASH_BUCKET_SIZE
+        if get_u64(at, HASH_BUCKET_HASH) == hash && get_u64(at, HASH_BUCKET_KEY) != 0 { if is_text(get_u64(at, HASH_BUCKET_KEY), name) { return at } }
+        i = get_u32(at, HASH_BUCKET_NEXT)
+    }
+    0
+}
+
+/// Whether the zend_string at `text` has the bytes of `name`.
+priv fn is_text(text: u64, name: str) -> bool needs { std.Unsafe } {
+    let len = name.len()
+    if get_u64(text, STRING_LEN) != len { return false }
+    for i in 0..len { if get_u8(text, STRING_VAL + i) != std.text.byte(name, i) { return false } }
+    true
+}
+
 /// The class with this name, or 0.
 fn find_class(name: [u8], flags: u32) -> u64 needs { Runtime, std.Unsafe } {
     let text = Zval { value: new_string(name), type_: IS_STRING_EX, extra: 0 }
@@ -1390,66 +1430,66 @@ priv fn report_start(kind: i32, cause: str) needs { Runtime } {
 /// Makes the zend_module_entry.
 /// The tables stay allocated until the process ends.
 fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe } {
-    let table = function_table(m.functions, m.aliases)
-    let classes = permanent((m.classes.len() + 1) * CLASS_RECORD_SIZE)
+    let table = function_table(m.parts[0].functions, m.parts[0].aliases)
+    let classes = permanent((m.parts[0].classes.len() + 1) * CLASS_RECORD_SIZE)
     set_u64(table - HEADER_SIZE, 0, classes)
-    set_u64(table - HEADER_SIZE, HEADER_COUNT, m.classes.len())
-    for i in 0..m.classes.len() {
+    set_u64(table - HEADER_SIZE, HEADER_COUNT, m.parts[0].classes.len())
+    for i in 0..m.parts[0].classes.len() {
         let at = classes + i * CLASS_RECORD_SIZE
-        set_u64(at, 0, permanent_text(m.classes[i].name))
-        set_u64(at, CLASS_RECORD_LEN, m.classes[i].name.len())
-        let table = class_table(m.classes[i])
-        let access = m.classes[i].access
-        if m.classes[i].kind == .Enum { access |= ACC_FINAL }
-        set_u64(at, CLASS_RECORD_FLAGS, (access & (ACC_FINAL | ACC_ABSTRACT) | if access & ACC_READONLY != 0 { ACC_READONLY_CLASS } else { 0u32 } | if has_attribute(m.classes[i].attributes, "allowdynamicproperties") { ACC_ALLOW_DYNAMIC } else { 0u32 }).to_u64() | if has_attribute(m.classes[i].attributes, "attribute") { IS_ATTRIBUTE } else { 0 })
-        set_u64(at, CLASS_RECORD_ATTRIBUTES, attribute_table(m.classes[i].attributes, []))
-        set_u64(at, CLASS_RECORD_STATICS, m.classes[i].statics.len())
-        set_u64(at, CLASS_RECORD_CONSTANTS, class_constants(m.classes[i].constants))
-        set_u64(at, CLASS_RECORD_CONSTANT_COUNT, m.classes[i].constants.len())
-        set_u64(at, CLASS_RECORD_INTERFACES, permanent_text(std.text.join(m.classes[i].interfaces, "|")))
-        set_u64(at, CLASS_RECORD_KIND, if m.classes[i].kind == .Interface { IS_INTERFACE } else if m.classes[i].kind == .Exception { IS_EXCEPTION } else if m.classes[i].kind == .Enum { IS_ENUM } else { 0 })
-        set_u64(at, CLASS_RECORD_BACKING, m.classes[i].backing.to_u64())
-        set_u64(at, CLASS_RECORD_CASES, class_constants(m.classes[i].cases))
-        set_u64(at, CLASS_RECORD_CASE_COUNT, m.classes[i].cases.len())
-        set_u64(at, CLASS_RECORD_NATIVE, m.classes[i].native | if m.classes[i].can_serialize() { NATIVE_SERIALIZE } else { 0 })
+        set_u64(at, 0, permanent_text(m.parts[0].classes[i].parts[0].name))
+        set_u64(at, CLASS_RECORD_LEN, m.parts[0].classes[i].parts[0].name.len())
+        let table = class_table(m.parts[0].classes[i])
+        let access = m.parts[0].classes[i].access
+        if m.parts[0].classes[i].kind == .Enum { access |= ACC_FINAL }
+        set_u64(at, CLASS_RECORD_FLAGS, (access & (ACC_FINAL | ACC_ABSTRACT) | if access & ACC_READONLY != 0 { ACC_READONLY_CLASS } else { 0u32 } | if has_attribute(m.parts[0].classes[i].parts[0].attributes, "allowdynamicproperties") { ACC_ALLOW_DYNAMIC } else { 0u32 }).to_u64() | if has_attribute(m.parts[0].classes[i].parts[0].attributes, "attribute") { IS_ATTRIBUTE } else { 0 })
+        set_u64(at, CLASS_RECORD_ATTRIBUTES, attribute_table(m.parts[0].classes[i].parts[0].attributes, []))
+        set_u64(at, CLASS_RECORD_STATICS, m.parts[0].classes[i].parts[0].statics.len())
+        set_u64(at, CLASS_RECORD_CONSTANTS, class_constants(m.parts[0].classes[i].parts[0].constants))
+        set_u64(at, CLASS_RECORD_CONSTANT_COUNT, m.parts[0].classes[i].parts[0].constants.len())
+        set_u64(at, CLASS_RECORD_INTERFACES, permanent_text(std.text.join(m.parts[0].classes[i].parts[0].interfaces, "|")))
+        set_u64(at, CLASS_RECORD_KIND, if m.parts[0].classes[i].kind == .Interface { IS_INTERFACE } else if m.parts[0].classes[i].kind == .Exception { IS_EXCEPTION } else if m.parts[0].classes[i].kind == .Enum { IS_ENUM } else { 0 })
+        set_u64(at, CLASS_RECORD_BACKING, m.parts[0].classes[i].backing.to_u64())
+        set_u64(at, CLASS_RECORD_CASES, class_constants(m.parts[0].classes[i].parts[0].cases))
+        set_u64(at, CLASS_RECORD_CASE_COUNT, m.parts[0].classes[i].parts[0].cases.len())
+        set_u64(at, CLASS_RECORD_NATIVE, m.parts[0].classes[i].native | if m.parts[0].classes[i].can_serialize() { NATIVE_SERIALIZE } else { 0 })
         set_u64(table - HEADER_SIZE, HEADER_CLASS, i)
-        set_u64(table - HEADER_SIZE, HEADER_PLACE, m.classes[i].place)
+        set_u64(table - HEADER_SIZE, HEADER_PLACE, m.parts[0].classes[i].place)
         set_u64(at, CLASS_RECORD_FUNCTIONS, table)
-        if m.classes[i].parent != "" { set_u64(at, CLASS_RECORD_PARENT, permanent_text(m.classes[i].parent)) }
+        if m.parts[0].classes[i].parts[0].parent != "" { set_u64(at, CLASS_RECORD_PARENT, permanent_text(m.parts[0].classes[i].parts[0].parent)) }
     }
-    set_u64(table - HEADER_SIZE, HEADER_ALIASES, permanent_text(std.text.join(m.class_aliases, "|")))
-    let constants = permanent((m.constants.len() + 1) * CONSTANT_SIZE)
+    set_u64(table - HEADER_SIZE, HEADER_ALIASES, permanent_text(std.text.join(m.parts[0].class_aliases, "|")))
+    let constants = permanent((m.parts[0].constants.len() + 1) * CONSTANT_SIZE)
     set_u64(table - HEADER_SIZE, HEADER_CONSTANTS, constants)
-    set_u64(table - HEADER_SIZE, HEADER_CONSTANT_COUNT, m.constants.len())
-    for i in 0..m.constants.len() {
+    set_u64(table - HEADER_SIZE, HEADER_CONSTANT_COUNT, m.parts[0].constants.len())
+    for i in 0..m.parts[0].constants.len() {
         let at = constants + i * CONSTANT_SIZE
-        set_u64(at, 0, permanent_text(m.constants[i].name))
-        set_u64(at, CONSTANT_LEN, m.constants[i].name.len())
-        put_data(at + CONSTANT_VALUE, m.constants[i].value)
-        set_u64(at, CONSTANT_ATTRIBUTES, attribute_table(m.constants[i].attributes, []))
-        if has_attribute(m.constants[i].attributes, "deprecated") { set_u64(at, CONSTANT_EXTRA_FLAGS, 4) }
+        set_u64(at, 0, permanent_text(m.parts[0].constants[i].name))
+        set_u64(at, CONSTANT_LEN, m.parts[0].constants[i].name.len())
+        put_data(at + CONSTANT_VALUE, m.parts[0].constants[i].value)
+        set_u64(at, CONSTANT_ATTRIBUTES, attribute_table(m.parts[0].constants[i].attributes, []))
+        if has_attribute(m.parts[0].constants[i].attributes, "deprecated") { set_u64(at, CONSTANT_EXTRA_FLAGS, 4) }
     }
     let module = permanent(MODULE_SIZE)
     std.ffi.MutPtr.from_raw<u16>(module).write(MODULE_SIZE.to_u16())
     set_u32(module, 4, ZEND_API)
     std.ffi.MutPtr.from_raw<u8>(module + MODULE_ZTS).write(if ZTS { 1u8 } else { 0u8 })
-    set_u64(module, 32, permanent_text(m.name))
+    set_u64(module, 32, permanent_text(m.parts[0].name))
     // A zeroed entry ends the list.
-    let deps = permanent((m.deps.len() + 1) * DEP_SIZE)
-    for i in 0..m.deps.len() {
-        set_u64(deps + i * DEP_SIZE, 0, permanent_text(m.deps[i].name))
-        std.ffi.MutPtr.from_raw<u8>(deps + i * DEP_SIZE + DEP_KIND).write(m.deps[i].kind)
+    let deps = permanent((m.parts[0].deps.len() + 1) * DEP_SIZE)
+    for i in 0..m.parts[0].deps.len() {
+        set_u64(deps + i * DEP_SIZE, 0, permanent_text(m.parts[0].deps[i].name))
+        std.ffi.MutPtr.from_raw<u8>(deps + i * DEP_SIZE + DEP_KIND).write(m.parts[0].deps[i].kind)
     }
     set_u64(module, MODULE_DEPS, deps)
     set_u64(module, MODULE_FUNCTIONS, table)
-    set_u64(table - HEADER_SIZE, HEADER_SETTINGS, setting_table(m.settings, m.changes))
-    set_u64(table - HEADER_SIZE, HEADER_SETTING_COUNT, m.settings.len())
-    set_u64(table - HEADER_SIZE, HEADER_ROWS, row_table(m.rows))
-    set_u64(table - HEADER_SIZE, HEADER_ROW_COUNT, m.rows.len())
+    set_u64(table - HEADER_SIZE, HEADER_SETTINGS, setting_table(m.parts[0].settings, m.parts[0].changes))
+    set_u64(table - HEADER_SIZE, HEADER_SETTING_COUNT, m.parts[0].settings.len())
+    set_u64(table - HEADER_SIZE, HEADER_ROWS, row_table(m.parts[0].rows))
+    set_u64(table - HEADER_SIZE, HEADER_ROW_COUNT, m.parts[0].rows.len())
     set_u64(module, MODULE_INFO, Runtime.info().raw())
-    set_u64(table - HEADER_SIZE, HEADER_HOOKS, m.hooks | if m.protocols.len() > 0 { HOOK_REQUEST_START } else { 0 })
-    set_u64(table - HEADER_SIZE, HEADER_RESOURCES, resource_table(m.resources))
-    set_u64(table - HEADER_SIZE, HEADER_SHARED, shared_table(m.shared_names))
+    set_u64(table - HEADER_SIZE, HEADER_HOOKS, m.hooks | if m.parts[0].protocols.len() > 0 { HOOK_REQUEST_START } else { 0 })
+    set_u64(table - HEADER_SIZE, HEADER_RESOURCES, resource_table(m.parts[0].resources))
+    set_u64(table - HEADER_SIZE, HEADER_SHARED, shared_table(m.parts[0].shared_names))
     set_u64(module, MODULE_SHUTDOWN, Runtime.shutdown().raw())
     set_u64(module, MODULE_REQUEST_START, Runtime.request_start().raw())
     set_u64(module, MODULE_REQUEST_END, Runtime.request_end().raw())
@@ -1458,23 +1498,23 @@ fn Module.register(m: Module) -> std.ffi.MutPtr<u8> needs { Runtime, std.Unsafe 
     set_u64(module, MODULE_GLOBALS_START, Runtime.globals_start().raw())
     set_u64(module, MODULE_GLOBALS_END, Runtime.globals_end().raw())
     set_u64(module, MODULE_STARTUP, Runtime.startup().raw())
-    set_u64(module, MODULE_VERSION, permanent_text(m.version))
+    set_u64(module, MODULE_VERSION, permanent_text(m.parts[0].version))
     set_u64(module, 160, build_id(ZTS).as_ptr())
     std.ffi.MutPtr.from_raw<u8>(module)
 }
 
 /// The function table of a class, with its properties in the header.
 priv fn class_table(c: Class) -> u64 needs { Runtime, std.Unsafe } {
-    let table = function_table(c.methods, [])
-    let count = c.properties.len()
-    let properties = permanent((count + c.statics.len() + 1) * PROPERTY_SIZE)
-    let defaults = permanent((count + c.statics.len() + 1) * DEFAULT_SIZE)
-    for i in 0..count { put_property(properties + i * PROPERTY_SIZE, defaults + i * DEFAULT_SIZE, c.properties[i]) }
-    for i in 0..c.statics.len() {
-        put_property(properties + (count + i) * PROPERTY_SIZE, defaults + (count + i) * DEFAULT_SIZE, c.statics[i])
+    let table = function_table(c.parts[0].methods, [])
+    let count = c.parts[0].properties.len()
+    let properties = permanent((count + c.parts[0].statics.len() + 1) * PROPERTY_SIZE)
+    let defaults = permanent((count + c.parts[0].statics.len() + 1) * DEFAULT_SIZE)
+    for i in 0..count { put_property(properties + i * PROPERTY_SIZE, defaults + i * DEFAULT_SIZE, c.parts[0].properties[i]) }
+    for i in 0..c.parts[0].statics.len() {
+        put_property(properties + (count + i) * PROPERTY_SIZE, defaults + (count + i) * DEFAULT_SIZE, c.parts[0].statics[i])
     }
     set_u64(table - HEADER_SIZE, 0, properties)
-    set_u64(table - HEADER_SIZE, HEADER_COUNT, c.properties.len())
+    set_u64(table - HEADER_SIZE, HEADER_COUNT, c.parts[0].properties.len())
     set_u64(table - HEADER_SIZE, HEADER_DEFAULTS, defaults)
     table
 }

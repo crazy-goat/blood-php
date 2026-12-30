@@ -13,7 +13,7 @@ pub fn Module.resource_with_end<T: std.Storable>(mut m: Module, name: str, end: 
     if m.task.running {
         if m.task.class != FREES_RESOURCE || !m.task.here() { return }
         m.task.result = .Some(.Null)
-        let raw = m.task.object.native
+        let raw = m.task.object[0].native
         match std.hot.try_box_claim<T>(raw) {
             .Claimed { value } => {
                 end(mut value)
@@ -28,8 +28,8 @@ pub fn Module.resource_with_end<T: std.Storable>(mut m: Module, name: str, end: 
     }
     if name == "" { m.fail("resource", "the name of the resource type is missing") }
     if std.bytes.of_str(name).contains(0u8) { m.fail("resource", "the name of the resource type has a zero byte") }
-    if m.resources.contains(name) { m.fail(name, "the extension already has this resource type") }
-    m.resources.push(name.clone())
+    if m.parts[0].resources.contains(name) { m.fail(name, "the extension already has this resource type") }
+    m.parts[0].resources.push(name.clone())
 }
 
 /// The name of this function is in the message of a trap.
@@ -119,7 +119,7 @@ fn resource_types() -> u64 needs { Threads, std.Unsafe } {
 fn run_resource(block: u64, describe: (mut Module) -> ()) needs { std.Unsafe } {
     let this = object([])
     this.native = get_u64(block, 0)
-    let m = new_module(Task { running: true, class: FREES_RESOURCE, function: 0, group: 0, left: get_u64(block, RESOURCE_KIND), args: args([]), object: this, result: .None })
+    let m = new_module(Task { running: true, class: FREES_RESOURCE, function: 0, group: 0, left: get_u64(block, RESOURCE_KIND), code: 0, args: Vec.new<Args>(), object: one(this), result: .None })
     describe(mut m)
 }
 

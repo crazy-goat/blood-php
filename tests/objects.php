@@ -137,6 +137,41 @@ $c = clone $a; same('clone', $c->next(), $b);
 same('serialize', unserialize(serialize($a))->next() == $b, true);
 same('string in place of an object', substr(attempt(fn() => Types\not_an_object(5))[0], 0, 42), 'Error: Types\not_an_object(): Blood trap: ');
 
+// The package reads a property without other code itself. PHP must give the same result.
+class Plain {
+    public $a = 1; public ?string $s = null; public array $list = [1, [2]]; public int $none; public static $static = 'static'; protected $protected = 'p'; private $private = 'q';
+    public readonly int $read; public $unset = 1; public $ref;
+    function __construct() { $this->read = 5; unset($this->unset); $this->ref = &$this->a; }
+}
+class WithGet extends Plain { public $gone = 1; function __construct() { parent::__construct(); unset($this->gone); } function __get($n) { return "get $n"; } }
+$many = 'class Many { ' . implode(' ', array_map(fn($i) => "public \$p$i = $i;", range(0, 299))) . ' }'; eval(str_contains(__NAMESPACE__, 'Test') ? 'namespace Test; ' . $many : $many);
+$manyName = __NAMESPACE__ === '' ? 'Many' : __NAMESPACE__ . '\Many';
+$interval = new \DateInterval('P1Y2D'); $props = new \ArrayObject(['x' => 'from the array'], \ArrayObject::ARRAY_AS_PROPS);
+$dynamic = new \stdClass; $dynamic->{'12'} = 'number'; $dynamic->{'a b'} = 'space';
+$cases = [[new Plain, ['a', 's', 'list', 'none', 'static', 'protected', 'private', 'read', 'unset', 'ref', 'A', 'missing', 'żółć']], [new WithGet, ['a', 'none', 'gone', 'protected', 'private', 'unset', 'missing', '']],
+    [new $manyName, ['p0', 'p7', 'p150', 'p299', 'p300']], [$interval, ['y', 'd', 'days', 'none']], [$props, ['x']], [$dynamic, ['12', 'a b', 'c']], [new \Exception('text'), ['message', 'previous']]];
+if (PHP_VERSION_ID >= 80400) {
+    eval('class Hooks { public $plain = 1; public int $twice { get => $this->plain * 2; } public $back = 3 { get => $this->back . "!"; } public private(set) int $set = 4; }');
+    $lazy = (new \ReflectionClass(Plain::class))->newLazyGhost(function ($o) { $o->__construct(); $o->a = 'lazy'; });
+    $cases[] = [new \Hooks, ['plain', 'twice', 'back', 'set']]; $cases[] = [$lazy, ['a', 's']];
+}
+$read = function (callable $f): string {
+    $notes = []; set_error_handler(function ($kind, $text) use (&$notes) { $notes[] = $text; return true; });
+    try { $out = var_export($f(), true); } catch (\Throwable $e) { $out = get_class($e) . ': ' . $e->getMessage(); }
+    restore_error_handler(); return $out . ' ' . implode(',', $notes);
+};
+$outside = fn($o, $n) => $o->$n;
+foreach ($cases as [$o, $names]) foreach ($names as $n) {
+    $want = $read(fn() => $outside($o, $n));
+    same(get_class($o) . "::$n", $read(fn() => Types\get($o, $n)), $want); same(get_class($o) . "::$n direct", $read(fn() => Types\get_direct($o, $n)), $want);
+}
+// A child class with a property of the same name: a method of the parent sees its own private property.
+class Shadow extends \Types\Node { public $secret = 'child'; }
+same('private property of the parent', [(new \Types\Node)->peek(new Shadow), Types\get(new Shadow, 'secret'), (new \Types\Node)->peek(new \Types\Node)], [7, 'child', 7]);
+\class_alias(Plain::class, 'PlainAlias');
+same('class names', [Types\is(new Plain, Plain::class), Types\is(new Plain, strtolower(Plain::class)), Types\is(new Plain, '\\' . Plain::class), Types\is(new Plain, 'PlainAlias'), Types\is(new WithGet, Plain::class),
+    Types\is(new Plain, WithGet::class), Types\is(new Plain, ''), Types\is(new Plain, substr(Plain::class, 0, -1))], [true, true, true, true, true, false, false, false]);
+
 // An object lives as long as PHP needs it, and not longer.
 $f = function () { $o = new stdClass; $o->value = 'alive'; return $o; };
 same('temporary object', Types\get($f(), 'value'), 'alive');

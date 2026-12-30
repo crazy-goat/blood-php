@@ -62,10 +62,10 @@ priv fn Module.add_protocol(mut m: Module, name: str, class: str, flags: i64, fi
     if filter {
         if name == "" || std.bytes.of_str(name).contains(0u8) { m.fail(name, "the name of the stream filter is not correct") }
     } else if !is_protocol(name) { m.fail(name, "a protocol has two or more characters: small letters, digits, +, - and .") }
-    for p in m.protocols {
+    for p in m.parts[0].protocols {
         if p.name == name && p.filter == filter { m.fail(name, "the extension already has this ${if filter { "stream filter" } else { "protocol" }}") }
     }
-    m.protocols.push(Protocol { name: name.clone(), class: plain_name(class).clone(), filter })
+    m.parts[0].protocols.push(Protocol { name: name.clone(), class: plain_name(class).clone(), filter })
 }
 
 /// PHP accepts more names, but does not find them: one letter is a disk of Windows, and PHP looks for the name in small letters.
@@ -80,17 +80,17 @@ priv fn is_protocol(name: str) -> bool {
 
 /// All classes must be in the module, because the protocol can be before its class.
 fn Module.check_protocols(mut m: Module) {
-    for i in 0..m.protocols.len() {
-        let name = m.protocols[i].name.clone()
-        let class = m.protocols[i].class.clone()
+    for i in 0..m.parts[0].protocols.len() {
+        let name = m.parts[0].protocols[i].name.clone()
+        let class = m.parts[0].protocols[i].class.clone()
         let found = false
-        for j in 0..m.classes.len() {
-            if !is_name(m.classes[j].name, std.text.ascii_lower_str(class)) { continue }
+        for j in 0..m.parts[0].classes.len() {
+            if !is_name(m.parts[0].classes[j].parts[0].name, std.text.ascii_lower_str(class)) { continue }
             found = true
-            if m.classes[j].kind == .Interface || m.classes[j].kind == .Enum || m.classes[j].access & ACC_ABSTRACT != 0 { m.fail(name, "PHP cannot make an object of $class") }
+            if m.parts[0].classes[j].kind == .Interface || m.parts[0].classes[j].kind == .Enum || m.parts[0].classes[j].access & ACC_ABSTRACT != 0 { m.fail(name, "PHP cannot make an object of $class") }
         }
         if !found { m.fail(name, "the extension has no class $class") }
-        if m.protocols[i].filter && !m.is_filter(class) { m.fail(name, "the class $class must extend php_user_filter") }
+        if m.parts[0].protocols[i].filter && !m.is_filter(class) { m.fail(name, "the class $class must extend php_user_filter") }
     }
 }
 
@@ -98,9 +98,9 @@ fn Module.check_protocols(mut m: Module) {
 priv fn Module.is_filter(m: Module, class: str) -> bool {
     let name = class.clone()
     // A class cannot be its own parent, so the number of the steps has a limit.
-    for _ in 0..m.classes.len() {
+    for _ in 0..m.parts[0].classes.len() {
         let parent = ""
-        for c in m.classes { if same_class(c.name, name) { parent = c.parent.clone() } }
+        for c in m.parts[0].classes { if same_class(c.parts[0].name, name) { parent = c.parts[0].parent.clone() } }
         if same_class(parent, "php_user_filter") { return true }
         name = parent
     }

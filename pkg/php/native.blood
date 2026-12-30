@@ -19,13 +19,13 @@ pub fn Class.native_with_clone<T: std.Storable>(mut c: Class, copy_value: (T) ->
     if c.task.running {
         c.free_native<T>()
         if c.task.function == COPIES_NATIVE {
-            let raw = c.task.object.native
-            c.task.object.native = 0
+            let raw = c.task.object[0].native
+            c.task.object[0].native = 0
             match std.hot.try_box_claim<T>(raw) {
                 .Claimed { value } => {
                     let made = copy_value(value)
                     std.hot.box_put(raw, value)
-                    c.task.object.native = std.hot.box_new(made)
+                    c.task.object[0].native = std.hot.box_new(made)
                 }
                 _ => {}
             }
@@ -43,11 +43,11 @@ priv fn Class.add_native(mut c: Class, native: u64) {
 
 priv fn Class.free_native<T: std.Storable>(mut c: Class) {
     if c.task.function != FREES_NATIVE { return }
-    match std.hot.try_box_claim<T>(c.task.object.native) {
+    match std.hot.try_box_claim<T>(c.task.object[0].native) {
         .Claimed { value } => {
             let _ = value
-            std.hot.box_put(c.task.object.native, value)
-            let _ = std.hot.try_box_drop<T>(c.task.object.native)
+            std.hot.box_put(c.task.object[0].native, value)
+            let _ = std.hot.try_box_drop<T>(c.task.object[0].native)
         }
         // After a trap or a fatal error during `with_native`, the box is empty.
         .Busy => {}
@@ -201,9 +201,9 @@ fn run_native(call: u64, at: u64, describe: (mut Module) -> ()) needs { Runtime,
     this.native = get_u64(slot, if call == CALL_FREE { 0 } else { NATIVE_SOURCE })
     let header = get_u64(record_with(get_u64(at, OBJECT_CLASS), NATIVE), CLASS_RECORD_FUNCTIONS) - HEADER_SIZE
     let function = if call == CALL_FREE { FREES_NATIVE } else { COPIES_NATIVE }
-    let m = new_module(task_at(get_u64(header, HEADER_PLACE), get_u64(header, HEADER_CLASS) + 1, function, args([]), this))
+    let m = new_module(task_at(get_u64(header, HEADER_PLACE), get_u64(header, HEADER_CLASS) + 1, function, args([]), one(this)))
     describe(mut m)
-    if call == CALL_COPY { set_u64(slot, 0, m.task.object.native) }
+    if call == CALL_COPY { set_u64(slot, 0, m.task.object[0].native) }
 }
 
 /// Prepares the class for its native value and its operators, comparisons and casts. Children take this from the class. False after a message about a problem.

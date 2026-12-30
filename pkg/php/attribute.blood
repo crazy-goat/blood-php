@@ -118,11 +118,11 @@ fn function_problem(all: Vec<Attribute>, name: str, result: Types) -> Option<str
 
 /// Why the class cannot have its attributes. PHP refuses the same code.
 fn Class.attribute_problem(c: Class) -> Option<str> {
-    if has_attribute(c.attributes, "allowdynamicproperties") && (c.kind == .Interface || c.kind == .Enum || c.access & ACC_READONLY != 0) {
+    if has_attribute(c.parts[0].attributes, "allowdynamicproperties") && (c.kind == .Interface || c.kind == .Enum || c.access & ACC_READONLY != 0) {
         return .Some("only a class that is not readonly can have the attribute AllowDynamicProperties")
     }
-    if has_attribute(c.attributes, "deprecated") { return .Some("a class cannot have the attribute Deprecated") }
-    for a in c.attributes {
+    if has_attribute(c.parts[0].attributes, "deprecated") { return .Some("a class cannot have the attribute Deprecated") }
+    for a in c.parts[0].attributes {
         if !is_name(a.name, "attribute") { continue }
         if c.kind == .Interface || c.kind == .Enum || c.access & ACC_ABSTRACT != 0 { return .Some("only a class that is not abstract can be an attribute") }
         let right = a.args.len() == 0

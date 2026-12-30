@@ -36,6 +36,8 @@ const TYPE_CLASS_TEXT: u32 = 8388608u32
 const GLOBALS_EXCEPTION: u64 = 960
 /// zend_object_handlers.has_property
 const HANDLERS_HAS_PROPERTY: u64 = 80
+/// zend_object_handlers.read_property
+const HANDLERS_READ_PROPERTY: u64 = 40
 /// zend_object_handlers.get_property_ptr_ptr
 const HANDLERS_PROPERTY: u64 = 72
 /// zend_object_handlers.get_constructor
