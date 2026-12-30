@@ -26,7 +26,7 @@ pub fn Module.setting(mut m: Module, name: str, move default: Data) {
 /// PHP can run `check` before the first request, so it cannot call PHP.
 pub fn Module.checked_setting(mut m: Module, name: str, move default: Data, check: (Data) -> bool) {
     if m.task.running {
-        if m.task.class == CHECKS_SETTING && m.task.here() { m.task.result = .Some(.Bool(check(m.task.values[0].args.items[0]))) }
+        if m.task.class == CHECKS_SETTING && m.task.here() { m.task.result = .Some(.Bool(check(m.task.args[0].items[0]))) }
         return
     }
     if !check(default) { m.fail(name, "the check refuses the default value") }
@@ -39,7 +39,7 @@ pub fn Module.checked_setting(mut m: Module, name: str, move default: Data, chec
 pub fn Module.on_change(mut m: Module, name: str, run: (Data) -> ()) {
     if m.task.running {
         if m.task.class == CHANGES_SETTING && m.task.here() {
-            run(m.task.values[0].args.items[0])
+            run(m.task.args[0].items[0])
             m.task.result = .Some(.Null)
         }
         return
@@ -237,7 +237,7 @@ priv fn enter_without_php(call: u64, ret: u64, stage: i32) -> bool needs { Runti
 /// Runs the check at the address `at`.
 fn run_check(at: u64, describe: (mut Module) -> ()) needs { Runtime, std.Unsafe } {
     let value = setting_data(get_u64(at, CHECK_VALUE), get_u64(at, CHECK_KIND).to_u8())
-    let m = new_module(Task { running: true, class: CHECKS_SETTING, function: 0, group: 0, left: get_u64(at, 0), values: [CallValues { args: args([value]), object: object([]), code: 0, left: .Null, right: .Null }], result: .None })
+    let m = new_module(Task { running: true, class: CHECKS_SETTING, function: 0, group: 0, left: get_u64(at, 0), code: 0, args: one(args([value])), object: Vec.new<Object>(), result: .None })
     describe(mut m)
     if m.task.result is .Some(.Bool(right)) {
         if right { set_u64(at, CHECK_ANSWER, 1) }
@@ -247,7 +247,7 @@ fn run_check(at: u64, describe: (mut Module) -> ()) needs { Runtime, std.Unsafe 
 /// Runs `on_change` for the Check record at `at`.
 fn run_change(at: u64, describe: (mut Module) -> ()) needs { Runtime, std.Unsafe } {
     let value = setting_data(get_u64(at, CHECK_VALUE), get_u64(at, CHECK_KIND).to_u8())
-    let m = new_module(Task { running: true, class: CHANGES_SETTING, function: 0, group: 0, left: get_u64(at, 0), values: [CallValues { args: args([value]), object: object([]), code: 0, left: .Null, right: .Null }], result: .None })
+    let m = new_module(Task { running: true, class: CHANGES_SETTING, function: 0, group: 0, left: get_u64(at, 0), code: 0, args: one(args([value])), object: Vec.new<Object>(), result: .None })
     describe(mut m)
 }
 

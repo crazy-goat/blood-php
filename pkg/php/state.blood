@@ -36,7 +36,7 @@ pub fn Module.on_info(mut m: Module, run: (mut Info) -> ()) {
 }
 
 fn rows_of_now(describe: (mut Module) -> ()) -> Vec<Row> {
-    let m = new_module(Task { running: true, class: RUNS_HOOK, function: 0, group: 0, left: HOOK_INFO, values: [CallValues { args: args([]), object: object([]), code: 0, left: .Null, right: .Null }], result: .None })
+    let m = new_module(Task { running: true, class: RUNS_HOOK, function: 0, group: 0, left: HOOK_INFO, code: 0, args: Vec.new<Args>(), object: Vec.new<Object>(), result: .None })
     // `on_info` writes its rows there.
     m.parts.push(no_parts())
     describe(mut m)
@@ -77,7 +77,7 @@ priv fn Module.add_hook(mut m: Module, hook: u64, name: str, run: () -> ()) {
 }
 
 fn run_hook(hook: u64, describe: (mut Module) -> ()) {
-    let m = new_module(Task { running: true, class: RUNS_HOOK, function: 0, group: 0, left: hook, values: [CallValues { args: args([]), object: object([]), code: 0, left: .Null, right: .Null }], result: .None })
+    let m = new_module(Task { running: true, class: RUNS_HOOK, function: 0, group: 0, left: hook, code: 0, args: Vec.new<Args>(), object: Vec.new<Object>(), result: .None })
     describe(mut m)
 }
 

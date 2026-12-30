@@ -1,0 +1,7 @@
+/// My first PHP extension.
+Package {
+    name: "demo"
+    caps: []
+    deps: [Dep { name: "php", allow_ffi: true }]
+    ffi: .Some { value: Ffi { symbols: ["get_module", "php_ext_describe"] } }
+}

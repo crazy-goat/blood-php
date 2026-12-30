@@ -23,7 +23,7 @@ If the place is in `php.blood`, your code used the package in a wrong way. The c
 - `assertion_failed`: your code read a value with the wrong type. For example, it used `args.int(0)` for a string.
 - `bounds_check`: the argument does not exist. For example, your code used `args.int(5)` in a function with one parameter.
 
-A trap in a function or a method does not stop PHP. PHP gets an `Error` that it can catch, and then continues. But the memory of that call stays in use until the process ends. In the tests, one trap costs about 0.5 KB.
+A trap in a function or a method does not stop PHP. PHP gets an `Error` that it can catch, and then continues. But the memory of that call stays in use until the process ends. In the tests, one trap costs about 1 KB.
 
 For PHP-FPM, set `pm.max_requests`, so that PHP-FPM starts new workers from time to time.
 

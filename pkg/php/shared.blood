@@ -10,18 +10,18 @@ pub fn Module.shared<T: std.Storable>(mut m: Module, name: str, make: () -> T) {
     if m.task.running {
         if m.task.class != RUNS_SHARED || !m.task.here() { return }
         m.task.result = .Some(.Null)
-        let raw = m.task.values[0].object.native
+        let raw = m.task.object[0].native
         if m.task.function == MAKES_SHARED {
             let value = make()
             // A lost value leaves its box empty.
-            if raw == 0 { m.task.values[0].object.native = std.hot.box_new(value) } else { std.hot.box_put(raw, value) }
+            if raw == 0 { m.task.object[0].native = std.hot.box_new(value) } else { std.hot.box_put(raw, value) }
             return
         }
         match std.hot.try_box_claim<T>(raw) {
             .Claimed { value } => {
                 std.hot.box_put(raw, value)
                 let _ = std.hot.try_box_drop<T>(raw)
-                m.task.values[0].object.native = 0
+                m.task.object[0].native = 0
             }
             // A different thread made the box.
             _ => {}
@@ -170,9 +170,9 @@ fn run_shared(call: u64, slot: u64, describe: (mut Module) -> ()) needs { std.Un
     let this = object([])
     this.native = get_u64(slot, 0)
     let function = if call == CALL_SHARED { MAKES_SHARED } else { ENDS_SHARED }
-    let m = new_module(Task { running: true, class: RUNS_SHARED, function, group: 0, left: get_u64(slot, SHARED_POSITION), values: [CallValues { args: args([]), object: this, code: 0, left: .Null, right: .Null }], result: .None })
+    let m = new_module(Task { running: true, class: RUNS_SHARED, function, group: 0, left: get_u64(slot, SHARED_POSITION), code: 0, args: Vec.new<Args>(), object: one(this), result: .None })
     describe(mut m)
-    set_u64(slot, 0, m.task.values[0].object.native)
+    set_u64(slot, 0, m.task.object[0].native)
 }
 
 /// PHP calls this for the globals of each new thread, and one time without ZTS.

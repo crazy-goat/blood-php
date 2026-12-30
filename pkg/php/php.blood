@@ -203,20 +203,24 @@ struct ModuleParts {
 /// One call. `class` is 0 for a function, or the position of the class plus 1. `left` is the number of
 /// functions, or of classes, before the one that PHP calls, in the same group. `group` is the number of groups until
 /// that one, and 0 in the group or for a function outside all groups.
-struct Task { running: bool, class: u64, function: u64, group: u64, left: u64, values: Vec<CallValues>, result: Option<Value> }
+/// `code` is the operator or the type of a cast. `args` and `object` have one value, or none if the call has none. They
+/// are lists because a Task moves from the module to the class and back in each call of a method.
+struct Task { running: bool, class: u64, function: u64, group: u64, left: u64, code: i64, args: Vec<Args>, object: Vec<Object>, result: Option<Value> }
 
-/// The values of a call. A Task has one, or none if it does not run. They have a place of their own, because a Task
-/// moves from the module to the class and back in each call of a method.
-/// `code`, `left` and `right` are for an operator, a comparison or a cast. They need no list, and a sort is faster.
-struct CallValues { args: Args, object: Object, code: i64, left: Data, right: Data }
+/// A list literal reserves space for more than one, and a trap keeps the memory of its call.
+fn one<T>(move value: T) -> Vec<T> {
+    let out = Vec.with_capacity<T>(1)
+    out.push(value)
+    out
+}
 
 fn no_task() -> Task {
-    Task { running: false, class: 0, function: 0, group: 0, left: 0, values: Vec.new<CallValues>(), result: .None }
+    Task { running: false, class: 0, function: 0, group: 0, left: 0, code: 0, args: Vec.new<Args>(), object: Vec.new<Object>(), result: .None }
 }
 
 /// The task for a function or a class at `place`, which is from `Module.place`.
-fn task_at(place: u64, class: u64, function: u64, move args: Args, move object: Object) -> Task {
-    Task { running: true, class, function, group: place >> 32, left: place & 4294967295, values: [CallValues { args, object, code: 0, left: .Null, right: .Null }], result: .None }
+fn task_at(place: u64, class: u64, function: u64, move args: Args, move object: Vec<Object>) -> Task {
+    Task { running: true, class, function, group: place >> 32, left: place & 4294967295, code: 0, args: one(args), object, result: .None }
 }
 
 fn new_module(move task: Task) -> Module {
@@ -348,7 +352,7 @@ priv fn grouped(mut m: Module, wanted: u64) {
 }
 
 priv fn grouped_result(place: u64, class: u64, function: u64, wanted: u64) -> i64 {
-    let m = new_module(task_at(place, class, function, args([]), object([])))
+    let m = new_module(task_at(place, class, function, args([]), one(object([]))))
     grouped(mut m, wanted)
     if m.task.result is .Some(.Int(n)) { n } else { 0 }
 }
@@ -393,7 +397,7 @@ pub fn Once.info(mut o: Once, name: str, value: str) { o.module.info(name, value
 /// start in a different function, else each call pays for its large stack frame.
 pub fn Module.function(mut m: Module, signature: str, run: (mut Args) -> Value) {
     if m.task.running {
-        if m.task.class == 0 && m.task.here() { m.task.result = .Some(run(mut m.task.values[0].args)) }
+        if m.task.class == 0 && m.task.here() { m.task.result = .Some(run(mut m.task.args[0])) }
         return
     }
     m.add(signature, false)
@@ -402,7 +406,7 @@ pub fn Module.function(mut m: Module, signature: str, run: (mut Args) -> Value) 
 /// The same, but strings and arrays stay in PHP: `run` gets a `Ref` for them. Use it for large values.
 pub fn Module.direct_function(mut m: Module, signature: str, run: (mut Args) -> Value) {
     if m.task.running {
-        if m.task.class == 0 && m.task.here() { m.task.result = .Some(run(mut m.task.values[0].args)) }
+        if m.task.class == 0 && m.task.here() { m.task.result = .Some(run(mut m.task.args[0])) }
         return
     }
     m.add(signature, true)

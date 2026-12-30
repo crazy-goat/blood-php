@@ -657,20 +657,21 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     let .Some(args) = read_args(ex, entry, get_u64(handler, HANDLER_DEFAULTS), direct) else { return 1 }
     let method = get_u64(handler, HANDLER_METHOD) != 0
     let this = if method { get_u64(ex, CALL_THIS) } else { 0 }
-    let object = object([])
+    // Only a method has an object.
+    let object = Vec.new<Object>()
     if method {
         let .Some(o) = read_object(ex, this, header, direct) else { return 1 }
-        object = o
         let slot = native_slot(this)
         if slot != 0 {
-            object.native = get_u64(slot, 0)
+            o.native = get_u64(slot, 0)
             let name = c_text(get_u64(entry, 0))
-            if object.native == 0 && !needs_no_native(name) {
+            if o.native == 0 && !needs_no_native(name) {
                 // As in PHP, an incomplete object has nothing to clean.
                 if !is_name(name, "__destruct") { throw_error("${function_name(ex)}(): The object has no native value, because no constructor set it") }
                 return 1
             }
         }
+        object = one(o)
     }
     let place = if class == 0 { get_u64(handler, HANDLER_PLACE) } else { get_u64(header, HEADER_PLACE) }
     let m = new_module(task_at(place, if class == 0 { 0 } else { get_u64(header, HEADER_CLASS) + 1 }, i, args, object))
@@ -715,8 +716,8 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
         if has_exception() { return 1 }
     }
     if fits {
-        if method && !write_object(ex, class, this, header, m.task.values[0].object) { return 1 }
-        if !write_refs(ex, m.task.values[0].args) { return 1 }
+        if method && !write_object(ex, class, this, header, m.task.object[0]) { return 1 }
+        if !write_refs(ex, m.task.args[0]) { return 1 }
     }
     if reference is .Some(r) && fits {
         give_reference(ret, r)

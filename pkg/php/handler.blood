@@ -18,7 +18,7 @@ pub enum Cast { Int, Float, Bool, String, Number }
 /// right side is `.Null`. PHP limits the types of the result, and an object must be new. With `.None`, PHP does the same as without your code, usually a `TypeError`.
 pub fn Class.operators(mut c: Class, run: (Operator, Data, Data) -> Option<Value>) {
     if c.task.running {
-        if c.task.function == RUNS_OPERATOR && operator_of(c.task.values[0].code) is .Some(operator) { c.task.result = run(operator, c.task.values[0].left, c.task.values[0].right) }
+        if c.task.function == RUNS_OPERATOR && operator_of(c.task.code) is .Some(operator) { c.task.result = run(operator, c.task.args[0].items[0], c.task.args[0].items[1]) }
         return
     }
     c.add_handler(HAS_OPERATORS, "operators")
@@ -29,7 +29,7 @@ pub fn Class.operators(mut c: Class, run: (Operator, Data, Data) -> Option<Value
 pub fn Class.compare(mut c: Class, run: (Data, Data) -> Order) {
     if c.task.running {
         if c.task.function == RUNS_COMPARE {
-            let order = run(c.task.values[0].left, c.task.values[0].right)
+            let order = run(c.task.args[0].items[0], c.task.args[0].items[1])
             // PHP has the same number for `Greater` and for `Unordered`. It writes `a > b` as `b < a`.
             c.task.result = match order {
                 .Less => .Some(.Int(-1)),
@@ -50,7 +50,7 @@ pub fn Class.compare(mut c: Class, run: (Data, Data) -> Order) {
 /// the type in `Cast`. With `.None`, PHP does the same as without your code: `String` calls `__toString`.
 pub fn Class.casts(mut c: Class, run: (Ref, Cast) -> Option<Value>) {
     if c.task.running {
-        if c.task.function == RUNS_CAST { c.task.result = run(c.task.values[0].left.ref(), cast_of(c.task.values[0].code)) }
+        if c.task.function == RUNS_CAST { c.task.result = run(c.task.args[0].ref(0), cast_of(c.task.code)) }
         return
     }
     c.add_handler(HAS_CASTS, "casts")
@@ -143,8 +143,11 @@ fn run_handler(block: u64, describe: (mut Module) -> ()) needs { Runtime, Versio
     let .Some(right) = operand(block, BLOCK_RIGHT) else { return }
     let header = get_u64(get_u64(block, BLOCK_RECORD), CLASS_RECORD_FUNCTIONS) - HEADER_SIZE
     let place = get_u64(header, HEADER_PLACE)
-    let values = CallValues { args: args([]), object: object([]), code, left, right }
-    let m = new_module(Task { running: true, class: get_u64(header, HEADER_CLASS) + 1, function, group: place >> 32, left: place & 4294967295, values: [values], result: .None })
+    let items = Vec.with_capacity<Data>(2)
+    items.push(left)
+    items.push(right)
+    let args = one(Args { items, refs: Vec.new<bool>(), changed: Vec.new<bool>(), named: args([]).named })
+    let m = new_module(Task { running: true, class: get_u64(header, HEADER_CLASS) + 1, function, group: place >> 32, left: place & 4294967295, code, args, object: Vec.new<Object>(), result: .None })
     describe(mut m)
     // The exception from a call to PHP goes to the caller.
     if has_exception() { return }
