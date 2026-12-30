@@ -39,6 +39,10 @@ fn references(mut m: php.Module) needs { php.Php } {
         let .Some(value) = args.reference(0) else { return .Null }
         reference(value.element(std.text.from_utf8_lossy(args.ref(1).bytes().view_of())))
     }
+    m.function("&Types\\pick_float(array &list, string key): float") { args =>
+        let .Some(list) = args.reference(0) else { return .Thrown }
+        reference(list.element(std.text.from_utf8_lossy(args.bytes(1))))
+    }
     m.function("&Types\\fresh(mixed value): mixed") { args =>
         let made = php.new_reference(copy(args.items[0]))
         let .Some(old) = made.get() else { return .Thrown }

@@ -194,6 +194,7 @@ These functions give a `php.Reference`:
 - `reference.get()` reads the variable, and `reference.set(value)` changes it at once. For a large value, `reference.get_direct()` gives a [`php.Ref`](large-values.md).
 - A missing element becomes `null`, and `null` becomes an array, as in PHP.
 - A property with a type accepts only its types. PHP checks this for each change of the reference.
+- With the result type `float`, an `int` in the variable becomes a `float`, as in PHP. If a property with a type uses the variable, the call gives an `Error`.
 - A `readonly` property, and a property with a hook or from `__get`, has no reference. The function then gives `.None` after an `Error`.
 - `property_reference` changes the property in PHP and not the copy in `this`. Do not use `this.set` for the same property.
 - Do not use `args.set` and `args.reference` for the same argument.

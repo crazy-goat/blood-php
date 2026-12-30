@@ -687,7 +687,15 @@ pub fn run(call: u64, ret: u64, describe: (mut Module) -> ()) -> u64 needs { Run
     let classes = get_u64(info, ARG_CLASSES)
     let mask = if declared == 0 && classes == 0 { MAY_BE_VOID } else { declared }
     // As in PHP, an int is also a float.
-    if reference is .None && value is .Int(n) && mask & (MAY_BE_LONG | MAY_BE_DOUBLE) == MAY_BE_DOUBLE { value = .Float(n.to_f64()) }
+    if value is .Int(n) && mask & (MAY_BE_LONG | MAY_BE_DOUBLE) == MAY_BE_DOUBLE {
+        if reference is .Some(r) {
+            // As in PHP, the variable also becomes a float, but not if a property with a type uses it.
+            if get_u64(r.at, REFERENCE_SOURCES) == 0 {
+                put_zval(r.at + REFERENCE_VAL, new_zval(.Float(n.to_f64())))
+                value = .Float(n.to_f64())
+            }
+        } else { value = .Float(n.to_f64()) }
+    }
     let fits = value_mask(value) & mask != 0
     if value is .Ref(r) {
         if r.is_object() && !fits { fits = object_fits(ex, r.value, mask, classes) }

@@ -59,6 +59,16 @@ check(error(fn () => Types\Shelf::list('NoClass', 'none')), 'Error: Class "NoCla
 
 $v = null; $e = &Types\pick_direct($v, 'k'); $e = 1; check($v, ['k' => 1], 'null becomes an array');
 $v = 'text'; check(error(function () use (&$v) { Types\pick_direct($v, 'k'); }), 'Error: Cannot take a reference to an element: the value is not an array', 'an element of a string');
+function &pick_float(array &$list, string $key): float { return $list[$key]; }
+class IntProperty { public int $n = 5; }
+foreach (['pick_float', 'Types\pick_float'] as $f) {
+    $l = []; $l['f'] = 1.5; $x = &$f($l, 'f'); $x = 5; $f($l, 'f'); check([$x, $l], [5.0, ['f' => 5.0]], "$f changes an int to a float");
+    unset($x); $l = ['f' => 7]; check([$f($l, 'f') / 2, $l['f']], [3.5, 7.0], "$f without a reference");
+    $int = new IntProperty(); $l = ['f' => &$int->n];
+    $seen[] = [error(function () use ($f, &$l) { $f($l, 'f'); }), $int->n];
+    unset($l);
+}
+check($seen, [['TypeError: pick_float(): Return value must be of type float, int returned', 5], ['Error: Types\pick_float(): The extension returned a value of a wrong type', 5]], 'an int property in a result of the type float');
 $fresh = &Types\fresh('x'); $fresh[] = 'y'; check($fresh, ['x', 'y'], 'a new variable');
 
 class Typed { public int $n = 1; public ?string $s = null; private int $hidden = 1; public $magic; public function __construct() { unset($this->magic); } public function __get($name) { return "get $name"; } }
