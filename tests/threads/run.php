@@ -3,8 +3,8 @@
 // Docker image of FrankenPHP. OUT is the folder with the extensions.
 //   php tests/threads/run.php [ROUNDS]
 const THREADS = 8;
-/** Tests that need no process of their own and do not measure the memory of the process. All threads run them at the same time. */
-const TESTS = ['arguments', 'class_constants_page', 'classes', 'constants', 'enums', 'handlers', 'hello', 'hello_world',
+/** Tests that need no process of their own and do not print times. All threads run them at the same time. */
+const TESTS = ['arguments', 'array_memory', 'arrays', 'class_constants_page', 'classes', 'constants', 'enums', 'handlers', 'hello', 'hello_world',
     'names', 'objects', 'operators', 'parameters', 'references', 'refs', 'resources', 'signatures', 'types', 'types_errors'];
 $rounds = (int) ($argv[1] ?? 300);
 $folder = sys_get_temp_dir() . '/blood-threads-' . getmypid();

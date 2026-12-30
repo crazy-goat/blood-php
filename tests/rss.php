@@ -1,6 +1,8 @@
 <?php
 /** The memory of this process in KB. The PHP images have no `ps`. */
 function rss(): int {
+    // Other threads use the same process (tests/threads), so its memory says nothing about this test.
+    if (PHP_SAPI === 'frankenphp') return 0;
     $kb = is_readable('/proc/self/status')
         ? (int) preg_replace('/.*^VmRSS:\s*(\d+).*/ms', '$1', file_get_contents('/proc/self/status'))
         : (int) shell_exec('ps -o rss= -p ' . getmypid());

@@ -17,7 +17,7 @@ In a new clone, `blood lint` and `blood test` need the file `pkg/php/php_version
 For each ZTS version, `tests/matrix.sh` also starts `tests/threads/run.php` in the image of [FrankenPHP](https://frankenphp.dev/), a web server that runs PHP in threads. The server has 8 threads:
 
 - The requests of one test wait for each other, so all 8 threads run at the same time. Each thread checks that its state, shared values, native values, resources and settings do not change.
-- All threads run the other tests at the same time. Each answer must be the same as the output of the command line. Tests that start a process or measure the memory of the process are not in this list.
+- All threads run the other tests at the same time. Each answer must be the same as the output of the command line. Tests that start a process or print times are not in this list. No test measures the memory of the process here, because all threads use it.
 - The server runs without opcache, with opcache and the JIT compiler, and with worker threads.
 - At the end, the server must stop with status 0.
 
