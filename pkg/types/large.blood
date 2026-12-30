@@ -1,0 +1,40 @@
+namespace types
+
+/// Gives a value of about `size` bytes to PHP in the way `how`. For tests/memory_limit.php.
+fn large(mut m: php.Module) needs { php.Php } {
+    m.function("Types\\large(string how, int size, ?callable f = null, ?object o = null): mixed", give_large)
+    m.function("Types\\large_callable(int size): string|callable|int", large_callable)
+}
+
+fn give_large(mut args: php.Args) -> php.Value needs { php.Php } {
+    let size = args.int(1).to_u64()
+    let how = text_of(args.bytes(0))
+    if how == "string" { return .Str(Vec.filled<u8>(size, 65u8)) }
+    if how == "call" { return result(args.callable(2).call([.Str(Vec.filled<u8>(size, 65u8))])) }
+    if how == "calls" {
+        // Each argument is small.
+        let list = Vec.new<php.Data>()
+        for _ in 0..size / 1000 { list.push(.Str(Vec.filled<u8>(1000, 65u8))) }
+        return result(args.callable(2).call(list))
+    }
+    if how == "property" { return if args.ref(3).set_property("large", .Str(Vec.filled<u8>(size, 65u8))) { .Null } else { .Thrown } }
+    if how == "state" {
+        php.set_state("large", .Str(Vec.filled<u8>(size, 65u8)))
+        return .Null
+    }
+    let list = php.Array.new()
+    if how == "ints" { for i in 0..size / 16 { list.push(.Int(i.to_i64())) } }
+    if how == "strings" { for _ in 0..size / 116 { list.push(.Str(Vec.filled<u8>(75, 65u8))) } }
+    let long = text_of(Vec.filled<u8>(10000, 65u8).view_of())
+    if how == "keys" { for i in 0..size / 10000 { list.set("$long $i", .Null) } }
+    if how == "arrays" {
+        for _ in 0..size / 200 {
+            let one = php.Array.new()
+            one.push(.Int(1))
+            list.push(.Array(one))
+        }
+    }
+    .Array(list)
+}
+
+fn large_callable(mut args: php.Args) -> php.Value { .Str(Vec.filled<u8>(args.int(0).to_u64(), 65u8)) }

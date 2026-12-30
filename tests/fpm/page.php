@@ -49,6 +49,8 @@ switch ($_GET['action']) {
     case 'memory_object':
         $o = new BloodBag; $o->items = array_fill(0, 200000, 'x'); $o->limit = null; ini_set('memory_limit', (string) (memory_get_usage(true) + (4 << 20)));
         $o->put('y'); need(false, 'no memory error');
+    // Far above the hard limit of PHP, which stops the process.
+    case 'memory_result': ini_set('memory_limit', (string) (memory_get_usage(true) + (4 << 20))); Types\large('string', 50 << 20); need(false, 'no memory error');
     case 'reenter':
         set_error_handler(function () { work(); return true; });
         need(blood_reverse(null) === '', 'null'); need(blood_reverse(new Text(function () { work(); return 'ab'; })) === 'ba', 'object');

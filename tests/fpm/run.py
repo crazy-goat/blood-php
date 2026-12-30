@@ -174,6 +174,7 @@ MEMORY = (
     ("memory_string", "Allowed memory size"),
     ("memory_array", "Allowed memory size"),
     ("memory_object", "Allowed memory size"),
+    ("memory_result", "Allowed memory size"),
     ("fatal", "Allowed memory size"),
 )
 
