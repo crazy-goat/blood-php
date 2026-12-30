@@ -29,7 +29,11 @@ ${CC:-cc} "$@" -w -O1 -DCOMPILE_DL_ORACLE $("$config" --includes) tests/oracle/o
 
 # The options for PHP, and the start of the names of the output files. The function jit changes them.
 flags='' label=''
-fail() { echo "FAIL  $1: see $OUT/test/$2"; touch "$OUT/test/failed"; }
+# Shows the end of the output files, because the files of a CI job are lost. One printf, because the tests run at the same time.
+fail() {
+    touch "$OUT/test/failed"
+    printf '%s\n' "$(echo "FAIL  $1: see $OUT/test/$2"; tail -n 20 "$OUT/test/$3".* 2>&1 | cut -c 1-500 | sed 's/^/      /')"
+}
 # shellcheck disable=SC2086
 run() { PHP_FLAGS="$flags" EXTENSION="$(cd "$OUT" && pwd)/$1.so" TYPES_EXTENSION="$(cd "$OUT" && pwd)/types.so" "$php" -n $flags -d extension="$(cd "$OUT" && pwd)/$1.so" "tests/$2.php"; }
 
@@ -37,18 +41,18 @@ run() { PHP_FLAGS="$flags" EXTENSION="$(cd "$OUT" && pwd)/$1.so" TYPES_EXTENSION
 check() {
     to="$OUT/test/$label$1"
     if run "$2" "$1" > "$to.txt" 2> "$to.err" && { [ ! -f "tests/$1.expected" ] || cmp "$to.txt" "tests/$1.expected"; }
-    then echo "ok    $label$1"; else fail "$label$1" "$label$1.txt"; fi
+    then echo "ok    $label$1"; else fail "$label$1" "$label$1.txt" "$label$1"; fi
 }
 # The output must be the same as with the extension in C.
 compare() {
     to="$OUT/test/$label$1"
     # Both are in the condition: with `set -e`, a crash of the first one ends this function with no message.
     if run test/oracle "$1" > "$to.oracle" 2>&1 && run "$2" "$1" > "$to.txt" 2>&1 && cmp "$to.txt" "$to.oracle"
-    then echo "ok    $label$1"; else fail "$label$1" "$label$1.txt and $label$1.oracle"; fi
+    then echo "ok    $label$1"; else fail "$label$1" "$label$1.txt and $label$1.oracle" "$label$1"; fi
 }
 fpm() {
     if python3 tests/fpm/run.py "$fpm" "$OUT/test/fpm-$1" "$1" > "$OUT/test/fpm-$1.txt" 2>&1
-    then echo "ok    fpm $1"; else fail "fpm $1" "fpm-$1.txt"; fi
+    then echo "ok    fpm $1"; else fail "fpm $1" "fpm-$1.txt" "fpm-$1"; fi
 }
 
 all() {

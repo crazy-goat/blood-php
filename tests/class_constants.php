@@ -6,18 +6,12 @@
 $defect = PHP_VERSION_ID < 80220 || PHP_VERSION_ID >= 80300 && PHP_VERSION_ID < 80308;
 if ($defect && ini_get('opcache.enable_cli')) { echo "skip\n"; exit; }
 require __DIR__ . '/class_constants_page.php';
+require __DIR__ . '/server.php';
 
 $server = function (array $flags) {
-    $out = tempnam(sys_get_temp_dir(), 'blood');
-    $port = random_int(20000, 60000);
-    $command = [PHP_BINARY, '-n', ...$flags, '-d', 'extension=' . getenv('TYPES_EXTENSION'), '-S', "127.0.0.1:$port", __DIR__ . '/class_constants_page.php'];
-    $process = proc_open($command, [1 => ['file', $out, 'w'], 2 => ['file', $out, 'a']], $pipes);
+    [$process, $address, $out] = server([...$flags, '-d', 'extension=' . getenv('TYPES_EXTENSION')], __DIR__ . '/class_constants_page.php');
     $answers = [];
-    for ($i = 0; $i < 100 && count($answers) < 20; $i++) {
-        $answer = @file_get_contents("http://127.0.0.1:$port/");
-        if ($answer === false && !$answers) { usleep(50000); continue; }
-        $answers[] = $answer;
-    }
+    for ($i = 0; $i < 20; $i++) $answers[] = @file_get_contents("http://$address/");
     $running = proc_get_status($process)['running'];
     proc_terminate($process);
     proc_close($process);

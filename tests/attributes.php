@@ -92,7 +92,7 @@ namespace {
     // Memory.
     $run = function () { foreach ([new ReflectionFunction('types_marked'), new ReflectionClass('Types\Marked')] as $r) foreach ($r->getAttributes() as $a) if (class_exists($a->getName())) $a->newInstance(); types_marked(1, 'pass'); };
     for ($i = 0; $i < 2000; $i++) $run();
-    $rss = rss(); $memory = memory_get_usage(); for ($i = 0; $i < 10000; $i++) $run();
-    check(memory_get_usage() - $memory < 100 && rss() - $rss < 1500, true, 'memory');
+    [$memory, $rss] = growth(function () use ($run) { for ($i = 0; $i < 10000; $i++) $run(); }, 1499);
+    check($memory < 100 && $rss < 1500, true, "memory: $memory bytes, RSS $rss KB");
     echo "attributes OK\n";
 }

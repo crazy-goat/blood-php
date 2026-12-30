@@ -114,9 +114,7 @@ $cases = [
 ] + $leave;
 foreach ($cases as $name => $run) {
     for ($i = 0; $i < 3000; $i++) $run();
-    $rss = rss(); $memory = memory_get_usage();
-    for ($i = 0; $i < 30000; $i++) $run();
-    $memory = memory_get_usage() - $memory; $rss = rss() - $rss;
+    [$memory, $rss] = growth(function () use ($run) { for ($i = 0; $i < 30000; $i++) $run(); }, 1499);
     check($memory < 100 && $rss < 1500, true, "$name: $memory bytes, RSS $rss KB");
 }
 echo "handlers OK\n";

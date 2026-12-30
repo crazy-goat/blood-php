@@ -58,8 +58,7 @@ foreach ([fn() => types_array(5), fn() => types_array(null), fn() => types_array
     fn() => types_array([$deep]), fn() => types_array($loop), fn() => types_summary([1, 'x']), fn() => types_summary([PHP_INT_MAX, 1])] as $f) echo error($f), "\n";
 echo new ReflectionFunction('types_array_or_empty'), new ReflectionFunction('types_maybe_array');
 $run = function () use ($deep) { for ($i = 0; $i < 20000; $i++) { types_array(["k$i" => ["a$i", [$i]], 5 => "v$i"]); types_keys(); types_array(["s$i", new stdClass]); } };
-$run(); gc_collect_cycles(); $rss = rss(); $m = memory_get_usage(); $run(); gc_collect_cycles();
-$m = memory_get_usage() - $m; $rss = rss() - $rss;
+$run(); gc_collect_cycles(); [$m, $rss] = growth(function () use ($run) { $run(); gc_collect_cycles(); }, 1024);
 if ($m > 0 || $rss > 1024) { echo "FAIL memory growth: $m bytes, RSS $rss KB\n"; exit(1); }
 $big = range(1, 100000); $t = hrtime(true); for ($i = 0; $i < 20; $i++) types_array($big); fprintf(STDERR, "100000 ints, in and out: %.2f ms", (hrtime(true) - $t) / 2e7);
 $t = hrtime(true); for ($i = 0; $i < 20; $i++) rebuild($big); fprintf(STDERR, "; the same loop in PHP: %.2f ms\n", (hrtime(true) - $t) / 2e7);
