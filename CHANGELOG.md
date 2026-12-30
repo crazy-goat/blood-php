@@ -15,6 +15,10 @@
 - A comparison, an operator and a cast of an object are faster. `sort()` of 20,000 objects takes about half of the time.
 - `property` and `is_a` of a `php.Ref` are faster for a property without a hook and for the exact name of the class.
 
+### Fixed
+
+- A result, an argument or a property that is much larger than `memory_limit` does not stop the PHP process with status 137. PHP gives its usual fatal error and runs the shutdown functions.
+
 ## [0.2.0] - 2026-12-29
 
 ### When you upgrade

@@ -69,6 +69,8 @@ const STRING_LEN: u64 = 16
 const HASH_MASK: u64 = 12
 const HASH_BUCKETS: u64 = 16
 const HASH_BUCKET_SIZE: u64 = 32
+/// A Bucket and its two positions.
+const HASH_SLOT_SIZE: u64 = 40
 const HASH_BUCKET_NEXT: u64 = 12
 const HASH_BUCKET_HASH: u64 = 16
 const HASH_BUCKET_KEY: u64 = 24
@@ -346,6 +348,9 @@ pub extern service Runtime {
     /// Converts `arg` to one of the types in `mask` by the rules of PHP. False for a wrong type.
     fn convert(mask: u32, arg: std.ffi.Ptr<u8>, strict: bool, internal: bool) -> bool = "zend_verify_scalar_type_hint";
     fn efree(address: std.ffi.Ptr<u8>) = "_efree";
+    /// The bytes that PHP uses for the request. `real` also counts the free space in the blocks of PHP.
+    fn memory_usage(real: bool) -> u64 = "zend_memory_usage";
+    fn is_executing() -> bool = "zend_is_executing";
     fn is_callable(value: std.ffi.Ptr<u8>, object: Option<std.ffi.Ptr<u8>>, flags: u32, name: Option<std.ffi.Ptr<u8>>, cache: Option<std.ffi.Ptr<u8>>, mut error: u64) -> bool = "zend_is_callable_ex";
     fn call_function(object: Option<std.ffi.Ptr<u8>>, mut function: Zval, result: std.ffi.MutPtr<u8>, count: u32, params: std.ffi.Ptr<u8>, named: Option<std.ffi.Ptr<u8>>) -> i32 = "_call_user_function_impl";
     /// Checks the types of the properties that use the reference, then releases the old value. It takes `value`.
@@ -416,6 +421,7 @@ pub extern service Runtime {
     fn report(kind: i32, @ptr format: [u8]) = "zend_error";
     /// Variadic too. It adds the name of the running function.
     fn docref_error(docref: Option<std.ffi.Ptr<u8>>, kind: i32, @ptr format: [u8]) = "php_error_docref";
+    fn output_level() -> i32 = "php_output_get_level";
     fn write_output(@ptr data: [u8], len: std.ffi.CSize) -> std.ffi.CSize = "php_output_write";
     fn throw(class: Option<std.ffi.Ptr<u8>>, @ptr format: [u8]) = "zend_throw_error";
 
@@ -1217,25 +1223,123 @@ fn read_data(frame: u64, zval: u64, keep: bool, depth: u32) -> Option<Data> need
     .Some(.Array(a))
 }
 
-/// The zval of `value`, which PHP owns.
-fn new_zval(value: Data) -> Zval needs { Runtime, std.Unsafe } {
+/// The zval of `value`, which PHP owns. If the value is too large for `memory_limit`, PHP has its usual error after
+/// this function, and the zval is an empty string or an empty array.
+fn new_zval(value: Data) -> Zval needs { Runtime, Threads, std.Unsafe } {
+    match value {
+        .Str(v) => if !has_room(string_size(v.len())) { return make_zval(.Str(Vec.new<u8>())) },
+        .Array(v) => return new_array(v),
+        _ => {}
+    }
+    make_zval(value)
+}
+
+/// The same as `new_zval` for an array.
+fn new_array(a: Array) -> Zval needs { Runtime, Threads, std.Unsafe } {
+    if !has_room(array_size(a)) { return make_array(Array.new()) }
+    make_array(a)
+}
+
+/// A smaller value does not need a check: the hard limit of PHP is far above `memory_limit`.
+const LARGE_VALUE: u64 = 16384
+
+/// Whether PHP has the memory for `size` more bytes. If not, PHP has its usual error for `memory_limit`.
+///
+/// `_emalloc` of the current PHP releases stops the process above the hard limit. A PHP function does not: it asks for
+/// the memory in a different way and gives an error. Old PHP releases do not have that way, so the package
+/// lets `str_repeat` ask. In old releases, this call does not return after the error, as with `_emalloc`.
+fn has_room(size: u64) -> bool needs { Runtime, Threads, std.Unsafe } {
+    if size < LARGE_VALUE || !Runtime.is_executing() { return true }
+    let limit = memory_limit()
+    if limit <= 0 || Runtime.memory_usage(false) + size <= limit.cast_unsigned() { return true }
+    // PHP does not run a function while an exception waits. Nothing uses the value then.
+    if has_exception() { return false }
+    let function = make_zval(.Str(std.bytes.of_str("str_repeat")))
+    let params = Runtime.emalloc(std.ffi.CSize.from_u64(3 * ZVAL_SIZE)).raw()
+    put_zval(params, make_zval(.Str(std.bytes.of_str(" "))))
+    put_zval(params + ZVAL_SIZE, make_zval(.Int(size.cast_signed())))
+    let result = params + 2 * ZVAL_SIZE
+    put_zval(result, Zval { value: 0, type_: 0, extra: 0 })
+    let _ = Runtime.call_function(.None, mut function, std.ffi.MutPtr.from_raw<u8>(result), 2u32, std.ffi.Ptr.from_raw<u8>(params), .None)
+    let text = get_zval(params)
+    let made = get_zval(result)
+    Runtime.release(mut text)
+    Runtime.release(mut made)
+    Runtime.release(mut function)
+    Runtime.efree(std.ffi.Ptr.from_raw<u8>(params))
+    !has_exception()
+}
+
+/// The setting `memory_limit` in bytes. It is -1 if there is no limit.
+priv fn memory_limit() -> i64 needs { Runtime, std.Unsafe } {
+    let name = make_zval(.Str(std.bytes.of_str("memory_limit")))
+    let found = Runtime.setting(std.ffi.Ptr.from_raw<u8>(name.value))
+    Runtime.release(mut name)
+    if found is .Some(text) { if setting_data(text.raw(), IS_LONG) is .Int(n) { return n } }
+    -1
+}
+
+/// The bytes of a zend_string.
+fn string_size(len: u64) -> u64 { (STRING_VAL + len + 8) / 8 * 8 }
+
+/// About the bytes that PHP needs to make the array and the values in it.
+fn array_size(a: Array) -> u64 {
+    let n = a.items.len()
+    if n == 0 { return 0 }
+    let slots: u64 = 8
+    while slots < n { slots *= 2 }
+    // PHP starts with a list, which needs less memory. If a key does not go up, PHP makes a table with all keys from
+    // it, and needs both at the same time.
+    let list: u64 = 0
+    let table: u64 = 0
+    let next: u64 = 0
+    let total: u64 = HASH_SIZE
+    for i in 0..n {
+        match a.items[i].key {
+            .Int(k) => {
+                if table == 0 && k >= 0 && k.cast_unsigned() >= next && k.cast_unsigned() < slots {
+                    list = slots * ZVAL_SIZE
+                    next = k.cast_unsigned() + 1
+                } else { table = slots * HASH_SLOT_SIZE }
+            }
+            .Str(k) => {
+                table = slots * HASH_SLOT_SIZE
+                total += string_size(k.len())
+            }
+        }
+        total += data_size(a.items[i].value)
+    }
+    total + list + table
+}
+
+fn data_size(value: Data) -> u64 {
+    match value {
+        .Str(v) => string_size(v.len()),
+        .Array(v) => array_size(v),
+        .Callable(c) => c.size(),
+        _ => 0,
+    }
+}
+
+/// `new_zval` without the check of the memory.
+fn make_zval(value: Data) -> Zval needs { Runtime, std.Unsafe } {
     match value {
         .Null => Zval { value: 0, type_: IS_NULL.to_u32(), extra: 0 },
         .Bool(v) => Zval { value: 0, type_: if v { IS_TRUE.to_u32() } else { IS_FALSE.to_u32() }, extra: 0 },
         .Int(v) => Zval { value: v.cast_unsigned(), type_: IS_LONG.to_u32(), extra: 0 },
         .Float(v) => Zval { value: v.to_bits(), type_: IS_DOUBLE.to_u32(), extra: 0 },
         .Str(v) => Zval { value: new_string(v.view_of()), type_: IS_STRING_EX, extra: 0 },
-        .Array(v) => new_array(v),
+        .Array(v) => make_array(v),
         .Callable(v) => v.zval(),
         .Ref(v) => v.zval(),
     }
 }
 
-fn new_array(a: Array) -> Zval needs { Runtime, std.Unsafe } {
+fn make_array(a: Array) -> Zval needs { Runtime, std.Unsafe } {
     let table = Runtime.new_array(a.items.len().to_u32())
     let out = Zval { value: table.raw(), type_: IS_ARRAY_EX, extra: 0 }
     for i in 0..a.items.len() {
-        let value = new_zval(a.items[i].value)
+        let value = make_zval(a.items[i].value)
         match a.items[i].key {
             .Int(k) => { let _ = Runtime.set_int(table, k, mut value) }
             .Str(k) => {
@@ -1278,9 +1382,12 @@ fn read_bytes(from: u64, len: u64) -> Vec<u8> needs { Runtime, std.Unsafe } {
 }
 
 /// Whether PHP accepts a string, an array or an object as `callable`.
-priv fn is_callable_value(value: Value) -> bool needs { Runtime, std.Unsafe } {
+priv fn is_callable_value(value: Value) -> bool needs { Runtime, Threads, std.Unsafe } {
     let zval = match value {
-        .Str(v) => Zval { value: new_string(v.view_of()), type_: IS_STRING_EX, extra: 0 },
+        .Str(v) => {
+            if !has_room(string_size(v.len())) { return false }
+            Zval { value: new_string(v.view_of()), type_: IS_STRING_EX, extra: 0 }
+        },
         .Array(a) => new_array(a),
         .Ref(r) => r.zval(),
         _ => { return false }
@@ -1296,7 +1403,7 @@ priv fn is_callable_value(value: Value) -> bool needs { Runtime, std.Unsafe } {
 }
 
 /// Writes `value` to the result zval, or throws. `fits` is false if it does not agree with the result type.
-fn give_back(ex: u64, ret: u64, fits: bool, value: Value) needs { Runtime, std.Unsafe } {
+fn give_back(ex: u64, ret: u64, fits: bool, value: Value) needs { Runtime, Threads, std.Unsafe } {
     match value {
         .BadArg { arg, message } => {
             let format = c_format(message)
@@ -1330,7 +1437,7 @@ fn give_back(ex: u64, ret: u64, fits: bool, value: Value) needs { Runtime, std.U
         }
         .Bool(v) => set_u32(ret, ZVAL_TYPE, if v { IS_TRUE.to_u32() } else { IS_FALSE.to_u32() }),
         .Str(bytes) => {
-            set_u64(ret, 0, new_string(bytes.view_of()))
+            set_u64(ret, 0, if has_room(string_size(bytes.len())) { new_string(bytes.view_of()) } else { new_string([]) })
             set_u32(ret, ZVAL_TYPE, IS_STRING_EX)
         }
         .Array(a) => {

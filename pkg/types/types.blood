@@ -78,6 +78,7 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     m.group { m => modern(mut m) }
     m.group { m => native(mut m) }
     m.group { m => handlers(mut m) }
+    m.group { m => large(mut m) }
     m.group { m => attributes(mut m) }
     m.once { o =>
         o.constant("TYPES_INT", .Int(std.i64.MIN))
