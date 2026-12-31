@@ -79,7 +79,7 @@ jobs:
       - if: failure()
         run: tail -n 300 out/*/log.txt
 
-  # The matrix has no PHP-FPM and no documentation tests. These jobs use the PHP of the runner image.
+  # These jobs use the PHP of the runner image (8.3). `docs-new` uses the newest PHP, because some examples need PHP 8.4 or newer.
   # Each part is a job of its own, so that the jobs run at the same time.
   fpm-docs:
     strategy:
@@ -90,6 +90,11 @@ jobs:
             command: tests/run.sh "$(ls /usr/sbin/php-fpm*)"
           - part: docs
             command: python3 tests/docs.py
+          - part: docs-new
+            command: >-
+              docker run --rm -v "$PWD:/src" -v "$HOME/.blood:/root/.blood" -w /src php:8.6-cli sh -c
+              'apt-get update -q && apt-get install -qy --no-install-recommends clang lld python3 &&
+              PATH="/root/.blood/bin:$PATH" python3 tests/docs.py'
           - part: project
             command: python3 tests/project.py && python3 tests/project.py --docker
     name: fpm-docs (${{ matrix.part }})
