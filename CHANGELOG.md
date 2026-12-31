@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
+### When you upgrade
+
+- `php.Value` has the new case `.Reference`. Add it to each `match` on a `php.Value` that lists all cases.
+
 ### Added
 
 - `c.constant_of` gives a class constant the value of a case of an enum or of a different constant.
@@ -11,7 +17,7 @@
 
 ### Changed
 
-- The time to find the function of a call does not depend on the number of functions.
+- A call is faster in an extension with many functions, also without groups: with 100 functions, about 170 ns in place of 230 ns for the last function on an Apple silicon Mac.
 - A comparison, an operator and a cast of an object are faster. `sort()` of 20,000 objects takes less than half of the time: 43 ms on an Apple silicon Mac in an extension with one class.
 - `property` and `is_a` of a `php.Ref` are faster for a property without a hook and for the exact name of the class.
 
