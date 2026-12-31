@@ -20,6 +20,10 @@ $server = function (array $flags, string $page = __DIR__ . '/class_constants_pag
 };
 
 $server(['-d', 'opcache.enable=0']);
+// With the memory manager of the system, PHP releases each class at the end of a request.
+putenv('USE_ZEND_ALLOC=0');
+$server(['-d', 'opcache.enable=0']);
+putenv('USE_ZEND_ALLOC');
 if ($defect) exit;
 $server(['-d', 'zend_extension=opcache', '-d', 'opcache.enable=1', '-d', 'opcache.file_update_protection=0']);
 if (function_exists('posix_getuid') && posix_getuid() === 0) $user = ['-d', 'opcache.preload_user=root'];
@@ -45,5 +49,8 @@ file_put_contents("$folder/page.php", <<<'PHP'
     echo $got === [Level::Low, Level::High, Level::Low, PHP_INT_MAX, Level::High, Level::High, 1] ? "ok\n" : 'wrong: ' . var_export($got, true);
     PHP);
 $server(['-d', 'zend_extension=opcache', '-d', 'opcache.enable=1', '-d', 'opcache.file_update_protection=0'], "$folder/page.php", 100);
+// The same classes, in the cache from the start.
+file_put_contents("$folder/preload.php", '<?php foreach (["Kid", "GrandKid", "More", "Last", "Leveled"] as $name) require_once __DIR__ . "/$name.php";');
+$server(['-d', 'zend_extension=opcache', '-d', 'opcache.enable=1', '-d', "opcache.preload=$folder/preload.php", ...($user ?? [])], "$folder/page.php", 100);
 array_map('unlink', glob("$folder/*"));
 rmdir($folder);

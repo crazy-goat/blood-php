@@ -28,6 +28,8 @@ SAME(ZEND_INTERNAL_CLASS, 1);
 SAME(MODULE_TEMPORARY, 2);
 SAME(offsetof(zend_module_entry, type), 140);
 SAME(ZEND_COMPILE_PRELOAD, 32768);
+SAME(ZEND_COMPILE_IGNORE_OBSERVER, 262144);
+SAME(CONST_OWNED, 8);
 SAME(sizeof(((zend_compiler_globals *) 0)->compiler_options), 4);
 SAME(sizeof(zend_module_entry), 168);
 SAME(offsetof(zend_module_entry, size), 0);

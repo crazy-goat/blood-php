@@ -5,6 +5,7 @@
 ### Fixed
 
 - PHP with opcache does not stop with a segmentation fault if a class in PHP code inherits a constant from `c.constant_of` through a different class or interface in PHP code. Version 0.3.0 has this defect.
+- A constant of an anonymous class can read a constant from `c.constant_of`, also with ZTS and in code that runs after the end of the request.
 
 ## [0.3.0] - 2026-12-31
 
