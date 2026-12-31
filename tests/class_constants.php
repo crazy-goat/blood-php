@@ -45,5 +45,8 @@ file_put_contents("$folder/page.php", <<<'PHP'
     echo $got === [Level::Low, Level::High, Level::Low, PHP_INT_MAX, Level::High, Level::High, 1] ? "ok\n" : 'wrong: ' . var_export($got, true);
     PHP);
 $server(['-d', 'zend_extension=opcache', '-d', 'opcache.enable=1', '-d', 'opcache.file_update_protection=0'], "$folder/page.php", 100);
+// The same classes, in the cache from the start.
+file_put_contents("$folder/preload.php", '<?php foreach (["Kid", "GrandKid", "More", "Last", "Leveled"] as $name) require_once __DIR__ . "/$name.php";');
+$server(['-d', 'zend_extension=opcache', '-d', 'opcache.enable=1', '-d', "opcache.preload=$folder/preload.php", ...($user ?? [])], "$folder/page.php", 100);
 array_map('unlink', glob("$folder/*"));
 rmdir($folder);

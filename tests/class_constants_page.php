@@ -33,21 +33,20 @@ for ($i = 0; $i < 3; $i++) {
 }
 $made = eval('return new class extends \Types\Labeled {};');
 check('anonymous class', $made::DEFAULT_LEVEL, Level::Low);
-// PHP does not tell the extension about an anonymous class, and it finds X before the inherited constant.
-if (!PHP_ZTS) {
-    $made = eval('return new class extends \Types\Labeled implements \Types\HasLevel { const X = self::DEFAULT_LEVEL; const Y = self::LEVEL; };');
-    check('constants of an anonymous class', [$made::X, $made::Y], [Level::Low, Level::High]);
-    // PHP closes this stream after the end of the request in the extension. Not in the CLI, because no request
-    // comes after it there (issue 117).
-    class LateStream {
-        public $context;
-        function stream_open() { return true; }
-        function stream_close() { new class extends Labeled { const X = self::DEFAULT_LEVEL; }; }
-    }
-    stream_wrapper_register('late', 'LateStream');
-    if (PHP_SAPI === 'cli-server') $GLOBALS['late'] = fopen('late://x', 'r');
-    check('the parent after it', [Labeled::DEFAULT_LEVEL, HasLevel::LEVEL], [Level::Low, Level::High]);
+// PHP finds X before the inherited constant.
+$made = eval('return new class extends \Types\Labeled implements \Types\HasLevel { const X = self::DEFAULT_LEVEL; const Y = self::LEVEL; };');
+check('constants of an anonymous class', [$made::X, $made::Y], [Level::Low, Level::High]);
+$made = new class extends Kid { const X = self::DEFAULT_LEVEL; };
+check('anonymous child of a child', [$made::X, $made::DEFAULT_LEVEL], [Level::Low, Level::Low]);
+// PHP closes this stream after the end of the request in the extension.
+class LateStream {
+    public $context;
+    function stream_open() { return true; }
+    function stream_close() { new class extends Labeled { const X = self::DEFAULT_LEVEL; }; }
 }
+stream_wrapper_register('late', 'LateStream');
+$GLOBALS['late'] = fopen('late://x', 'r');
+check('the parent after it', [Labeled::DEFAULT_LEVEL, HasLevel::LEVEL], [Level::Low, Level::High]);
 $name = 'Eval' . random_int(0, PHP_INT_MAX);
 eval("class $name extends Kid implements Types\HasLevel {}");
 check('eval', [constant("$name::DEFAULT_LEVEL"), constant("$name::LEVEL")], [Level::Low, Level::High]);

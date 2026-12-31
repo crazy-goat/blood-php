@@ -59,6 +59,8 @@ const TYPE_MASK: u64 = 8
 const TYPE_LIST_BIT: u32 = 4194304u32
 /// zend_class_constant.value.u2, which has the access flags.
 const CONSTANT_INFO_FLAGS: u64 = 12
+/// CONST_OWNED, on a copy that PHP made for a child class: PHP releases the value and the attributes with the class.
+const CONSTANT_OWNED: u32 = 8u32
 const CONSTANT_INFO_CLASS: u64 = 32
 const CLASS_FLAGS: u64 = 28
 const FUNC_NAME: u64 = 8
@@ -197,7 +199,9 @@ const E_CORE_WARNING: i32 = 32
 /// Before the zend_function_entry table: for a class, its Property records, their number and their
 /// Default records, and the position of the class. For the module, its Class records and their number, then its Constant records
 /// and their number.
-const HEADER_SIZE: u64 = 144
+const HEADER_SIZE: u64 = 152
+/// Only in the header of the module: the function that `compile_entry` replaced.
+const HEADER_COMPILE: u64 = 144
 /// Only in the header of the module: 0 without `Class.constant_of`, else 1, and then the function that `guard_cache` replaced.
 const HEADER_CACHE: u64 = 136
 /// The number of the functions, and the address of a `known_table`.
@@ -205,7 +209,7 @@ const HEADER_FUNCTIONS: u64 = 120
 const HEADER_KNOWN: u64 = 128
 /// The place of the class from `Module.place`.
 const HEADER_PLACE: u64 = 112
-/// Only in the header of the module, NTS: the constants from `later_constants`, or 0.
+/// Only in the header of the module: 1 if the next request must call `share_classes`.
 const HEADER_LATER: u64 = 104
 /// Only in the header of the module: "alias|name" for each class alias, with "|" between them.
 const HEADER_ALIASES: u64 = 96
@@ -331,6 +335,8 @@ const ACC_HAS_AST_CONSTANTS: u32 = 16777216u32
 const ACC_IMMUTABLE: u32 = 128u32
 /// PHP runs the file in opcache.preload.
 const COMPILE_PRELOAD: u32 = 32768u32
+/// ZEND_COMPILE_IGNORE_OBSERVER: opcache compiles a file for its cache.
+const COMPILE_IGNORE_OBSERVER: u32 = 262144u32
 const MODULE_TYPE: u64 = 140
 /// `dl` loaded the module.
 const MODULE_TEMPORARY: u8 = 2u8
@@ -518,6 +524,13 @@ pub extern service Runtime {
     /// The variable with the function that puts a class into the cache of opcache, or 0.
     @c_symbol("zend_inheritance_cache_add")
     fn cache_function() -> std.ffi.Ptr<u8>;
+    /// False with USE_ZEND_ALLOC=0.
+    fn has_own_memory() -> bool = "is_zend_mm";
+    /// The variable with the function that compiles a file.
+    @c_symbol("zend_compile_file")
+    fn compile_function() -> std.ffi.Ptr<u8>;
+    @c_symbol("php_ext_compile")
+    fn compile() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, i32) -> Option<std.ffi.Ptr<u8>>>;
     @c_symbol("php_ext_cache_class")
     fn cache_class() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> Option<std.ffi.Ptr<u8>>>;
     /// A place for an address that is different in each request and each thread.
@@ -539,6 +552,7 @@ extern service Pointers {
     @indirect fn has_property(function: u64, object: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, mode: i32, cache: Option<std.ffi.Ptr<u8>>) -> i32;
     /// Address of the zval of a property for a change, or 0 if PHP must read and write it in a different way.
     @indirect fn property(function: u64, object: std.ffi.Ptr<u8>, name: std.ffi.Ptr<u8>, access: i32, cache: Option<std.ffi.Ptr<u8>>) -> Option<std.ffi.Ptr<u8>>;
+    @indirect fn compile(function: u64, file: std.ffi.Ptr<u8>, kind: i32) -> Option<std.ffi.Ptr<u8>>;
     /// Gives the class in the cache of opcache, or 0.
     @indirect fn cache(function: u64, class: std.ffi.Ptr<u8>, proto: Option<std.ffi.Ptr<u8>>, parent: Option<std.ffi.Ptr<u8>>, others: Option<std.ffi.Ptr<u8>>, dependencies: Option<std.ffi.Ptr<u8>>) -> Option<std.ffi.Ptr<u8>>;
 }
@@ -1783,7 +1797,11 @@ fn register_entry(number: i32) -> i32 {
             if later {
                 Runtime.on_class(Runtime.class_linked())
                 set_u64(header, HEADER_CACHE, 1)
-                if !ZTS { set_u64(header, HEADER_LATER, later_constants(get_u64(header, 0), get_u64(header, HEADER_COUNT))) }
+                set_u64(header, HEADER_LATER, 1)
+                // opcache starts after all extensions and calls the function that it finds here.
+                let variable = Runtime.compile_function().raw()
+                set_u64(header, HEADER_COMPILE, get_u64(variable, 0))
+                set_u64(variable, 0, Runtime.compile().raw())
             }
             if !register_class_aliases(c_text(get_u64(header, HEADER_ALIASES))) { return 2 }
             for i in 0..get_u64(header, HEADER_CONSTANT_COUNT) {
@@ -2055,35 +2073,75 @@ priv fn has_expression(records: u64, count: u64) -> bool needs { std.Unsafe } {
     false
 }
 
-/// Each zend_class_constant of the classes at `records` with an expression, and the address of the expression. A 0 ends the list.
-priv fn later_constants(records: u64, count: u64) -> u64 needs { Runtime, Threads, std.Unsafe } {
-    let found = Vec.new<u64>()
-    for i in 0..count {
-        let table = started_class(c_text(get_u64(records + i * CLASS_RECORD_SIZE, 0))) + CLASS_CONSTANTS
-        for k in 0..get_u32(table, ARRAY_USED).to_u64() {
-            let bucket = get_u64(table, ARRAY_DATA) + k * BUCKET_SIZE
-            if get_u8(bucket, ZVAL_TYPE) != 0u8 && get_u8(get_u64(bucket, 0), ZVAL_TYPE) == IS_CONSTANT_AST { found.push(get_u64(bucket, 0)) }
-        }
+/// Sets or removes ACC_IMMUTABLE of the classes with an expression in a constant. With this flag, PHP copies such a
+/// constant for each child class, also for an anonymous one. Without it, the child has the permanent constant, and
+/// PHP writes an object of the request into it. All threads write the same value.
+priv fn share_classes(header: u64, on: bool) needs { Runtime, Threads, std.Unsafe } {
+    for i in 0..get_u64(header, HEADER_COUNT) {
+        let class = started_class(c_text(get_u64(get_u64(header, 0) + i * CLASS_RECORD_SIZE, 0)))
+        let flags = get_u32(class, CLASS_FLAGS)
+        if flags & ACC_HAS_AST_CONSTANTS != 0 { set_u32(class, CLASS_FLAGS, if on { flags | ACC_IMMUTABLE } else { flags & ~ACC_IMMUTABLE }) }
     }
-    let out = permanent((found.len() * 2 + 1) * 8)
-    for i in 0..found.len() {
-        set_u64(out, i * 16, found[i])
-        set_u64(out, i * 16 + 8, get_u64(found[i], 0))
-    }
-    out
+    set_u64(header, HEADER_LATER, if on { 0 } else { 1 })
 }
 
-/// PHP does not call `class_linked` for an anonymous class, so PHP can write an object of the request into a
-/// permanent constant. This puts the expressions back at the start and the end of each request. With ZTS, a
-/// different thread can use the constant at the same time, so there this is not possible.
-fn restore_constants(header: u64) needs { std.Unsafe } {
-    let at = get_u64(header, HEADER_LATER)
-    if at == 0 { return }
-    while get_u64(at, 0) != 0 {
-        set_u64(get_u64(at, 0), 0, get_u64(at, 8))
-        set_u32(get_u64(at, 0), ZVAL_TYPE, IS_CONSTANT_AST.to_u32())
-        at += 16
+/// If PHP made this copy, gives true and removes CONST_OWNED. With the flag, PHP releases the object in the constant
+/// after it freed all objects, and it releases the permanent attributes.
+priv fn disown(constant: u64) -> bool needs { std.Unsafe } {
+    let flags = get_u32(constant, CONSTANT_INFO_FLAGS)
+    set_u32(constant, CONSTANT_INFO_FLAGS, flags & ~CONSTANT_OWNED)
+    flags & CONSTANT_OWNED != 0
+}
+
+/// Runs at the end of a request. PHP does not call `class_linked` for an anonymous class, so this looks for the
+/// copies in all classes in PHP code. With its own memory manager, PHP does not release the classes one by one.
+fn disown_constants(header: u64) needs { Runtime, Threads, std.Unsafe } {
+    if get_u64(header, HEADER_COMPILE) == 0 || Runtime.has_own_memory() { return }
+    let classes = get_u64(compiler_globals(), GLOBALS_CLASSES)
+    let i = get_u32(classes, ARRAY_USED).to_u64()
+    while i > 0 {
+        i -= 1
+        let bucket = get_u64(classes, ARRAY_DATA) + i * BUCKET_SIZE
+        if get_u8(bucket, ZVAL_TYPE) == 0u8 { continue }
+        let class = get_u64(bucket, 0)
+        // The classes of PHP and the extensions are at the start.
+        if get_u8(class, 0) == INTERNAL_CLASS { return }
+        if get_u32(class, CLASS_FLAGS) & (ACC_HAS_AST_CONSTANTS | ACC_IMMUTABLE) != ACC_HAS_AST_CONSTANTS { continue }
+        let table = class + CLASS_CONSTANTS
+        for k in 0..get_u32(table, ARRAY_USED).to_u64() {
+            let at = get_u64(table, ARRAY_DATA) + k * BUCKET_SIZE
+            if get_u8(at, ZVAL_TYPE) != 0u8 && get_u8(get_u64(get_u64(at, 0), CONSTANT_INFO_CLASS), 0) == INTERNAL_CLASS { let _ = disown(get_u64(at, 0)) }
+        }
     }
+}
+
+/// Runs at the start of a request.
+fn prepare_classes(header: u64) needs { Runtime, Threads, std.Unsafe } {
+    if get_u64(header, HEADER_LATER) == 1 { share_classes(header, true) }
+    guard_cache(header)
+}
+
+/// PHP calls this to compile a file. opcache puts the new classes into its cache after this. It keeps the address of
+/// a copy that PHP made in the memory of the request, so this puts the address of the permanent constant back.
+/// opcache.preload connects classes later and calls no function of this extension, so PHP must not make copies then.
+@c_fn("php_ext_compile")
+fn compile_entry(file: std.ffi.Ptr<u8>, kind: i32) -> Option<std.ffi.Ptr<u8>> {
+    provide { std.Unsafe } { provide { Runtime, Threads, Pointers } {
+        let header = own_header()
+        if header == 0 { return .None }
+        let options = get_u32(compiler_globals(), GLOBALS_COMPILER_OPTIONS)
+        if options & COMPILE_PRELOAD != 0 && get_u64(header, HEADER_LATER) == 0 { share_classes(header, false) }
+        let classes = get_u64(compiler_globals(), GLOBALS_CLASSES)
+        let first = get_u32(classes, ARRAY_USED).to_u64()
+        let code = Pointers.compile(get_u64(header, HEADER_COMPILE), file, kind)
+        if options & COMPILE_IGNORE_OBSERVER != 0 {
+            for i in first..get_u32(classes, ARRAY_USED).to_u64() {
+                let bucket = get_u64(classes, ARRAY_DATA) + i * BUCKET_SIZE
+                if get_u8(bucket, ZVAL_TYPE) != 0u8 { use_permanent_constants(get_u64(bucket, 0)) }
+            }
+        }
+        code
+    } }
 }
 
 /// PHP calls this for each class in PHP code when the class is complete, but not for an anonymous class. Without opcache, the class has the same
@@ -2103,6 +2161,8 @@ fn class_linked_entry(class: std.ffi.Ptr<u8>, _name: std.ffi.Ptr<u8>) {
             if get_u8(bucket, ZVAL_TYPE) == 0u8 { continue }
             let constant = get_u64(bucket, 0)
             if get_u8(constant, ZVAL_TYPE) != IS_CONSTANT_AST || get_u8(get_u64(constant, CONSTANT_INFO_CLASS), 0) != INTERNAL_CLASS { continue }
+            // PHP already made a copy.
+            if disown(constant) { continue }
             // PHP frees the memory at the end of the request.
             let copy = Runtime.emalloc(std.ffi.CSize.from_u64(CONSTANT_INFO_SIZE)).raw()
             for at in 0..CONSTANT_INFO_SIZE / 8 { set_u64(copy, at * 8, get_u64(constant, at * 8)) }
@@ -2112,12 +2172,12 @@ fn class_linked_entry(class: std.ffi.Ptr<u8>, _name: std.ffi.Ptr<u8>) {
 }
 
 /// Puts `cache_class_entry` before the function of opcache. opcache sets its function after all extensions started,
-/// so this runs at the start of a request. Threads can run this at the same time: the address comes before the
-/// field, so that a thread never finds the function of this extension there and keeps it as the replaced one.
-fn guard_cache(header: u64) needs { Runtime, std.Unsafe } {
+/// so this runs at the start of a request. Threads can run this at the same time, so a thread can find the
+/// function of this extension there.
+priv fn guard_cache(header: u64) needs { Runtime, std.Unsafe } {
     let variable = Runtime.cache_function().raw()
     let function = get_u64(variable, 0)
-    if get_u64(header, HEADER_CACHE) != 1 || function == 0 { return }
+    if get_u64(header, HEADER_CACHE) != 1 || function == 0 || function == Runtime.cache_class().raw() { return }
     set_u64(header, HEADER_CACHE, function)
     set_u64(variable, 0, Runtime.cache_class().raw())
 }
@@ -2129,35 +2189,39 @@ fn guard_cache(header: u64) needs { Runtime, std.Unsafe } {
 @c_fn("php_ext_cache_class")
 fn cache_class_entry(class: std.ffi.Ptr<u8>, proto: Option<std.ffi.Ptr<u8>>, parent: Option<std.ffi.Ptr<u8>>, others: Option<std.ffi.Ptr<u8>>, dependencies: Option<std.ffi.Ptr<u8>>) -> Option<std.ffi.Ptr<u8>> {
     provide { std.Unsafe } { provide { Runtime, Pointers } {
-        let table = class.raw() + CLASS_CONSTANTS
-        for i in 0..get_u32(table, ARRAY_USED).to_u64() {
-            let bucket = get_u64(table, ARRAY_DATA) + i * BUCKET_SIZE
-            if get_u8(bucket, ZVAL_TYPE) == 0u8 { continue }
-            let constant = get_u64(bucket, 0)
-            let owner = get_u64(constant, CONSTANT_INFO_CLASS)
-            if get_u8(constant, ZVAL_TYPE) != IS_CONSTANT_AST || get_u8(owner, 0) != INTERNAL_CLASS { continue }
-            if Runtime.find(std.ffi.Ptr.from_raw<u8>(owner + CLASS_CONSTANTS), std.ffi.Ptr.from_raw<u8>(get_u64(bucket, BUCKET_STRING))) is .Some(found) {
-                set_u64(bucket, 0, get_u64(found.raw(), 0))
-            }
-        }
-        let function = replaced_cache_function()
+        use_permanent_constants(class.raw())
+        let header = own_header()
+        let function = if header == 0 { 0 } else { get_u64(header, HEADER_CACHE) }
         // Without the function, PHP uses the class only for this request.
-        if function == 0 { return .None }
+        if function < 2 { return .None }
         Pointers.cache(function, class, proto, parent, others, dependencies)
     } }
 }
 
-/// The function from `guard_cache`, or 0. PHP gives no module to `cache_class_entry`, but only the module of this
-/// extension has its request function.
-priv fn replaced_cache_function() -> u64 needs { Runtime, std.Unsafe } {
+/// Gives the class in PHP code the permanent constants of its internal parents, in place of copies.
+priv fn use_permanent_constants(class: u64) needs { Runtime, std.Unsafe } {
+    let table = class + CLASS_CONSTANTS
+    for i in 0..get_u32(table, ARRAY_USED).to_u64() {
+        let bucket = get_u64(table, ARRAY_DATA) + i * BUCKET_SIZE
+        if get_u8(bucket, ZVAL_TYPE) == 0u8 { continue }
+        let constant = get_u64(bucket, 0)
+        let owner = get_u64(constant, CONSTANT_INFO_CLASS)
+        if get_u8(constant, ZVAL_TYPE) != IS_CONSTANT_AST || get_u8(owner, 0) != INTERNAL_CLASS { continue }
+        if Runtime.find(std.ffi.Ptr.from_raw<u8>(owner + CLASS_CONSTANTS), std.ffi.Ptr.from_raw<u8>(get_u64(bucket, BUCKET_STRING))) is .Some(found) {
+            set_u64(bucket, 0, get_u64(found.raw(), 0))
+        }
+    }
+}
+
+/// The header of the module of this extension, or 0 after PHP removed the module. PHP gives no module to some
+/// functions, but only this module has the request function of this extension.
+priv fn own_header() -> u64 needs { Runtime, std.Unsafe } {
     let modules = Runtime.module_registry().raw()
     for i in 0..get_u32(modules, ARRAY_USED).to_u64() {
         let bucket = get_u64(modules, ARRAY_DATA) + i * BUCKET_SIZE
         if get_u8(bucket, ZVAL_TYPE) == 0u8 { continue }
         let module = get_u64(bucket, 0)
-        if get_u64(module, MODULE_REQUEST_START) != Runtime.request_start().raw() { continue }
-        let function = get_u64(get_u64(module, MODULE_FUNCTIONS) - HEADER_SIZE, HEADER_CACHE)
-        return if function == 1 { 0 } else { function }
+        if get_u64(module, MODULE_REQUEST_START) == Runtime.request_start().raw() { return get_u64(module, MODULE_FUNCTIONS) - HEADER_SIZE }
     }
     0
 }

@@ -3,5 +3,5 @@
 Package {
     name: "php"
     caps: []
-    ffi: .Some { value: Ffi { symbols: ["@indirect", "php_ext_*", "calloc", "memcpy", "_emalloc", "_efree", "_call_user_function_impl", "zend_*", "_zend_new_array", "_zend_hash_init", "add_assoc_zval_ex", "zval_ptr_dtor", "instanceof_function_slow", "free", "display_ini_entries", "php_error_docref", "php_output_write", "php_output_get_level", "php_info_print_table_*", "object_init_ex", "object_properties_init", "std_object_handlers", "module_registry", "executor_globals", "executor_globals_offset", "compiler_globals", "compiler_globals_offset", "tsrm_get_ls_cache", "blood_last_trap_code", "blood_last_trap_msg", "zval_update_constant_ex"] } }
+    ffi: .Some { value: Ffi { symbols: ["@indirect", "php_ext_*", "calloc", "memcpy", "_emalloc", "_efree", "_call_user_function_impl", "zend_*", "_zend_new_array", "_zend_hash_init", "add_assoc_zval_ex", "zval_ptr_dtor", "instanceof_function_slow", "free", "is_zend_mm", "display_ini_entries", "php_error_docref", "php_output_write", "php_output_get_level", "php_info_print_table_*", "object_init_ex", "object_properties_init", "std_object_handlers", "module_registry", "executor_globals", "executor_globals_offset", "compiler_globals", "compiler_globals_offset", "tsrm_get_ls_cache", "blood_last_trap_code", "blood_last_trap_msg", "zval_update_constant_ex"] } }
 }
