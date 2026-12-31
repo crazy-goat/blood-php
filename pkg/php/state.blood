@@ -96,6 +96,7 @@ fn request_start_entry(_type: i32, number: i32) -> i32 {
         let module = module_with_number(number)
         // After the end of the last request, PHP code can still run, such as `stream_close` of a stream wrapper.
         restore_constants(get_u64(module, MODULE_FUNCTIONS) - HEADER_SIZE)
+        guard_cache(get_u64(module, MODULE_FUNCTIONS) - HEADER_SIZE)
         set_u64(module_state(module), 0, 0)
         lose_shared(module, 0)
         run_request_hook(module, HOOK_REQUEST_START, "on_request_start")

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- PHP with opcache does not stop with a segmentation fault if a class in PHP code inherits a constant from `c.constant_of` through a different class or interface in PHP code. Version 0.3.0 has this defect.
+
 ## [0.3.0] - 2026-12-31
 
 ### When you upgrade
