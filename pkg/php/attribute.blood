@@ -283,6 +283,10 @@ fn add_class_attributes(record: u64, class: u64) needs { Runtime, Pointers, std.
             let constant = entry_of(class + CLASS_CONSTANTS, property_name(at))
             set_u32(constant, CONSTANT_INFO_FLAGS, get_u32(constant, CONSTANT_INFO_FLAGS) | get_u32(at, CLASS_CONSTANT_ACCESS) & ACC_DEPRECATED)
             add_attributes(get_u64(at, CLASS_CONSTANT_ATTRIBUTES), constant + CONSTANT_INFO_ATTRIBUTES)
+            // With ACC_IMMUTABLE, a child class has a copy of the constant, and PHP releases the attributes with the
+            // child class. PHP does not release an immutable array.
+            let list = get_u64(constant, CONSTANT_INFO_ATTRIBUTES)
+            if list != 0 { set_u32(list, 4, get_u32(list, 4) | GC_IMMUTABLE) }
         }
     }
     // With this, PHP checks the targets when it compiles PHP code.

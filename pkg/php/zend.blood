@@ -524,8 +524,6 @@ pub extern service Runtime {
     /// The variable with the function that puts a class into the cache of opcache, or 0.
     @c_symbol("zend_inheritance_cache_add")
     fn cache_function() -> std.ffi.Ptr<u8>;
-    /// False with USE_ZEND_ALLOC=0.
-    fn has_own_memory() -> bool = "is_zend_mm";
     /// The variable with the function that compiles a file.
     @c_symbol("zend_compile_file")
     fn compile_function() -> std.ffi.Ptr<u8>;
@@ -2085,34 +2083,12 @@ priv fn share_classes(header: u64, on: bool) needs { Runtime, Threads, std.Unsaf
     set_u64(header, HEADER_LATER, if on { 0 } else { 1 })
 }
 
-/// If PHP made this copy, gives true and removes CONST_OWNED. With the flag, PHP releases the object in the constant
-/// after it freed all objects, and it releases the permanent attributes.
+/// If PHP made this copy, gives true and removes CONST_OWNED. A child class
+/// has the same copy as its parent, and PHP releases the value for each class with such a copy.
 priv fn disown(constant: u64) -> bool needs { std.Unsafe } {
     let flags = get_u32(constant, CONSTANT_INFO_FLAGS)
     set_u32(constant, CONSTANT_INFO_FLAGS, flags & ~CONSTANT_OWNED)
     flags & CONSTANT_OWNED != 0
-}
-
-/// Runs at the end of a request. PHP does not call `class_linked` for an anonymous class, so this looks for the
-/// copies in all classes in PHP code. With its own memory manager, PHP does not release the classes one by one.
-fn disown_constants(header: u64) needs { Runtime, Threads, std.Unsafe } {
-    if get_u64(header, HEADER_COMPILE) == 0 || Runtime.has_own_memory() { return }
-    let classes = get_u64(compiler_globals(), GLOBALS_CLASSES)
-    let i = get_u32(classes, ARRAY_USED).to_u64()
-    while i > 0 {
-        i -= 1
-        let bucket = get_u64(classes, ARRAY_DATA) + i * BUCKET_SIZE
-        if get_u8(bucket, ZVAL_TYPE) == 0u8 { continue }
-        let class = get_u64(bucket, 0)
-        // The classes of PHP and the extensions are at the start.
-        if get_u8(class, 0) == INTERNAL_CLASS { return }
-        if get_u32(class, CLASS_FLAGS) & (ACC_HAS_AST_CONSTANTS | ACC_IMMUTABLE) != ACC_HAS_AST_CONSTANTS { continue }
-        let table = class + CLASS_CONSTANTS
-        for k in 0..get_u32(table, ARRAY_USED).to_u64() {
-            let at = get_u64(table, ARRAY_DATA) + k * BUCKET_SIZE
-            if get_u8(at, ZVAL_TYPE) != 0u8 && get_u8(get_u64(get_u64(at, 0), CONSTANT_INFO_CLASS), 0) == INTERNAL_CLASS { let _ = disown(get_u64(at, 0)) }
-        }
-    }
 }
 
 /// Runs at the start of a request.

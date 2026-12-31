@@ -33,6 +33,10 @@ for ($i = 0; $i < 3; $i++) {
 }
 $made = eval('return new class extends \Types\Labeled {};');
 check('anonymous class', $made::DEFAULT_LEVEL, Level::Low);
+// Many classes, because PHP releases the attributes of the constant with each class.
+for ($i = 0; $i < 5; $i++) $many[] = eval('return new class extends \Types\Labeled { const X = self::DEFAULT_LEVEL; };');
+check('many anonymous classes', $many[4]::X, Level::Low);
+check('attribute', (new ReflectionClassConstant($many[4], 'DEFAULT_LEVEL'))->getAttributes()[0]->getArguments(), [1]);
 // PHP finds X before the inherited constant.
 $made = eval('return new class extends \Types\Labeled implements \Types\HasLevel { const X = self::DEFAULT_LEVEL; const Y = self::LEVEL; };');
 check('constants of an anonymous class', [$made::X, $made::Y], [Level::Low, Level::High]);
@@ -42,7 +46,7 @@ check('anonymous child of a child', [$made::X, $made::DEFAULT_LEVEL], [Level::Lo
 class LateStream {
     public $context;
     function stream_open() { return true; }
-    function stream_close() { new class extends Labeled { const X = self::DEFAULT_LEVEL; }; }
+    function stream_close() { for ($i = 0; $i < 3; $i++) eval('new class extends Types\Labeled { const X = self::DEFAULT_LEVEL; };'); }
 }
 stream_wrapper_register('late', 'LateStream');
 $GLOBALS['late'] = fopen('late://x', 'r');

@@ -20,6 +20,10 @@ $server = function (array $flags, string $page = __DIR__ . '/class_constants_pag
 };
 
 $server(['-d', 'opcache.enable=0']);
+// With the memory manager of the system, PHP releases each class at the end of a request.
+putenv('USE_ZEND_ALLOC=0');
+$server(['-d', 'opcache.enable=0']);
+putenv('USE_ZEND_ALLOC');
 if ($defect) exit;
 $server(['-d', 'zend_extension=opcache', '-d', 'opcache.enable=1', '-d', 'opcache.file_update_protection=0']);
 if (function_exists('posix_getuid') && posix_getuid() === 0) $user = ['-d', 'opcache.preload_user=root'];
