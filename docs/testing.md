@@ -39,7 +39,7 @@ python3 tests/fpm/run.py /path/to/php-fpm out/long load-opcache 2000000
 
 The last number is the number of requests. The test first sends a quarter of this number to warm up.
 
-On 31 December 2026, before version 0.3.0, this test passed with opcache on Linux x86-64 with PHP 8.2 NTS, 8.4 NTS and 8.6 ZTS. Each run had 625,000 requests and 4 workers. No answer was wrong, no worker stopped, and the memory of a worker grew by 64 KB at most. Version 0.2.0 passed the same test.
+On 31 December 2026, before version 0.3.1, this test passed with opcache on Linux x86-64 with PHP 8.2 NTS, 8.4 NTS and 8.6 ZTS. Each run had 625,000 requests and 4 workers. No answer was wrong, no worker stopped, and the memory of a worker grew by 64 KB at most. Versions 0.2.0 and 0.3.0 passed the same test.
 
 ## A test for wrong memory access
 
@@ -52,7 +52,7 @@ USE_ZEND_ALLOC=0 ZEND_DONT_UNLOAD_MODULES=1 PHP_FLAGS="-d pcre.jit=0" OUT=out EX
 
 PHP does not use its own memory manager in this test. So the checks of `memory_limit` and of the process memory fail, and a test stops there. Remove `exit(1)` from a copy of the test to run all of it, and look only at the errors of valgrind.
 
-On 31 December 2026, before version 0.3.0, valgrind found no error in the 35 tests of `types` with PHP 8.4 NTS on Linux x86-64. This run had no JIT compiler and no opcache.
+On 31 December 2026, before version 0.3.1, valgrind found no error in the 35 tests of `types` with PHP 8.4 NTS on Linux x86-64. This run had no JIT compiler and no opcache.
 
 ## What the tests compare
 
