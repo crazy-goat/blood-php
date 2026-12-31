@@ -8,6 +8,7 @@
 | `tests/matrix.sh 8.3-nts` | The same for one version |
 | `tests/matrix.sh 8.4-nts-alpine` | The same on Alpine Linux (musl) |
 | `tests/matrix.sh 8.4-zts` | The same with ZTS. It also runs the tests with threads. |
+| `python3 tests/docs.py` | Builds and calls the examples of the documentation. The CI runs it with PHP 8.3 and 8.6. |
 | `tools/abi/generate.sh --check` | Compares the version files with the header files of PHP. It needs Docker. |
 
 In a new clone, `blood lint` and `blood test` need the file `pkg/php/php_version.blood`. `pkg/php/build.sh` makes it.
@@ -72,4 +73,4 @@ On 29 December 2026, valgrind found no error in the tests of `types` with PHP 8.
 - `signatures` and `parameters` compare Blood with the same functions in PHP: types, conversions, references and errors.
 - `money`, `search`, `hello` and `hello_world` test the [examples](examples.md).
 - `arrays`, `classes` and `levenshtein` compare Blood with plain PHP code, also with random data.
-- The PHP-FPM tests send many requests. They also stop calls in the middle, with a memory limit, a time limit, `exit` and a trap.
+- The PHP-FPM tests send many requests. They also stop calls in the middle, with a memory limit, a time limit, `exit` and a trap. `tests/matrix.sh` runs them with the official PHP-FPM image of each version. This image is NTS for PHP 8.2 to 8.5 and ZTS for PHP 8.6.
