@@ -14,6 +14,7 @@ Start with [Your first extension](first-extension.md).
 | [Resources](resources.md) | Resource types with a Blood value, for functions as in an old extension |
 | [Streams](streams.md) | Your own protocol, such as `demo://`, for `fopen` and `include`, and stream filters |
 | [Operators, comparison and casts](operators.md) | `+`, `==`, `(int)` and similar for your objects |
+| [Elements and foreach](elements.md) | `$object[$key]` and `foreach` for your objects |
 | [Objects](objects.md) | Properties, methods, new objects, class types |
 | [Inheritance and interfaces](inheritance.md) | Parent classes, `Countable`, `ArrayAccess`, iterators, your own interfaces |
 | [Enums](enums.md) | Cases, values, methods, cases as arguments and results |

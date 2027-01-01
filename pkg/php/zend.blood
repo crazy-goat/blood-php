@@ -145,6 +145,8 @@ const ACC_READONLY_CLASS: u32 = 65536u32
 /// BP_VAR_R and BP_VAR_W.
 const FOR_READ: i32 = 0
 const FOR_WRITE: i32 = 1
+/// BP_VAR_IS: for `isset` and `??`.
+const FOR_ISSET: i32 = 3
 const ACC_INTERFACE: u32 = 1u32
 const ACC_TRAIT: u32 = 2u32
 const ACC_ALLOW_DYNAMIC: u32 = 32768u32
@@ -262,7 +264,7 @@ const CLASS_RECORD_CASES: u64 = 88
 const CLASS_RECORD_CASE_COUNT: u64 = 96
 /// Bits such as NATIVE.
 const CLASS_RECORD_NATIVE: u64 = 104
-/// Addresses of the zend_object_handlers, and of the three functions from handler_functions, or 0.
+/// Addresses of the zend_object_handlers, and of the functions from handler_functions, or 0.
 const CLASS_RECORD_HANDLERS: u64 = 112
 const CLASS_RECORD_CALLS: u64 = 120
 /// ZEND_INTERNAL_CLASS
@@ -505,6 +507,39 @@ pub extern service Runtime {
     fn cast() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.MutPtr<u8>, i32) -> i32>;
     fn compare_objects(left: std.ffi.Ptr<u8>, right: std.ffi.Ptr<u8>) -> i32 = "zend_std_compare_objects";
     fn cast_object(object: std.ffi.Ptr<u8>, result: std.ffi.MutPtr<u8>, code: i32) -> i32 = "zend_std_cast_object_tostring";
+    @c_symbol("php_ext_read_element")
+    fn read_element() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>, i32, std.ffi.MutPtr<u8>) -> Option<std.ffi.Ptr<u8>>>;
+    @c_symbol("php_ext_write_element")
+    fn write_element() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, Option<std.ffi.Ptr<u8>>, std.ffi.Ptr<u8>) -> ()>;
+    @c_symbol("php_ext_has_element")
+    fn has_element() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>, i32) -> i32>;
+    @c_symbol("php_ext_unset_element")
+    fn unset_element() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>) -> ()>;
+    /// These four call the methods of ArrayAccess.
+    fn read_by_method(object: std.ffi.Ptr<u8>, key: Option<std.ffi.Ptr<u8>>, kind: i32, space: std.ffi.MutPtr<u8>) -> Option<std.ffi.Ptr<u8>> = "zend_std_read_dimension";
+    fn write_by_method(object: std.ffi.Ptr<u8>, key: Option<std.ffi.Ptr<u8>>, value: std.ffi.Ptr<u8>) = "zend_std_write_dimension";
+    fn has_by_method(object: std.ffi.Ptr<u8>, key: std.ffi.Ptr<u8>, empty: i32) -> i32 = "zend_std_has_dimension";
+    fn unset_by_method(object: std.ffi.Ptr<u8>, key: std.ffi.Ptr<u8>) = "zend_std_unset_dimension";
+    fn is_true(mut value: Zval) -> bool = "zend_is_true";
+    @c_symbol("php_ext_new_iterator")
+    fn new_iterator() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.Ptr<u8>, i32) -> Option<std.ffi.Ptr<u8>>>;
+    @c_symbol("php_ext_iterator_end")
+    fn iterator_end() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>;
+    @c_symbol("php_ext_iterator_valid")
+    fn iterator_valid() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> i32>;
+    @c_symbol("php_ext_iterator_value")
+    fn iterator_value() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8>>;
+    @c_symbol("php_ext_iterator_key")
+    fn iterator_key() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.MutPtr<u8>) -> ()>;
+    @c_symbol("php_ext_iterator_next")
+    fn iterator_next() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>;
+    @c_symbol("php_ext_iterator_rewind")
+    fn iterator_rewind() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>) -> ()>;
+    @c_symbol("php_ext_iterator_values")
+    fn iterator_values() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.MutPtr<u8>, std.ffi.MutPtr<u8>) -> Option<std.ffi.Ptr<u8>>>;
+    fn start_iterator(iterator: std.ffi.Ptr<u8>) = "zend_iterator_init";
+    /// Makes an InternalIterator with the iterator of the class of the running method.
+    fn wrap_iterator(out: std.ffi.MutPtr<u8>, mut object: Zval) -> i32 = "zend_create_internal_iterator_zval";
     /// With `.None`, the running PHP code goes to its `catch` for the current exception.
     fn throw_again(exception: Option<std.ffi.Ptr<u8>>) = "zend_throw_exception_internal";
 
@@ -1986,7 +2021,7 @@ priv fn abstract_statics(table: u64) -> Vec<str> needs { Runtime, std.Unsafe } {
 }
 
 /// The zend_function of a method, or 0. The name is in lowercase.
-priv fn method_of(class: u64, name: str) -> u64 needs { Runtime, std.Unsafe } {
+fn method_of(class: u64, name: str) -> u64 needs { Runtime, std.Unsafe } {
     if class == 0 { return 0 }
     let key = with_nul(name)
     if Runtime.find_string(std.ffi.Ptr.from_raw<u8>(class + CLASS_METHODS), key.view_of(), std.ffi.CSize.from_u64(name.len())) is .Some(found) { get_u64(found.raw(), 0) } else { 0 }

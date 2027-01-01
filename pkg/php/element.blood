@@ -1,0 +1,378 @@
+namespace php
+
+// What `$object[$key]` and `foreach` do for the objects of a class.
+
+/// What PHP does with an element. The key can have each type. For `$$object[] = $$value`, the key is `.Null`.
+pub enum Element {
+    /// `$$object[$$key]`. Give the value, or a `.Reference`, so that `$$object[$$key][] = 1` can change it.
+    Get(Data)
+    /// `isset($$object[$$key])`, and before the `Get` for `empty` and `??`. Give a bool.
+    Has(Data)
+    /// `$$object[$$key] = $$value`. Give `.Null`.
+    Set(Data, Data)
+    /// `unset($$object[$$key])`. Give `.Null`.
+    Unset(Data)
+}
+
+/// One step of `foreach`: the key and the value of an element, or the end. `Failed` has an error for PHP: `.Error`,
+/// `.Throw` or `.Thrown`.
+pub enum Step { Entry(Data, Value), End, Failed(Value) }
+
+/// Runs `run` for `$$object[$$key]`. The class gets the interface `ArrayAccess` and its four methods, which also run
+/// `run`. If a child class has its own method, PHP calls that method.
+pub fn Class.elements(mut c: Class, run: (Ref, move Element) -> Value) needs { Php } {
+    if c.task.running {
+        if c.task.function == RUNS_ELEMENT {
+            let object = c.task.args[0].ref(0)
+            let key = take(mut c.task.args[0], 1)
+            c.task.result = .Some(run(object, if c.task.code == GETS_ELEMENT {
+                .Get(key)
+            } else if c.task.code == HAS_ELEMENT {
+                .Has(key)
+            } else if c.task.code == SETS_ELEMENT {
+                .Set(key, take(mut c.task.args[0], 2))
+            } else { .Unset(key) }))
+            return
+        }
+    } else {
+        c.add_handler(HAS_ELEMENTS, "elements")
+        c.implements("ArrayAccess")
+    }
+    c.method("offsetExists(mixed offset): bool") { this, args => run(this.object(), .Has(take(mut args, 0))) }
+    c.method("offsetGet(mixed offset): mixed") { this, args =>
+        let value = run(this.object(), .Get(take(mut args, 0)))
+        // A child class can have `offsetGet` without `&`, so this method has no `&`.
+        if value is .Reference(r) { return read_value(r) }
+        value
+    }
+    c.method("offsetSet(mixed offset, mixed value): void") { this, args => run(this.object(), .Set(take(mut args, 0), take(mut args, 1))) }
+    c.method("offsetUnset(mixed offset): void") { this, args => run(this.object(), .Unset(take(mut args, 0))) }
+}
+
+/// Runs `run` for each step of `foreach`, and for functions such as `iterator_to_array`. `position` is 0 at the start.
+/// Change it for the next step: each loop has its own one. The class gets the interface `IteratorAggregate` and the
+/// method `getIterator`. If a child class has its own `getIterator`, PHP calls that method.
+pub fn Class.iterate(mut c: Class, run: (Ref, mut i64) -> Step) needs { Php } {
+    if c.task.running {
+        if c.task.function == RUNS_STEP {
+            let position = c.task.code
+            let step = run(c.task.args[0].ref(0), mut position)
+            c.task.code = position
+            match step {
+                .Entry(key, value) => {
+                    c.task.args[0].items[0] = key
+                    c.task.result = .Some(value)
+                }
+                .End => {}
+                .Failed(value) => {
+                    c.task.args[0].items[0] = .Null
+                    c.task.result = .Some(match value {
+                        .BadArg { arg, message } => .BadArg { arg, message },
+                        .Error(message) => .Error(message),
+                        .Throw(object) => .Throw(object),
+                        .Thrown => .Thrown,
+                        _ => .Error("The value in Failed is not an error"),
+                    })
+                }
+            }
+            return
+        }
+    } else {
+        c.add_handler(HAS_STEPS, "iterate")
+        c.implements("IteratorAggregate")
+    }
+    c.method("getIterator(): \\Iterator") { this, _args =>
+        let .Some(made) = Php.iterator(this.object()) else { return .Thrown }
+        .Ref(made)
+    }
+}
+
+/// Takes the value out of the arguments, without a copy.
+priv fn take(mut args: Args, i: u64) -> Data { std.mem.replace(mut args.items[i], .Null) }
+
+priv fn read_value(r: Reference) -> Value needs { Php } {
+    match Php.read_reference(r, true) {
+        .None => .Thrown,
+        .Some(value) => match value {
+            .Null => .Null,
+            .Int(n) => .Int(n),
+            .Float(n) => .Float(n),
+            .Bool(b) => .Bool(b),
+            .Str(s) => .Str(s),
+            .Array(a) => .Array(a),
+            .Callable(f) => .Callable(f),
+            .Ref(o) => .Ref(o),
+        },
+    }
+}
+
+/// The code of a Task for RUNS_ELEMENT.
+const GETS_ELEMENT: i64 = 0
+const HAS_ELEMENT: i64 = 1
+const SETS_ELEMENT: i64 = 2
+const UNSETS_ELEMENT: i64 = 3
+
+/// Whether the class of an object has its own method in place of the one from `Class.elements` at `record`.
+priv fn has_own(class: u64, record: u64, name: str) -> bool needs { Runtime, std.Unsafe } {
+    if declares(class, record) { return false }
+    let function = method_of(class, name)
+    function != 0 && !declares(get_u64(function, FUNC_SCOPE), record)
+}
+
+/// Whether `class` is the class at `record`.
+priv fn declares(class: u64, record: u64) -> bool needs { std.Unsafe } {
+    get_u8(class, 0) == INTERNAL_CLASS && get_u64(class, CLASS_FUNCTIONS) == get_u64(record, CLASS_RECORD_FUNCTIONS)
+}
+
+/// The value at `at`, which is not a reference. 0 is no value.
+priv fn plain_zval(at: u64) -> Zval needs { std.Unsafe } {
+    if at == 0 { return NO_VALUE }
+    get_zval(if get_u8(at, ZVAL_TYPE) == IS_REFERENCE { get_u64(at, 0) + REFERENCE_VAL } else { at })
+}
+
+priv fn object_zval(object: u64) -> Zval { Zval { value: object, type_: IS_OBJECT_EX, extra: 0 } }
+
+/// Runs the code of the class. The type of the result is 0 after an exception.
+priv fn run_element(record: u64, object: u64, code: i64, key: u64, value: u64, mask: u32) -> Zval needs { Runtime, Threads, std.Unsafe } {
+    let held = keep_values(object_zval(object), plain_zval(key), plain_zval(value))
+    let made = call_handler(record, RUNS_ELEMENT, code, held, held + ZVAL_SIZE, mask)
+    drop_operands(held)
+    if has_exception() {
+        // The exception can come from a destructor, after the code gave a result.
+        Runtime.release(mut made)
+        return NO_VALUE
+    }
+    made
+}
+
+/// Gives `rv` with the value, or 0 for no value.
+@c_fn("php_ext_read_element")
+fn read_element_entry(object: std.ffi.Ptr<u8>, key: Option<std.ffi.Ptr<u8>>, kind: i32, rv: std.ffi.MutPtr<u8>) -> Option<std.ffi.Ptr<u8>> {
+    provide { Runtime, Threads, std.Unsafe } {
+        let class = get_u64(object.raw(), OBJECT_CLASS)
+        let record = record_with(class, HAS_ELEMENTS)
+        if has_own(class, record, "offsetget") || kind == FOR_ISSET && has_own(class, record, "offsetexists") { return Runtime.read_by_method(object, key, kind, rv) }
+        let at = if key is .Some(k) { k.raw() } else { 0 }
+        // The code can release the last variable with the object between the two calls.
+        let this = object_zval(object.raw())
+        add_owner(this)
+        let made = NO_VALUE
+        if kind != FOR_ISSET || run_element(record, object.raw(), HAS_ELEMENT, at, 0, MAY_BE_BOOL).type_ == IS_TRUE.to_u32() {
+            made = run_element(record, object.raw(), GETS_ELEMENT, at, 0, MAY_BE_ANY)
+        }
+        Runtime.release(mut this)
+        if has_exception() {
+            Runtime.release(mut made)
+            made = NO_VALUE
+        }
+        if made.type_ & 255u32 == IS_REFERENCE.to_u32() && (kind == FOR_READ || kind == FOR_ISSET) {
+            let value = get_zval(made.value + REFERENCE_VAL)
+            add_owner(value)
+            Runtime.release(mut made)
+            made = value
+        }
+        set_u64(rv.raw(), 0, made.value)
+        set_u32(rv.raw(), ZVAL_TYPE, made.type_)
+        if made.type_ == 0u32 { .None } else { .Some(std.ffi.Ptr.from_raw<u8>(rv.raw())) }
+    }
+}
+
+@c_fn("php_ext_write_element")
+fn write_element_entry(object: std.ffi.Ptr<u8>, key: Option<std.ffi.Ptr<u8>>, value: std.ffi.Ptr<u8>) {
+    provide { Runtime, Threads, std.Unsafe } {
+        let class = get_u64(object.raw(), OBJECT_CLASS)
+        let record = record_with(class, HAS_ELEMENTS)
+        if has_own(class, record, "offsetset") {
+            Runtime.write_by_method(object, key, value)
+            return
+        }
+        let _ = run_element(record, object.raw(), SETS_ELEMENT, if key is .Some(k) { k.raw() } else { 0 }, value.raw(), MAY_BE_NULL)
+    }
+}
+
+/// With `empty` 1, PHP asks whether the element exists and is not empty.
+@c_fn("php_ext_has_element")
+fn has_element_entry(object: std.ffi.Ptr<u8>, key: std.ffi.Ptr<u8>, empty: i32) -> i32 {
+    provide { Runtime, Threads, std.Unsafe } {
+        let class = get_u64(object.raw(), OBJECT_CLASS)
+        let record = record_with(class, HAS_ELEMENTS)
+        if has_own(class, record, "offsetexists") || empty != 0 && has_own(class, record, "offsetget") { return Runtime.has_by_method(object, key, empty) }
+        let this = object_zval(object.raw())
+        add_owner(this)
+        let found = run_element(record, object.raw(), HAS_ELEMENT, key.raw(), 0, MAY_BE_BOOL).type_ == IS_TRUE.to_u32()
+        if found && empty != 0 {
+            let value = run_element(record, object.raw(), GETS_ELEMENT, key.raw(), 0, MAY_BE_ANY)
+            found = value.type_ != 0u32 && Runtime.is_true(mut value)
+            Runtime.release(mut value)
+        }
+        Runtime.release(mut this)
+        if found && !has_exception() { 1 } else { 0 }
+    }
+}
+
+@c_fn("php_ext_unset_element")
+fn unset_element_entry(object: std.ffi.Ptr<u8>, key: std.ffi.Ptr<u8>) {
+    provide { Runtime, Threads, std.Unsafe } {
+        let class = get_u64(object.raw(), OBJECT_CLASS)
+        let record = record_with(class, HAS_ELEMENTS)
+        if has_own(class, record, "offsetunset") {
+            Runtime.unset_by_method(object, key)
+            return
+        }
+        let _ = run_element(record, object.raw(), UNSETS_ELEMENT, key.raw(), 0, MAY_BE_NULL)
+    }
+}
+
+/// zend_object_iterator.funcs, and our fields after the structure of PHP: the position, then three zvals with the
+/// object, the value and the key, the record of the class, and 1 if there is a value.
+const ITERATOR_FUNCTIONS: u64 = 72
+const ITERATOR_POSITION: u64 = 88
+const ITERATOR_OBJECT: u64 = 96
+const ITERATOR_VALUE: u64 = 112
+const ITERATOR_KEY: u64 = 128
+const ITERATOR_RECORD: u64 = 144
+const ITERATOR_VALID: u64 = 152
+const ITERATOR_SIZE: u64 = 160
+/// sizeof(zend_object_iterator_funcs)
+const ITERATOR_FUNCTIONS_SIZE: u64 = 64
+
+/// Writes a zend_object_iterator_funcs. There is no `invalidate_current`: PHP calls it and then asks for the value again.
+fn iterator_functions(at: u64) needs { Runtime, std.Unsafe } {
+    set_u64(at, 0, Runtime.iterator_end().raw())
+    set_u64(at, 8, Runtime.iterator_valid().raw())
+    set_u64(at, 16, Runtime.iterator_value().raw())
+    set_u64(at, 24, Runtime.iterator_key().raw())
+    set_u64(at, 32, Runtime.iterator_next().raw())
+    set_u64(at, 40, Runtime.iterator_rewind().raw())
+    set_u64(at, 56, Runtime.iterator_values().raw())
+}
+
+/// PHP calls this at the start of a `foreach`, and then `iterator_rewind`.
+@c_fn("php_ext_new_iterator")
+fn new_iterator_entry(class: std.ffi.Ptr<u8>, object: std.ffi.Ptr<u8>, by_ref: i32) -> Option<std.ffi.Ptr<u8>> {
+    provide { Runtime, std.Unsafe } {
+        if by_ref != 0 {
+            throw_error("An iterator cannot be used with foreach by reference")
+            return .None
+        }
+        let record = record_with(class.raw(), HAS_STEPS)
+        let out = Runtime.emalloc(std.ffi.CSize.from_u64(ITERATOR_SIZE)).raw()
+        for i in 0..ITERATOR_SIZE / 8 { set_u64(out, i * 8, 0) }
+        Runtime.start_iterator(std.ffi.Ptr.from_raw<u8>(out))
+        set_u64(out, ITERATOR_FUNCTIONS, get_u64(record, CLASS_RECORD_CALLS) + HANDLER_FUNCTIONS * FUNCTION_SPACE)
+        let this = plain_zval(object.raw())
+        add_owner(this)
+        put_zval(out + ITERATOR_OBJECT, this)
+        set_u64(out, ITERATOR_RECORD, record)
+        .Some(std.ffi.Ptr.from_raw<u8>(out))
+    }
+}
+
+/// For the method `getIterator` of the class.
+fn make_iterator(object: Ref) -> Option<Ref> needs { Runtime, Threads, std.Unsafe } {
+    let space = Runtime.emalloc(std.ffi.CSize.from_u64(ZVAL_SIZE)).raw()
+    put_zval(space, NO_VALUE)
+    let this = object_zval(object.value)
+    let _ = Runtime.wrap_iterator(std.ffi.MutPtr.from_raw<u8>(space), mut this)
+    let made = get_zval(space)
+    Runtime.efree(std.ffi.Ptr.from_raw<u8>(space))
+    if has_exception() {
+        Runtime.release(mut made)
+        return .None
+    }
+    hold(current_call(), made)
+    .Some(Ref { value: made.value, type_: made.type_, own: false })
+}
+
+/// Removes the value and the key.
+priv fn clear_iterator(at: u64) needs { Runtime, std.Unsafe } {
+    let value = get_zval(at + ITERATOR_VALUE)
+    let key = get_zval(at + ITERATOR_KEY)
+    set_u64(at, ITERATOR_VALID, 0)
+    // PHP gives this to code that calls `current` after the end.
+    put_zval(at + ITERATOR_VALUE, Zval { value: 0, type_: IS_NULL.to_u32(), extra: 0 })
+    put_zval(at + ITERATOR_KEY, NO_VALUE)
+    Runtime.release(mut value)
+    Runtime.release(mut key)
+}
+
+/// Runs the code of the class for the next element.
+priv fn run_step(at: u64) needs { Runtime, Threads, std.Unsafe } {
+    clear_iterator(at)
+    // A destructor of the last value can throw.
+    if has_exception() { return }
+    let held = keep_values(get_zval(at + ITERATOR_OBJECT), NO_VALUE, NO_VALUE)
+    let value = call_handler(get_u64(at, ITERATOR_RECORD), RUNS_STEP, get_u64(at, ITERATOR_POSITION).cast_signed(), held, 0, MAY_BE_ANY)
+    let block = held + 3 * ZVAL_SIZE
+    let key = get_zval(block + BLOCK_KEY)
+    set_u64(at, ITERATOR_POSITION, get_u64(block, BLOCK_CODE))
+    drop_operands(held)
+    if has_exception() || value.type_ == 0u32 {
+        Runtime.release(mut value)
+        Runtime.release(mut key)
+        return
+    }
+    // The code can use the same iterator.
+    clear_iterator(at)
+    put_zval(at + ITERATOR_VALUE, value)
+    put_zval(at + ITERATOR_KEY, key)
+    set_u64(at, ITERATOR_VALID, 1)
+}
+
+@c_fn("php_ext_iterator_rewind")
+fn iterator_rewind_entry(iterator: std.ffi.Ptr<u8>) {
+    provide { Runtime, Threads, std.Unsafe } {
+        set_u64(iterator.raw(), ITERATOR_POSITION, 0)
+        run_step(iterator.raw())
+    }
+}
+
+@c_fn("php_ext_iterator_next")
+fn iterator_next_entry(iterator: std.ffi.Ptr<u8>) {
+    provide { Runtime, Threads, std.Unsafe } {
+        // After the end, PHP code can call `next` again.
+        if get_u64(iterator.raw(), ITERATOR_VALID) != 0 { run_step(iterator.raw()) }
+    }
+}
+
+/// Gives 0 if there is a value, else -1.
+@c_fn("php_ext_iterator_valid")
+fn iterator_valid_entry(iterator: std.ffi.Ptr<u8>) -> i32 {
+    provide { std.Unsafe } { if get_u64(iterator.raw(), ITERATOR_VALID) != 0 { 0 } else { -1 } }
+}
+
+@c_fn("php_ext_iterator_value")
+fn iterator_value_entry(iterator: std.ffi.Ptr<u8>) -> std.ffi.Ptr<u8> {
+    provide { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(iterator.raw() + ITERATOR_VALUE) }
+}
+
+@c_fn("php_ext_iterator_key")
+fn iterator_key_entry(iterator: std.ffi.Ptr<u8>, out: std.ffi.MutPtr<u8>) {
+    provide { std.Unsafe } {
+        let key = get_zval(iterator.raw() + ITERATOR_KEY)
+        add_owner(key)
+        set_u64(out.raw(), 0, key.value)
+        set_u32(out.raw(), ZVAL_TYPE, if key.type_ == 0u32 { IS_NULL.to_u32() } else { key.type_ })
+    }
+}
+
+/// Gives the three zvals to the code of PHP that looks for cycles.
+@c_fn("php_ext_iterator_values")
+fn iterator_values_entry(iterator: std.ffi.Ptr<u8>, table: std.ffi.MutPtr<u8>, count: std.ffi.MutPtr<u8>) -> Option<std.ffi.Ptr<u8>> {
+    provide { std.Unsafe } {
+        set_u64(table.raw(), 0, iterator.raw() + ITERATOR_OBJECT)
+        set_u32(count.raw(), 0, 3u32)
+        .None
+    }
+}
+
+/// PHP calls this at the end of the iterator. Then it frees the memory.
+@c_fn("php_ext_iterator_end")
+fn iterator_end_entry(iterator: std.ffi.Ptr<u8>) {
+    provide { Runtime, std.Unsafe } {
+        clear_iterator(iterator.raw())
+        let this = get_zval(iterator.raw() + ITERATOR_OBJECT)
+        put_zval(iterator.raw() + ITERATOR_OBJECT, NO_VALUE)
+        Runtime.release(mut this)
+    }
+}

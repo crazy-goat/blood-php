@@ -38,6 +38,7 @@ settings = blocks("docs/settings.md", "blood")
 state = blocks("docs/state.md", "blood")
 native = blocks("docs/native-data.md", "blood")
 operators = blocks("docs/operators.md", "blood")
+elements = blocks("docs/elements.md", "blood")
 attributes = blocks("docs/attributes.md", "blood")
 resources = blocks("docs/resources.md", "blood")
 streams = blocks("docs/streams.md", "blood")
@@ -51,7 +52,7 @@ added = (
     + textwrap.indent('m.class("Demo\\\\WordList", word_list)\n' + inherit[2] + inherit[5] + inherit[6], "    ")
     + textwrap.indent(settings[0] + settings[1] + settings[3] + settings[4] + settings[5] + inherit[7], "    ")
     + textwrap.indent(state[1] + state[2] + state[4], "    ")
-    + textwrap.indent(operators[1] + native[1] + native[3] + 'm.class("Demo\\\\Copies") { c =>\n' + native[4] + "}\n", "    ")
+    + textwrap.indent(operators[1] + elements[1] + native[1] + native[3] + 'm.class("Demo\\\\Copies") { c =>\n' + native[4] + "}\n", "    ")
     + textwrap.indent(
         enums[1]
         + enums[3]
@@ -106,6 +107,7 @@ parts = [
     state[3],
     native[0],
     operators[0],
+    elements[0],
     native[2],
     resources[0],
     streams[0],
@@ -328,6 +330,10 @@ for line, cause in (
         'class Bad: "casts": the class already has this',
     ),
     (
+        'm.class("Bad") { c =>\n c.elements { _a, move _b => .Null }\n c.method("offsetGet(mixed offset): mixed") { _a, _b => .Null }\n }',
+        'class Bad: "offsetGet(mixed offset): mixed": the class already has this method',
+    ),
+    (
         'm.class("Bad") { c =>\n c.extends("ArrayObject")\n c.operators { _o, _a, _b => .None }\n }',
         "class Bad: the parent ArrayObject has its own data",
     ),
@@ -358,7 +364,7 @@ for line, cause in (
         c.extends("Exception")
         c.native<i64>()
     }""",
-        "class Bad: the parent Exception has its own data, so the class cannot have a native value, operators, compare or casts",
+        "class Bad: the parent Exception has its own data, so the class cannot have a native value, operators, compare, casts, elements or iterate",
     ),
     (
         """m.class("Bad") { c =>
@@ -493,6 +499,8 @@ test += "clone new Demo\\Copies; try { clone $d; } catch (Error $e) { echo $e->g
 want += "34Trying to clone an uncloneable object of class Demo\\Dictionary"
 test += "$s = new Demo\\Money(150) + new Demo\\Money(50); echo $s, json_encode($s > new Demo\\Money(199));"
 want += "200 centstrue"
+test += blocks("docs/elements.md", "php")[0]
+want += "20 none\n0: 10\n1: 20\n30\n"
 test += "$m = new ReflectionMethod('Demo\\Users', 'list'); echo $m->getAttributes(Demo\\Route::class)[0]->newInstance()->path;"
 test += "echo json_encode(demo_login('Ada', 'long password'));"
 test += "echo (new ReflectionClassConstant('Demo\\Users', 'MAX'))->getAttributes()[0]->getArguments()[0];"

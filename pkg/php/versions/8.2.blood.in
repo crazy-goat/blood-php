@@ -46,6 +46,13 @@ const HANDLERS_CONSTRUCTOR: u64 = 120
 const HANDLERS_CAST: u64 = 136
 const HANDLERS_OPERATION: u64 = 176
 const HANDLERS_COMPARE: u64 = 184
+/// zend_object_handlers.read_dimension, write_dimension, has_dimension and unset_dimension
+const HANDLERS_READ_ELEMENT: u64 = 48
+const HANDLERS_WRITE_ELEMENT: u64 = 56
+const HANDLERS_HAS_ELEMENT: u64 = 88
+const HANDLERS_UNSET_ELEMENT: u64 = 96
+/// zend_class_entry.get_iterator
+const CLASS_ITERATOR: u64 = 384
 const HANDLERS_SIZE: u64 = 200
 /// zend_class_entry.create_object and default_object_handlers, or 0 before PHP 8.3
 const CLASS_CREATE: u64 = 376

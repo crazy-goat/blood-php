@@ -206,13 +206,13 @@ fn run_native(call: u64, at: u64, describe: (mut Module) -> ()) needs { Runtime,
     if call == CALL_COPY { set_u64(slot, 0, m.task.object[0].native) }
 }
 
-/// Prepares the class for its native value and its operators, comparisons and casts. Children take this from the class. False after a message about a problem.
+/// Prepares the class for its native value, operators, comparisons, casts, elements and steps. Children take this from the class. False after a message about a problem.
 fn register_native(record: u64, class: u64) -> bool needs { Runtime, Pointers, std.Unsafe } {
     let native = get_u64(record, CLASS_RECORD_NATIVE)
     if native & (NATIVE | HAS_HANDLERS) == 0 { return true }
     let parent = get_u64(class, CLASS_PARENT)
     let parent_record = if parent == 0 { 0 } else { record_with(parent, NATIVE | HAS_HANDLERS) }
-    if get_u64(class, CLASS_CREATE) != 0 && parent_record == 0 { return refuse_class(record, "the parent ${c_text(get_u64(record, CLASS_RECORD_PARENT))} has its own data, so the class cannot have a native value, operators, compare or casts") }
+    if get_u64(class, CLASS_CREATE) != 0 && parent_record == 0 { return refuse_class(record, "the parent ${c_text(get_u64(record, CLASS_RECORD_PARENT))} has its own data, so the class cannot have a native value, operators, compare, casts, elements or iterate") }
     if native & NATIVE != 0 && parent_record != 0 && record_with(parent, NATIVE) != 0 { return refuse_class(record, "the parent ${c_text(get_u64(record, CLASS_RECORD_PARENT))} already has a native value") }
     let handlers = permanent(HANDLERS_SIZE)
     let from = if parent_record == 0 { Runtime.object_handlers().raw() } else { get_u64(parent_record, CLASS_RECORD_HANDLERS) }
@@ -227,6 +227,14 @@ fn register_native(record: u64, class: u64) -> bool needs { Runtime, Pointers, s
     if native & HAS_COMPARE != 0 { set_u64(handlers, HANDLERS_COMPARE, Runtime.compare().raw()) }
     if native & HAS_CASTS != 0 { set_u64(handlers, HANDLERS_CAST, Runtime.cast().raw()) }
     if native & HAS_HANDLERS != 0 { set_u64(record, CLASS_RECORD_CALLS, handler_functions(class)) }
+    if native & HAS_ELEMENTS != 0 {
+        set_u64(handlers, HANDLERS_READ_ELEMENT, Runtime.read_element().raw())
+        set_u64(handlers, HANDLERS_WRITE_ELEMENT, Runtime.write_element().raw())
+        set_u64(handlers, HANDLERS_HAS_ELEMENT, Runtime.has_element().raw())
+        set_u64(handlers, HANDLERS_UNSET_ELEMENT, Runtime.unset_element().raw())
+    }
+    // After the interfaces: PHP sets its own function for IteratorAggregate.
+    if native & HAS_STEPS != 0 { set_u64(class, CLASS_ITERATOR, Runtime.new_iterator().raw()) }
     set_u64(record, CLASS_RECORD_HANDLERS, handlers)
     set_u64(class, CLASS_CREATE, Runtime.create_object().raw())
     if CLASS_HANDLERS != 0 { set_u64(class, CLASS_HANDLERS, handlers) }

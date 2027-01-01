@@ -14,6 +14,7 @@ fn types_module(mut m: php.Module) needs { php.Php } {
     m.extension("blood_types", "0.1.0")
     m.group { m => resources(mut m) }
     m.group { m => streams(mut m) }
+    m.group { m => elements(mut m) }
     m.function("types_scalar(int i, float f, bool b, string s): string", describe)
     m.function("types_maybe(?int i, ?float f, ?bool b, ?string s): string", describe)
     m.function(

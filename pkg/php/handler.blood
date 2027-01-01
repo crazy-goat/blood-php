@@ -56,7 +56,7 @@ pub fn Class.casts(mut c: Class, run: (Ref, Cast) -> Option<Value>) {
     c.add_handler(HAS_CASTS, "casts")
 }
 
-priv fn Class.add_handler(mut c: Class, bit: u64, name: str) {
+fn Class.add_handler(mut c: Class, bit: u64, name: str) {
     if c.kind == .Interface || c.kind == .Enum { c.fail(name, "only a class can have this") }
     if c.native & bit != 0 { c.fail(name, "the class already has this") }
     c.native |= bit
@@ -85,19 +85,24 @@ const CAST_NUMBER: i64 = 19
 const HAS_OPERATORS: u64 = 8
 const HAS_COMPARE: u64 = 16
 const HAS_CASTS: u64 = 32
-const HAS_HANDLERS: u64 = 56
+const HAS_ELEMENTS: u64 = 64
+const HAS_STEPS: u64 = 128
+const HAS_HANDLERS: u64 = 248
 
 /// In place of the position of a method in a Task.
 const RUNS_OPERATOR: u64 = 18446744073709551612
 const RUNS_COMPARE: u64 = 18446744073709551611
 const RUNS_CAST: u64 = 18446744073709551610
+const RUNS_ELEMENT: u64 = 18446744073709551609
+const RUNS_STEP: u64 = 18446744073709551608
 
 /// `describe` gets this in place of a call, and the address of a block.
 const CALL_HANDLER: u64 = 5
 
 /// The block: a zend_execute_data, so the code can call PHP and keep objects. Then the result, the addresses of the
-/// two operands or 0, the operator or the type, the function for the Task, the record of the class, and the types that
-/// the result can have.
+/// two operands or 0, the operator or the type, the function for the Task, the record of the class, the types that
+/// the result can have, and the address of a third value or 0. Then the key from a step. The code of a step is its
+/// position, before and after it.
 const BLOCK_RESULT: u64 = 80
 const BLOCK_LEFT: u64 = 96
 const BLOCK_RIGHT: u64 = 104
@@ -105,16 +110,19 @@ const BLOCK_CODE: u64 = 112
 const BLOCK_FUNCTION: u64 = 120
 const BLOCK_RECORD: u64 = 128
 const BLOCK_MASK: u64 = 136
-const BLOCK_SIZE: u64 = 144
+const BLOCK_THIRD: u64 = 144
+const BLOCK_KEY: u64 = 152
+const BLOCK_SIZE: u64 = 168
 
 /// Space for a zend_function.
 const FUNCTION_SPACE: u64 = 512
+const HANDLER_FUNCTIONS: u64 = 5
 
-/// Three functions that only errors and backtraces show.
+/// Functions that only errors and backtraces show, then the functions of an iterator.
 fn handler_functions(class: u64) -> u64 needs { Runtime, Pointers, std.Unsafe } {
-    let out = permanent(3 * FUNCTION_SPACE)
-    let names = ["{operator}", "{compare}", "{cast}"]
-    for i in 0..3 {
+    let out = permanent(HANDLER_FUNCTIONS * FUNCTION_SPACE + ITERATOR_FUNCTIONS_SIZE)
+    let names = ["{operator}", "{compare}", "{cast}", "{element}", "{iterate}"]
+    for i in 0..HANDLER_FUNCTIONS {
         let at = out + i * FUNCTION_SPACE
         // ZEND_INTERNAL_FUNCTION
         std.ffi.MutPtr.from_raw<u8>(at).write(1u8)
@@ -123,6 +131,7 @@ fn handler_functions(class: u64) -> u64 needs { Runtime, Pointers, std.Unsafe } 
         set_u64(at, FUNC_SCOPE, class)
         set_u64(at, FUNC_MODULE, get_u64(class, CLASS_MODULE))
     }
+    iterator_functions(out + HANDLER_FUNCTIONS * FUNCTION_SPACE)
     out
 }
 
@@ -145,9 +154,13 @@ fn run_handler(block: u64, describe: (mut Module) -> ()) needs { Runtime, Versio
     let .Some(right) = operand(block, BLOCK_RIGHT) else { return }
     let header = get_u64(get_u64(block, BLOCK_RECORD), CLASS_RECORD_FUNCTIONS) - HEADER_SIZE
     let place = get_u64(header, HEADER_PLACE)
-    let items = Vec.with_capacity<Data>(2)
+    let items = Vec.with_capacity<Data>(3)
     items.push(left)
     items.push(right)
+    if get_u64(block, BLOCK_THIRD) != 0 {
+        let .Some(third) = operand(block, BLOCK_THIRD) else { return }
+        items.push(third)
+    }
     let args = one(Args { items, refs: Vec.new<bool>(), changed: Vec.new<bool>(), named: args([]).named })
     let m = new_module(Task { running: true, class: get_u64(header, HEADER_CLASS) + 1, function, group: place >> 32, left: place & 4294967295, code, args, object: Vec.new<Object>(), result: .None })
     describe(mut m)
@@ -155,6 +168,16 @@ fn run_handler(block: u64, describe: (mut Module) -> ()) needs { Runtime, Versio
     if has_exception() { return }
     let .Some(value) = std.mem.replace(mut m.task.result, .None) else { return }
     let mask = get_u64(block, BLOCK_MASK).to_u32()
+    if function == RUNS_STEP {
+        put_zval(block + BLOCK_KEY, new_zval(m.task.args[0].items[0]))
+        set_u64(block, BLOCK_CODE, m.task.code.cast_unsigned())
+    }
+    if value is .Reference(r) {
+        if function == RUNS_ELEMENT && code == GETS_ELEMENT {
+            give_reference(block + BLOCK_RESULT, r)
+            return
+        }
+    }
     give_back(block, block + BLOCK_RESULT, value_mask(value) & mask != 0, value)
 }
 
@@ -184,17 +207,18 @@ priv fn cast_mask(code: i64) -> u32 {
 }
 
 /// Runs the code of the class at `record`. The type of the result is 0 after an exception, or if the code gives
-/// no result. `mask` has the types that the result can have. `left` is the address from `keep_operands`.
-priv fn call_handler(record: u64, function: u64, code: i64, left: u64, right: u64, mask: u32) -> Zval needs { Runtime, Threads, std.Unsafe } {
+/// no result. `mask` has the types that the result can have. `left` is the address from `keep_values`.
+fn call_handler(record: u64, function: u64, code: i64, left: u64, right: u64, mask: u32) -> Zval needs { Runtime, Threads, std.Unsafe } {
     let globals = executor_globals()
-    // `keep_operands` made the space after the two operands. A block of a different call is not in use now.
-    let block = left + 2 * ZVAL_SIZE
+    // `keep_values` made the space after the three values. A block of a different call is not in use now.
+    let block = left + 3 * ZVAL_SIZE
     for i in 0..BLOCK_SIZE / 8 { set_u64(block, i * 8, 0) }
     set_u64(block, CALL_FUNC, get_u64(record, CLASS_RECORD_CALLS) + (RUNS_OPERATOR - function) * FUNCTION_SPACE)
     let before = get_u64(globals, GLOBALS_CALL)
     set_u64(block, CALL_PREVIOUS, before)
     set_u64(block, BLOCK_LEFT, left)
     set_u64(block, BLOCK_RIGHT, right)
+    if function == RUNS_ELEMENT && code == SETS_ELEMENT { set_u64(block, BLOCK_THIRD, left + 2 * ZVAL_SIZE) }
     set_u64(block, BLOCK_CODE, code.cast_unsigned())
     set_u64(block, BLOCK_FUNCTION, function)
     set_u64(block, BLOCK_RECORD, record)
@@ -232,29 +256,34 @@ priv fn operand_record(at: u64, bit: u64) -> u64 needs { Runtime, std.Unsafe } {
 }
 
 /// Keeps the operands while the code of the class runs, because that code can call PHP, and PHP can change the
-/// variables. Gives the address of two zvals, with space for the block of a call after them. `right` can be 0.
+/// variables. Gives the address from `keep_values`. `right` can be 0.
 priv fn keep_operands(left: u64, right: u64) -> u64 needs { Runtime, std.Unsafe } {
-    let out = Runtime.emalloc(std.ffi.CSize.from_u64(2 * ZVAL_SIZE + BLOCK_SIZE)).raw()
-    set_u64(out, ZVAL_SIZE, 0)
-    set_u64(out, ZVAL_SIZE + ZVAL_TYPE, 0)
-    for i in 0..2 {
-        let from = if i == 0 { left } else { right }
-        if from == 0 { continue }
-        let value = std.ffi.Ptr.from_raw<Zval>(from).read()
-        add_owner(value)
-        set_u64(out + i * ZVAL_SIZE, 0, value.value)
-        set_u32(out + i * ZVAL_SIZE, ZVAL_TYPE, value.type_)
-    }
+    keep_values(get_zval(left), if right == 0 { NO_VALUE } else { get_zval(right) }, NO_VALUE)
+}
+
+const NO_VALUE: Zval = Zval { value: 0, type_: 0, extra: 0 }
+
+/// Gives the address of three zvals, with space for the block of a call after them.
+fn keep_values(first: Zval, second: Zval, third: Zval) -> u64 needs { Runtime, std.Unsafe } {
+    let out = Runtime.emalloc(std.ffi.CSize.from_u64(3 * ZVAL_SIZE + BLOCK_SIZE)).raw()
+    add_owner(first)
+    add_owner(second)
+    add_owner(third)
+    put_zval(out, first)
+    put_zval(out + ZVAL_SIZE, second)
+    put_zval(out + 2 * ZVAL_SIZE, third)
     out
 }
 
-priv fn drop_operands(held: u64) needs { Runtime, std.Unsafe } {
-    let left = std.ffi.Ptr.from_raw<Zval>(held).read()
-    let right = std.ffi.Ptr.from_raw<Zval>(held + ZVAL_SIZE).read()
+fn drop_operands(held: u64) needs { Runtime, std.Unsafe } {
+    let first = get_zval(held)
+    let second = get_zval(held + ZVAL_SIZE)
+    let third = get_zval(held + 2 * ZVAL_SIZE)
     Runtime.efree(std.ffi.Ptr.from_raw<u8>(held))
     // This can run a destructor.
-    Runtime.release(mut left)
-    Runtime.release(mut right)
+    Runtime.release(mut first)
+    Runtime.release(mut second)
+    Runtime.release(mut third)
 }
 
 /// Asks the class of the left operand, and then the class of the right one.

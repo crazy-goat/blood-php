@@ -1,0 +1,147 @@
+namespace types
+
+/// For tests/elements.php, which has the same class in PHP.
+fn elements(mut m: php.Module) needs { php.Php } {
+    m.class("Types\\Rows", rows)
+    m.class("Types\\RowsChild") { c =>
+        c.extends("Types\\Rows")
+        c.method("offsetExists(mixed offset): bool") { _this, _args => .Bool(true) }
+        // In place of the steps of the parent.
+        c.iterate { _this, at =>
+            at += 1
+            if at > 2 { .End } else { .Entry(.Null, .Int(at)) }
+        }
+    }
+    m.class("Types\\RowsOther") { c =>
+        // A class with the steps, and a different `getIterator` in the child.
+        c.extends("Types\\Rows")
+        c.method("getIterator(): \\Iterator") { _this, _args =>
+            let .Some(made) = php.new_object("ArrayIterator", [.Array(php.Array.new())]) else { return .Thrown }
+            .Ref(made)
+        }
+    }
+    // For the time of one element, without work.
+    m.class("Types\\Doubles") { c =>
+        c.property("private int count = 0")
+        c.method("__construct(int count)") { this, args =>
+            this.set(0, .Int(args.int(0)))
+            .Null
+        }
+        c.elements { _this, move element => match element {
+            .Get(key) => .Int(key.int() * 2),
+            .Has(_) => .Bool(true),
+            _ => .Error("read only"),
+        } }
+        c.iterate { this, at =>
+            let .Some(count) = this.property("count") else { return .Failed(.Thrown) }
+            if at == count.int() { return .End }
+            at += 1
+            .Entry(.Int(at - 1), .Int(at * 2 - 2))
+        }
+    }
+}
+
+fn rows(mut c: php.Class) needs { php.Php } {
+    c.property("array items = []")
+    c.property("mixed hook = null")
+    c.method("__construct(array items = [], mixed hook = null)") { this, args =>
+        this.set(0, copy(args.items[0]))
+        this.set(1, copy(args.items[1]))
+        .Null
+    }
+    c.elements(rows_element)
+    c.iterate(rows_step)
+}
+
+/// Calls the closure of the test. Gives false after an exception.
+fn rows_hook(this: php.Ref, what: str, key: php.Data) -> bool needs { php.Php } {
+    let .Some(hook) = this.property("hook") else { return false }
+    if hook is .Null { return true }
+    php.call("call_user_func", [hook, text(what), copy(key)]).is_some()
+}
+
+fn rows_element(this: php.Ref, move element: php.Element) -> php.Value needs { php.Php } {
+    match element {
+        .Get(key) => {
+            if !rows_hook(this, "get", key) { return .Thrown }
+            if key is .Str(word) {
+                let name = text_of(word.view_of())
+                assert name != "trap"
+                if name == "refused" { return .Error("refused") }
+                if name == "class" { return .Str(std.bytes.of_str(php.called_class())) }
+                if name == "all" {
+                    let .Some(r) = this.property_reference("items") else { return .Thrown }
+                    return .Reference(r)
+                }
+            }
+            let .Some(items) = this.property("items") else { return .Thrown }
+            let at = rows_place(items.array(), key)
+            if at == items.array().len() {
+                if !php.warning("no element") { return .Thrown }
+                return .Null
+            }
+            result(.Some(copy(items.array().items[at].value)))
+        }
+        .Has(key) => {
+            if !rows_hook(this, "has", key) { return .Thrown }
+            if key is .Str(word) { if text_of(word.view_of()) == "wrong" { return .Int(1) } }
+            let .Some(items) = this.property("items") else { return .Thrown }
+            .Bool(rows_place(items.array(), key) < items.array().len())
+        }
+        .Set(key, value) => {
+            if !rows_hook(this, "set", key) { return .Thrown }
+            if key is .Str(word) { if text_of(word.view_of()) == "wrong" { return .Int(1) } }
+            let .Some(items) = this.property("items") else { return .Thrown }
+            let list = items.array().to_owned()
+            match key {
+                .Null => list.push(value),
+                .Int(n) => list.set_int(n, value),
+                .Str(s) => list.set(text_of(s.view_of()), value),
+                _ => { return php.throw_new("TypeError", "wrong key") }
+            }
+            if !this.set_property("items", .Array(list)) { return .Thrown }
+            .Null
+        }
+        .Unset(key) => {
+            if !rows_hook(this, "unset", key) { return .Thrown }
+            let .Some(items) = this.property("items") else { return .Thrown }
+            let at = rows_place(items.array(), key)
+            let list = php.Array.new()
+            for i in 0..items.array().len() { if i != at { list.items.push(items.array().items[i].clone()) } }
+            if !this.set_property("items", .Array(list)) { return .Thrown }
+            .Null
+        }
+    }
+}
+
+fn rows_place(items: view php.Array, key: php.Data) -> u64 {
+    for i in 0..items.len() {
+        let same = match items.items[i].key {
+            .Int(n) => key is .Int(_) && key.int() == n,
+            .Str(s) => key is .Str(_) && key.bytes() == s,
+        }
+        if same { return i }
+    }
+    items.len()
+}
+
+fn rows_step(this: php.Ref, mut at: i64) -> php.Step needs { php.Php } {
+    if !rows_hook(this, "step", .Int(at)) { return .Failed(.Thrown) }
+    let .Some(items) = this.property("items") else { return .Failed(.Thrown) }
+    let i = at.cast_unsigned()
+    if i >= items.array().len() { return .End }
+    at += 1
+    let key: php.Data = match items.array().items[i].key {
+        .Int(n) => .Int(n),
+        .Str(s) => .Str(s.clone()),
+    }
+    if key is .Str(word) {
+        let name = text_of(word.view_of())
+        assert name != "trap"
+        if name == "refused" { return .Failed(.Error("refused")) }
+        if name == "no error" { return .Failed(.Int(1)) }
+        // A key with a different type, and the object itself as the value.
+        if name == "self" { return .Entry(.Array(php.Array.new()), .Ref(this)) }
+    }
+    .Entry(key, result(.Some(copy(items.array().items[i].value))))
+}
