@@ -125,6 +125,8 @@ foreach ($uses_no as $i => $run) {
     foreach ([Rows::class, 'PhpRows'] as $class) { $calls = []; $o = new $class([1], function ($what) use (&$calls) { $calls[] = $what; }); $got[] = [str_replace($class, 'CLASS', error(fn() => $run($o))), $calls]; }
     check($got[0], $got[1], "undefined key $i"); check($got[0][0] === 'no error' || $calls === [], true, "call after an exception $i");
 }
+// `Doubles` does not call PHP before it uses the key.
+check(error(function () { $d = new Doubles(2); return $d[$no]; }), 'LogicException: Undefined variable $no', 'undefined key, Doubles');
 restore_error_handler();
 
 // The value can be the object, and the key can have each type.
