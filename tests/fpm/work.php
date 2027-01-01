@@ -17,6 +17,8 @@ function work(): void {
     static $first = true; need(!$first || !file_exists('types-mem://page'), 'stream of a different request'); $first = false;
     need(file_put_contents('types-mem://page', "$i") === strlen("$i") && file_get_contents('types-mem://page') === "$i", 'stream');
     need(Types\shared_number() > 7, 'shared value');
+    $o = new Types\Rows([$i]); $o['k'] = "v$i"; $r = ''; foreach ($o as $k => $v) $r .= "$k=$v,";
+    need($r === "0=$i,k=v$i," && $o[0] === $i && !isset($o['none']), 'elements');
     $o = new stdClass; need(types_array([$o]) === [$o] && Types\create('ArrayObject', [$i])[0] === $i, 'objects');
     try { Types\object2($o); need(false, 'no TypeError'); } catch (TypeError) {}
 }

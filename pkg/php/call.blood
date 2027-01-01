@@ -89,6 +89,11 @@ pub service Php {
     fn set_state(_name: str, move _value: Option<Data>) { let _ = no_php() }
     /// The box with the Blood value of the object, or 0.
     fn native(_object: Ref) -> u64 { 0 }
+    /// A PHP iterator for an object of a class with `Class.iterate`.
+    fn iterator(_object: Ref) -> Option<Ref> {
+        let _ = no_php()
+        .None
+    }
     /// Gives the box to the object. False if its class has no native value.
     fn keep_native(_object: Ref, _raw: u64) -> bool { true }
     /// Gives the box to a new resource. `.None` for an unknown type.
@@ -492,6 +497,8 @@ pub layer Php.Live: Php needs { Runtime, Version, Threads, Pointers, std.Unsafe 
         let slot = native_slot(object.value)
         if slot == 0 { 0 } else { get_u64(slot, 0) }
     }
+
+    fn iterator(object: Ref) -> Option<Ref> { make_iterator(object) }
 
     fn keep_native(object: Ref, raw: u64) -> bool {
         if !object.is_object() { return false }
@@ -928,6 +935,6 @@ priv fn new_reference_zval(value: Zval) -> Zval needs { Runtime, std.Unsafe } {
     Zval { value: at, type_: IS_REFERENCE_EX, extra: 0 }
 }
 
-priv fn put_zval(at: u64, value: Zval) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Zval>(at).write(value) }
+fn put_zval(at: u64, value: Zval) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Zval>(at).write(value) }
 
-priv fn get_zval(at: u64) -> Zval needs { std.Unsafe } { std.ffi.Ptr.from_raw<Zval>(at).read() }
+fn get_zval(at: u64) -> Zval needs { std.Unsafe } { std.ffi.Ptr.from_raw<Zval>(at).read() }

@@ -4,7 +4,7 @@
 - If a method with an intersection type replaces a method of a parent class, the start of PHP does not compare the two types. For an interface, PHP compares them.
 - A parameter with the type `callable` cannot be by reference.
 - A Blood value cannot keep a PHP value, so a class has no `get_gc` handler. Keep PHP values in a [property](classes.md#properties): PHP then finds cycles itself.
-- An object works as an array and in `foreach` only through the methods of `ArrayAccess`, `Iterator` and `IteratorAggregate`. See [issue 120](https://github.com/crazy-goat/blood-php/issues/120).
+- `foreach` by reference does not work with an object of an extension that has its own [steps](elements.md#steps-of-a-loop).
 - An extension cannot observe the calls of all functions, as a profiler does. See [issue 121](https://github.com/crazy-goat/blood-php/issues/121).
 - An extension cannot add a transport for sockets, such as `ssl://`. PHP has no class for this, and a transport in C uses many private structures of PHP. Use a [stream protocol](streams.md), and open the socket with `php.call("stream_socket_client", ...)`.
 - PHP before 8.2.20 and before 8.3.8 can stop with `zend_mm_heap corrupted` if it uses opcache, and a class or an interface in PHP code inherits a constant with an attribute, or a constant from [`constant_of`](classes.md#a-constant-with-the-value-of-a-different-constant), from a class or an interface of an extension. This is a [defect of PHP](https://github.com/php/php-src/issues/14109), also for extensions in C. Ubuntu 24.04 has PHP 8.3.6. Use a newer PHP, or do not use such a constant. In a class, you can also make the constant `private` or the class `final`.
