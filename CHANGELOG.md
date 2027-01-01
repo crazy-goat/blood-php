@@ -4,7 +4,7 @@
 
 ### Added
 
-- `c.elements` runs one function for `$object[$key]`, `isset`, `unset` and a write. `c.iterate` runs one function for each step of `foreach`. They are faster than the methods of `ArrayAccess` and `Iterator`. See [Elements and foreach](docs/elements.md).
+- `c.elements` runs one function for `$object[$key]`, `isset`, `unset` and a write. `c.iterate` runs one function for each step of `foreach`. They are faster than the methods of `ArrayAccess` and `Iterator` in a class of an extension. See [Elements and foreach](docs/elements.md).
 
 ## [0.3.1] - 2026-12-31
 

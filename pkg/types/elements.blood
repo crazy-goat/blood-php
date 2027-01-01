@@ -20,6 +20,11 @@ fn elements(mut m: php.Module) needs { php.Php } {
             .Ref(made)
         }
     }
+    m.class("Types\\RowsParent") { c =>
+        c.extends("Types\\Rows")
+        c.iterate { _this, _at => .End }
+        c.method("parentIterator(): \\Iterator") { this, _args => result(this.call_parent("getIterator", [])) }
+    }
     // For the time of one element, without work.
     m.class("Types\\Doubles") { c =>
         c.property("private int count = 0")

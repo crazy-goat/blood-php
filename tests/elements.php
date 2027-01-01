@@ -90,6 +90,10 @@ $o = new OwnIterator([4]); $r = []; foreach ($o as $k => $v) $r[] = "$k=$v"; che
 $o = new RowsChild([5]); $r = []; foreach ($o as $k => $v) $r[] = [$k, $v]; check([$r, isset($o[9]), $o[0]], [[[null, 1], [null, 2]], true, 5], 'child in Blood');
 check([iterator_to_array(new RowsOther([5])), (new RowsOther([5]))[0]], [[], 5], 'child in Blood with getIterator');
 $o = new class([6]) extends RowsChild {}; $r = []; foreach ($o as $v) $r[] = $v; check([$r, isset($o[9]), $o[0]], [[1, 2], true, 6], 'anonymous child of a child');
+// `parent::getIterator()` uses the steps of that class, and not the ones of the class of the object.
+class UpIterator extends RowsChild { public function getIterator(): Iterator { return Rows::getIterator(); } public function middle(): Iterator { return parent::getIterator(); } }
+$o = new UpIterator([7, 8, 9]); check([iterator_to_array($o), iterator_to_array($o->middle(), false)], [[7, 8, 9], [1, 2]], 'getIterator of a parent');
+$o = new Types\RowsParent([7, 8]); check([iterator_to_array($o), iterator_to_array($o->parentIterator()), iterator_to_array((new ReflectionMethod(Rows::class, 'getIterator'))->invoke($o))], [[], [7, 8], [7, 8]], 'getIterator of a parent in Blood');
 
 // A reference from the code of the class.
 $o = new Rows([1]); $o['all'][] = 2; $o['all']['x']['y'] = 3; $copy = $o['all']; $copy[] = 4; check($o->items, [1, 2, 'x' => ['y' => 3]], 'reference');
@@ -112,6 +116,16 @@ $r = []; check([error(function () use ($o, &$r) { foreach ($o as $v) $r[] = $v; 
 check(error(function () { foreach (new Doubles(1) as $k => &$v); }), 'Error: An iterator cannot be used with foreach by reference', 'by reference');
 check([error(function () { $d = new Doubles(1); $d[1] = 2; }), (new Doubles(0))[21], iterator_to_array(new Doubles(3))], ['Error: read only', 42, [0, 2, 4]], 'Doubles');
 check(error(function () { $i = (new Doubles(2))->getIterator(); $i->next(); $i->rewind(); }), 'no error', 'rewind');
+
+// The code of the class does not run after an exception from an error handler.
+set_error_handler(function (int $kind, string $text) { throw new LogicException($text); });
+$uses_no = [fn($o) => $o[$no], fn($o) => isset($o[$no]), fn($o) => empty($o[$no]), fn($o) => $o[$no] ?? 1, function ($o) { $o[$no] += 1; }, function ($o) { $o[$no] = 1; }, function ($o) { $o[0] = $no; }, function ($o) { unset($o[$no]); }];
+foreach ($uses_no as $i => $run) {
+    $got = [];
+    foreach ([Rows::class, 'PhpRows'] as $class) { $calls = []; $o = new $class([1], function ($what) use (&$calls) { $calls[] = $what; }); $got[] = [str_replace($class, 'CLASS', error(fn() => $run($o))), $calls]; }
+    check($got[0], $got[1], "undefined key $i"); check($got[0][0] === 'no error' || $calls === [], true, "call after an exception $i");
+}
+restore_error_handler();
 
 // The value can be the object, and the key can have each type.
 $o = new Rows(['self' => 1]); foreach ($o as $k => $v) check([$k, $v], [[], $o], 'object as its own value');

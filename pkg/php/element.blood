@@ -134,6 +134,8 @@ priv fn object_zval(object: u64) -> Zval { Zval { value: object, type_: IS_OBJEC
 
 /// Runs the code of the class. The type of the result is 0 after an exception.
 priv fn run_element(record: u64, object: u64, code: i64, key: u64, value: u64, mask: u32) -> Zval needs { Runtime, Threads, std.Unsafe } {
+    // PHP can come here with an exception, for example from an error handler for a key with no value.
+    if has_exception() { return NO_VALUE }
     let held = keep_values(object_zval(object), plain_zval(key), plain_zval(value))
     let made = call_handler(record, RUNS_ELEMENT, code, held, held + ZVAL_SIZE, mask)
     drop_operands(held)
@@ -247,15 +249,28 @@ fn iterator_functions(at: u64) needs { Runtime, std.Unsafe } {
     set_u64(at, 56, Runtime.iterator_values().raw())
 }
 
+/// The class with the steps. This is the class of the object, but for `parent::getIterator()`, it is the class of the
+/// running method.
+priv fn class_of_steps(class: u64) -> u64 needs { Runtime, Threads, std.Unsafe } {
+    let call = get_u64(executor_globals(), GLOBALS_CALL)
+    if call == 0 { return class }
+    let function = get_u64(call, CALL_FUNC)
+    // ZEND_INTERNAL_FUNCTION has the same number as ZEND_INTERNAL_CLASS.
+    if function == 0 || get_u8(function, 0) != INTERNAL_CLASS { return class }
+    let scope_ = get_u64(function, FUNC_SCOPE)
+    if scope_ == 0 || scope_ == class || record_with(scope_, HAS_STEPS) == 0 || !is_a(class, scope_) { return class }
+    if is_name(c_text(get_u64(function, FUNC_NAME) + STRING_VAL), "getiterator") { scope_ } else { class }
+}
+
 /// PHP calls this at the start of a `foreach`, and then `iterator_rewind`.
 @c_fn("php_ext_new_iterator")
 fn new_iterator_entry(class: std.ffi.Ptr<u8>, object: std.ffi.Ptr<u8>, by_ref: i32) -> Option<std.ffi.Ptr<u8>> {
-    provide { Runtime, std.Unsafe } {
+    provide { Runtime, Threads, std.Unsafe } {
         if by_ref != 0 {
             throw_error("An iterator cannot be used with foreach by reference")
             return .None
         }
-        let record = record_with(class.raw(), HAS_STEPS)
+        let record = record_with(class_of_steps(class.raw()), HAS_STEPS)
         let out = Runtime.emalloc(std.ffi.CSize.from_u64(ITERATOR_SIZE)).raw()
         for i in 0..ITERATOR_SIZE / 8 { set_u64(out, i * 8, 0) }
         Runtime.start_iterator(std.ffi.Ptr.from_raw<u8>(out))

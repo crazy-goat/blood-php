@@ -31,7 +31,7 @@ fn word_iterator(mut this: php.Object, mut _args: php.Args) -> php.Value needs {
 
 - `c.implements(name)` adds one interface. It is an interface of PHP, or one that you added before.
 - The signatures of the methods must agree with the interface, as in PHP.
-- For `$object[...]` and `foreach`, one [function](elements.md) is faster than the methods of `ArrayAccess` and `Iterator`.
+- For `$object[...]` and `foreach`, one [function](elements.md) is faster than the methods of `ArrayAccess` and `Iterator` in a class of an extension.
 - If a method is missing, PHP does not start and shows its name. An `abstract` class can leave methods to its children.
 
 ## Your own interfaces

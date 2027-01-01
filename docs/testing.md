@@ -61,6 +61,7 @@ On 31 December 2026, before version 0.3.1, valgrind found no error in the 35 tes
 - `tests/project.py` follows [the guide for your own project](own-project.md) in an empty folder. With `--docker`, it builds the Docker image of the guide. This needs BuildKit.
 - `calls` compares callbacks and calls from Blood with the same calls in PHP. It also ends requests in the middle of a call.
 - `handlers` checks errors in operators, comparisons and casts, child classes, and the memory.
+- `elements` compares `$object[$key]` and `foreach` with the same class in PHP, and checks child classes and errors.
 - `tests/run.sh` runs all tests three times: without the JIT compiler of PHP, with `opcache.jit=tracing` and with `opcache.jit=function`. The names of the tests with the JIT compiler start with `jit-`. If PHP has no JIT compiler, `tests/run.sh` skips them. Some tests start a second PHP process with `tests/child.php`. This process has the same options for the JIT compiler.
 - `fibers` checks that no fiber can change during a call, and that a trap in a fiber goes to the correct call.
 - `attributes` compares the reflection of attributes with the same code in PHP, and checks the effects of the attributes of PHP.
