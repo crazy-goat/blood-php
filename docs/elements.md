@@ -64,7 +64,7 @@ foreach ($numbers as $i => $n) echo "$i: $n\n";     // 0: 10, then 1: 20
 echo array_sum(iterator_to_array($numbers)), "\n";  // 30
 ```
 
-An object is a `php.Ref`, so read its [properties](objects.md) or its [Blood value](native-data.md) with `with_native`. The code belongs to the class, so it can read private properties. A class can have only one of the two functions.
+An object is a `php.Ref`, so read its [properties](objects.md) or its [Blood value](native-data.md) with `with_native`. The code belongs to the class, so it can read private properties. A class can have one of the two functions, or both.
 
 ## Elements
 
