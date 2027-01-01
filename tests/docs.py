@@ -364,7 +364,7 @@ for line, cause in (
         c.extends("Exception")
         c.native<i64>()
     }""",
-        "class Bad: the parent Exception has its own data, so the class cannot have a native value, operators, compare, casts, elements or iterate",
+        "class Bad: the parent Exception has its own data, so the class cannot have a native value, operators, compare",
     ),
     (
         """m.class("Bad") { c =>
